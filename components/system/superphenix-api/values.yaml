@@ -117,6 +117,7 @@ serviceMonitor:
 #                   repo: {...}              # optional per kube version chart
 #
 # The BaaS repo and schedules live under `config.productsConfig.argoApp.backup`.
+# The DBaaS repo and postgresVersions live under `config.productsConfig.argoApp.dbaas`.
 config: {}
 
 jwtSecret:
