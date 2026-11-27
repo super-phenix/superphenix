@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"golang.org/x/sync/singleflight"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,6 +25,8 @@ var clusterGVR = schema.GroupVersionResource{Group: "operator.superphenix.net", 
 const (
 	// cacheTTL bounds how long a listing of the Cluster CRs is reused.
 	cacheTTL = 30 * time.Second
+	// listTimeout bounds a listing, the client has no timeout of its own.
+	listTimeout = 10 * time.Second
 	// inClusterDestination is the Argo CD destination of the management cluster.
 	inClusterDestination = "in-cluster"
 )
@@ -42,6 +45,8 @@ type ClusterResolver struct {
 	client    dynamic.Interface
 	namespace string
 
+	group singleflight.Group
+	// mu guards versions and fetched, never held during the listing.
 	mu sync.Mutex
 	// versions holds the SPX versions of the Cluster CRs by Argo CD destination.
 	versions map[string][]string
@@ -74,7 +79,7 @@ func NewFromKubeconfig(path, namespace string) (*ClusterResolver, error) {
 func (r *ClusterResolver) Version(ctx context.Context, az config.AZConfig) (string, error) {
 	versions, err := r.list(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", ErrUnknownVersion, err.Error())
+		return "", fmt.Errorf("%w: %w", ErrUnknownVersion, err)
 	}
 
 	matches := versions[az.Destination]
@@ -88,30 +93,48 @@ func (r *ClusterResolver) Version(ctx context.Context, az config.AZConfig) (stri
 }
 
 // list returns the cached versions, or lists the Cluster CRs when they expired.
+// Concurrent callers share one listing, detached from their contexts so that a
+// cancelled request does not fail the others; each caller still returns as
+// soon as its own context ends.
 func (r *ClusterResolver) list(ctx context.Context) (map[string][]string, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.versions != nil && time.Since(r.fetched) < cacheTTL {
-		return r.versions, nil
+	versions, fetched := r.versions, r.fetched
+	r.mu.Unlock()
+	if versions != nil && time.Since(fetched) < cacheTTL {
+		return versions, nil
 	}
 
-	list, err := r.client.Resource(clusterGVR).Namespace(r.namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("cannot list clusters in namespace %q: %s", r.namespace, err.Error())
-	}
-
-	versions := make(map[string][]string, len(list.Items))
-	for _, item := range list.Items {
-		// The operator's destination for a Cluster CR: in-cluster in Local
-		// connection mode, its name otherwise.
-		destination := item.GetName()
-		if mode, _, _ := unstructured.NestedString(item.Object, "spec", "connection", "mode"); mode == "Local" {
-			destination = inClusterDestination
+	ch := r.group.DoChan("list", func() (any, error) {
+		listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), listTimeout)
+		defer cancel()
+		list, err := r.client.Resource(clusterGVR).Namespace(r.namespace).List(listCtx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("cannot list clusters in namespace %q: %s", r.namespace, err.Error())
 		}
-		version, _, _ := unstructured.NestedString(item.Object, "status", "superphenixVersion")
-		versions[destination] = append(versions[destination], version)
+
+		versions := make(map[string][]string, len(list.Items))
+		for _, item := range list.Items {
+			// The operator's destination for a Cluster CR: in-cluster in Local
+			// connection mode, its name otherwise.
+			destination := item.GetName()
+			if mode, _, _ := unstructured.NestedString(item.Object, "spec", "connection", "mode"); mode == "Local" {
+				destination = inClusterDestination
+			}
+			version, _, _ := unstructured.NestedString(item.Object, "status", "superphenixVersion")
+			versions[destination] = append(versions[destination], version)
+		}
+		r.mu.Lock()
+		r.versions, r.fetched = versions, time.Now()
+		r.mu.Unlock()
+		return versions, nil
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(map[string][]string), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	r.versions, r.fetched = versions, time.Now()
-	return versions, nil
 }

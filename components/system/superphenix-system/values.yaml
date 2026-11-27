@@ -1957,6 +1957,23 @@ apps:
               # -- KaaS profiles keyed by the minimum SPX version of the AZ they apply to.
               # An AZ uses the profile with the highest key lower than or equal to its version.
               versions:
+                "0.11.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-kaas"
+                    targetRevision: "0.11.0"
+                  kubeVersions:
+                    - version: "v1.37.2"
+                    - version: "v1.36.3"
+                    - version: "v1.35.5"
+                "0.10.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-kaas"
+                    targetRevision: "0.10.0"
+                  kubeVersions:
+                    - version: "v1.36.3"
+                    - version: "v1.35.5"
                 "0.0.0":
                   repo:
                     repoURL: "ghcr.io/super-phenix/charts"

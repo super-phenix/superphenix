@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +19,11 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
-const testNamespace = "superphenix-system"
+const (
+	testNamespace   = "superphenix-system"
+	testAZCode      = "aq01-test01"
+	testDestination = "spx-aq01-test01-virt01"
+)
 
 func newCluster(namespace, name, az, mode, version string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{Object: map[string]any{
@@ -43,8 +48,8 @@ func newFakeClient(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 
 func TestClusterResolverVersion(t *testing.T) {
 	clusters := []runtime.Object{
-		newCluster(testNamespace, "spx-aq01-test01-virt01", "aq01-test01", "Remote", "0.8.2"),
-		newCluster(testNamespace, "spx-aq01-test01-storage01", "aq01-test01", "Remote", "0.7.5"),
+		newCluster(testNamespace, testDestination, testAZCode, "Remote", "0.8.2"),
+		newCluster(testNamespace, "spx-aq01-test01-storage01", testAZCode, "Remote", "0.7.5"),
 		newCluster(testNamespace, "management", "local", "Local", "0.9.0-rc.1"),
 		newCluster(testNamespace, "no-status", "aq01-test03", "Remote", ""),
 		newCluster("other-namespace", "elsewhere", "aq01-test04", "Remote", "0.8.0"),
@@ -59,12 +64,12 @@ func TestClusterResolverVersion(t *testing.T) {
 	}{
 		{
 			name: "destination names a remote cluster",
-			az:   config.AZConfig{Code: "aq01-test01", Destination: "spx-aq01-test01-virt01"},
+			az:   config.AZConfig{Code: testAZCode, Destination: testDestination},
 			want: "0.8.2",
 		},
 		{
 			name: "clusters sharing an availability zone are told apart by destination",
-			az:   config.AZConfig{Code: "aq01-test01", Destination: "spx-aq01-test01-storage01"},
+			az:   config.AZConfig{Code: testAZCode, Destination: "spx-aq01-test01-storage01"},
 			want: "0.7.5",
 		},
 		{
@@ -79,7 +84,7 @@ func TestClusterResolverVersion(t *testing.T) {
 		},
 		{
 			name:    "unknown destination",
-			az:      config.AZConfig{Code: "aq01-test01", Destination: "missing"},
+			az:      config.AZConfig{Code: testAZCode, Destination: "missing"},
 			wantErr: `0 clusters with destination "missing" in namespace "superphenix-system"`,
 		},
 		{
@@ -128,7 +133,7 @@ func TestClusterResolverVersion(t *testing.T) {
 }
 
 func TestClusterResolverCache(t *testing.T) {
-	az := config.AZConfig{Code: "aq01-test01", Destination: "spx-aq01-test01-virt01"}
+	az := config.AZConfig{Code: testAZCode, Destination: testDestination}
 
 	tests := []struct {
 		name      string
@@ -144,7 +149,7 @@ func TestClusterResolverCache(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := newFakeClient(newCluster(testNamespace, "spx-aq01-test01-virt01", "aq01-test01", "Remote", "0.8.2"))
+			client := newFakeClient(newCluster(testNamespace, testDestination, testAZCode, "Remote", "0.8.2"))
 			lists := 0
 			client.PrependReactor("list", "clusters", func(k8stesting.Action) (bool, runtime.Object, error) {
 				lists++
@@ -167,6 +172,68 @@ func TestClusterResolverCache(t *testing.T) {
 			}
 			if lists != tt.wantLists || errs != tt.wantErrs {
 				t.Errorf("lists = %d, errors = %d, want %d, %d", lists, errs, tt.wantLists, tt.wantErrs)
+			}
+		})
+	}
+}
+
+// A stalled listing must neither block a caller past its own context nor start
+// a second listing.
+func TestClusterResolverStalledListing(t *testing.T) {
+	az := config.AZConfig{Code: testAZCode, Destination: testDestination}
+
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		want    string
+		wantErr error
+	}{
+		{name: "waiting caller returns when its context ends", timeout: 20 * time.Millisecond, wantErr: context.DeadlineExceeded},
+		{name: "waiting caller shares the running listing", want: "0.8.2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFakeClient(newCluster(testNamespace, testDestination, testAZCode, "Remote", "0.8.2"))
+			started, release := make(chan struct{}), make(chan struct{})
+			var lists atomic.Int32
+			client.PrependReactor("list", "clusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if lists.Add(1) == 1 {
+					close(started)
+				}
+				<-release
+				return false, nil, nil
+			})
+			r := &ClusterResolver{client: client, namespace: testNamespace}
+
+			first := make(chan error, 1)
+			go func() {
+				_, err := r.Version(context.Background(), az)
+				first <- err
+			}()
+			<-started
+
+			ctx := context.Background()
+			if tt.timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
+				defer cancel()
+			} else {
+				time.AfterFunc(20*time.Millisecond, func() { close(release) })
+			}
+
+			got, err := r.Version(ctx, az)
+			if tt.timeout > 0 {
+				close(release)
+			}
+			if !errors.Is(err, tt.wantErr) || got != tt.want {
+				t.Errorf("Version() = %q, %v, want %q, %v", got, err, tt.want, tt.wantErr)
+			}
+			if err := <-first; err != nil {
+				t.Errorf("first Version() unexpected error: %v", err)
+			}
+			if n := lists.Load(); n != 1 {
+				t.Errorf("lists = %d, want 1", n)
 			}
 		})
 	}
