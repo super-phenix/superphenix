@@ -1,25 +1,50 @@
 #!/bin/sh
 # StorageClass parameters are immutable. RBD StorageClasses created before the
 # controller-publish CSI Secret was added cannot be updated in place, so this
-# script deletes them and lets Argo CD recreate them from their desired state.
+# script deletes them and lets the Argo CD sync that follows recreate them.
 #
 # A StorageClass is deleted only when ALL of these hold:
+#   - it is part of this Application's desired resources ($DESIRED_STORAGE_CLASSES,
+#     the RBD StorageClasses rendered by this chart), so this sync recreates it;
+#   - Argo CD's annotation tracking proves this Application owns it: its tracking-id
+#     names this Application and this exact StorageClass, and its installation-id
+#     matches this Job's. The Application is identified from the tracking metadata
+#     Argo CD stamps on this Job. Labels (app.kubernetes.io/instance) are never
+#     trusted, since any chart or user can set them;
 #   - its provisioner is $RBD_PROVISIONER (Rook's RBD CSI driver);
-#   - it references a provisioner Secret but no controller-publish Secret;
-#   - it is tracked by Argo CD (tracking annotation or instance label), so its
-#     owning Application recreates it (this sync for our own classes, self-heal
-#     for classes owned by other Applications). Unmanaged classes are only reported.
-# PVCs and PVs are never touched.
+#   - it references a provisioner Secret but no controller-publish Secret.
+# Anything else is left unchanged. PVCs and PVs are never touched.
 set -eu
 
 : "${RBD_PROVISIONER:?RBD_PROVISIONER must be set}"
+: "${JOB_NAME:?JOB_NAME must be set}"
+: "${JOB_NAMESPACE:?JOB_NAMESPACE must be set}"
+DESIRED_STORAGE_CLASSES="${DESIRED_STORAGE_CLASSES:-}"
 
-jsonpath='jsonpath={range .items[*]}{.metadata.name}{"|"}{.metadata.uid}{"|"}{.metadata.resourceVersion}{"|"}{.provisioner}{"|"}{.parameters.csi\.storage\.k8s\.io/provisioner-secret-name}{"|"}{.parameters.csi\.storage\.k8s\.io/controller-publish-secret-name}{"|"}{.parameters.csi\.storage\.k8s\.io/controller-publish-secret-namespace}{"|"}{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"|"}{.metadata.labels.app\.kubernetes\.io/instance}{"\n"}{end}'
+# --- Identify the Application running this hook from Argo CD's own tracking metadata.
+own="$(kubectl get job "$JOB_NAME" -n "$JOB_NAMESPACE" -o 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"|"}{.metadata.annotations.argocd\.argoproj\.io/installation-id}')"
+IFS='|' read -r own_tracking_id own_installation_id <<EOF
+$own
+EOF
+
+if [ -z "$own_tracking_id" ]; then
+    printf 'This Job has no Argo CD tracking-id annotation (not synced by Argo CD, or not using annotation tracking); leaving every StorageClass unchanged.\n' >&2
+    exit 0
+fi
+
+app="${own_tracking_id%%:*}"
+if [ -z "$app" ] || [ "$own_tracking_id" != "$app:batch/Job:$JOB_NAMESPACE/$JOB_NAME" ]; then
+    printf 'Unexpected tracking-id %s on this Job; leaving every StorageClass unchanged.\n' "$own_tracking_id" >&2
+    exit 0
+fi
+printf 'Running for Argo CD Application %s.\n' "$app"
+
+jsonpath='jsonpath={range .items[*]}{.metadata.name}{"|"}{.metadata.uid}{"|"}{.metadata.resourceVersion}{"|"}{.provisioner}{"|"}{.parameters.csi\.storage\.k8s\.io/provisioner-secret-name}{"|"}{.parameters.csi\.storage\.k8s\.io/controller-publish-secret-name}{"|"}{.parameters.csi\.storage\.k8s\.io/controller-publish-secret-namespace}{"|"}{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{"|"}{.metadata.annotations.argocd\.argoproj\.io/installation-id}{"\n"}{end}'
 
 # Fail the sync (set -e) if the API cannot be listed.
 classes="$(kubectl get storageclasses -o "$jsonpath")"
 
-while IFS='|' read -r name uid resource_version provisioner provisioner_secret publish_secret publish_namespace tracking_id instance; do
+while IFS='|' read -r name uid resource_version provisioner provisioner_secret publish_secret publish_namespace tracking_id installation_id; do
     [ -n "$name" ] || continue
     [ "$provisioner" = "$RBD_PROVISIONER" ] || continue
 
@@ -28,8 +53,27 @@ while IFS='|' read -r name uid resource_version provisioner provisioner_secret p
         continue
     fi
 
-    if [ -z "$tracking_id" ] && [ -z "$instance" ]; then
-        printf 'StorageClass %s lacks the controller-publish Secret but is not managed by Argo CD; leaving it unchanged.\n' "$name" >&2
+    if ! printf '%s\n' "$DESIRED_STORAGE_CLASSES" | grep -Fxq -- "$name"; then
+        printf 'StorageClass %s lacks the controller-publish Secret but is not rendered by this Application; leaving it unchanged.\n' "$name" >&2
+        continue
+    fi
+
+    # Argo CD may use an empty namespace or its destination namespace. The Job
+    # namespace need not be the destination, so accept any valid namespace label.
+    tracked=false
+    case "$tracking_id" in
+        "$app:storage.k8s.io/StorageClass:"*"/$name")
+            namespace="${tracking_id#"$app:storage.k8s.io/StorageClass:"}"
+            namespace="${namespace%"/$name"}"
+            case "$namespace" in
+                *[!a-z0-9-]*|-*|*-) ;;
+                *) if [ "${#namespace}" -le 63 ]; then tracked=true; fi ;;
+            esac
+            ;;
+    esac
+    if [ "$tracked" != true ] || [ "$installation_id" != "$own_installation_id" ]; then
+        printf 'StorageClass %s lacks the controller-publish Secret but is not tracked by Application %s (tracking-id "%s", installation-id "%s"); leaving it unchanged.\n' \
+            "$name" "$app" "$tracking_id" "$installation_id" >&2
         continue
     fi
 
@@ -38,7 +82,7 @@ while IFS='|' read -r name uid resource_version provisioner provisioner_secret p
         exit 1
     fi
 
-    printf 'Deleting StorageClass %s (missing controller-publish Secret) so Argo CD recreates it.\n' "$name"
+    printf 'Deleting StorageClass %s (missing controller-publish Secret) so Application %s recreates it.\n' "$name" "$app"
     # kubectl has no --preconditions flag: send DeleteOptions on a raw DELETE so the
     # API server refuses if the object changed since it was evaluated.
     printf '{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"%s","resourceVersion":"%s"}}' "$uid" "$resource_version" \
