@@ -1,8 +1,24 @@
 {{- /*
 Argo CD PreSync Job recreating outdated RBD StorageClasses (their parameters are immutable).
-It discovers the classes itself: see files/migrate-rbd-storageclasses.sh for the selection rules.
+See files/migrate-rbd-storageclasses.sh for the selection rules.
+
+$desired lists the RBD StorageClasses rendered by block/storageclass.yaml, i.e. this
+Application's desired StorageClasses: the Job only ever deletes one of them.
+It must mirror the loops and naming of block/storageclass.yaml (checked by the chart tests).
 */ -}}
-{{- if .Values.storageClassMigration.enabled }}
+{{- $desired := list }}
+{{- range .Values.clusters }}
+{{- if .enabled }}
+{{- $cluster := .name }}
+{{- range .blockPools }}
+{{- range .storageClasses }}
+{{- $desired = append $desired (.fullName | default (printf "%s.%s" $cluster .name)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $desired = $desired | uniq }}
+{{- if and .Values.storageClassMigration.enabled $desired }}
 {{- $name := printf "%s-sc-migration" (include "spx-ceph-conn.fullname" .) | trunc 63 | trimSuffix "-" }}
 ---
 apiVersion: v1
@@ -26,7 +42,15 @@ metadata:
 rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["storageclasses"]
-    verbs: ["list", "delete"]
+    verbs: ["list"]
+  # Deletion is restricted to the StorageClasses this chart renders.
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    resourceNames:
+{{- range $desired }}
+      - {{ . | quote }}
+{{- end }}
+    verbs: ["delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -39,6 +63,40 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# Lets the Job read the Argo CD tracking metadata stamped on itself to identify its Application.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: [{{ $name | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
   name: {{ $name }}
 subjects:
   - kind: ServiceAccount
@@ -70,4 +128,10 @@ spec:
           env:
             - name: RBD_PROVISIONER
               value: {{ printf "%s.rbd.csi.ceph.com" .Values.rookOperatorNamespace | quote }}
+            - name: JOB_NAME
+              value: {{ $name | quote }}
+            - name: JOB_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: DESIRED_STORAGE_CLASSES
+              value: {{ join "\n" $desired | quote }}
 {{- end }}
