@@ -58,6 +58,7 @@ clusters:
 #            fs: "xfs"
 #            default: true
 #            reclaimPolicy: Delete
+
 #            # -- Enable encryption for the StorageClass
 #            encryption:
 #              enabled: false
@@ -102,3 +103,12 @@ clusters:
 #          - name: "bucket" # SC name will be "<cluster>.<name>" unless fullName is set. Name must be unique across every storageclass name in the cluster.
 #            # fullName: ""
 #            reclaimPolicy: Delete
+
+# -- Pre-sync migration of RBD StorageClasses. StorageClass parameters are immutable: before each sync,
+# a Job deletes Argo CD-managed RBD StorageClasses that lack the controller-publish CSI Secret, and their
+# Application recreates them. Classes are discovered on the cluster, no list to maintain. PVs/PVCs are not touched.
+storageClassMigration:
+  # -- Render the PreSync migration Job
+  enabled: true
+  # -- Image providing `kubectl` and `/bin/sh`
+  image: "alpine/k8s:1.31.13"
