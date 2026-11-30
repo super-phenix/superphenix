@@ -112,32 +112,21 @@ spec:
   routes:
     - cidr: 198.18.0.0/16
       nextHopIP: gateway
-  {{- if $natGateway.bgpSpeaker }}
-  {{- with $natGateway.bgpSpeaker }}
+  {{- $speaker := $natGateway.bgpSpeaker }}
+  {{- if not $speaker }}
+  {{- $speaker = $.Values.bgpSpeaker | trimPrefix "'" | trimSuffix "'" | fromJson }}
+  {{- end }}
   bgpSpeaker:
-    enabled: {{ .enabled }}
-    asn: {{ .asn }}
-    remoteAsn: {{ .remoteAsn }}
-    neighbors: {{ .neighbors }}
-    {{- with .enableGracefulRestart }}
-    enableGracefulRestart: {{ . }}
+    {{- range $key, $value := $speaker }}
+    {{- if ne $key "extraArgs" }}
+    {{ $key }}: {{ $value | toJson }}
     {{- end }}
-    {{- with .routerId }}
-    routerId: {{ . | quote }}
     {{- end }}
-    {{- with .holdTime }}
-    holdTime: {{ . | quote }}
-    {{- end }}
-    {{- with .password }}
-    password: {{ . | quote }}
-    {{- end }}
-    {{- with .extraArgs }}
-    extraArgs: {{ . | toYaml | nindent 4 }}
-    {{- end }}
-  {{- end }}
-  {{- else }}
-  bgpSpeaker: {{ $.Values.bgpSpeaker | trimPrefix "'" | trimSuffix "'" | fromJson | toYaml | nindent 4 }}
-  {{- end }}
+    extraArgs:
+      - "--enable-metrics=false"
+      {{- range $speaker.extraArgs }}
+      - {{ . | quote }}
+      {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
