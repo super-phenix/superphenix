@@ -12,6 +12,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	argokaas "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/argo-app/kaas"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
@@ -226,5 +227,30 @@ func TestKaaSBodyValidation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSpecErrorMsg(t *testing.T) {
+	gpuErr := &argokaas.GpuError{Group: "gpu-pool", Reason: "empty class"}
+	nameErr := &argokaas.NodeGroupNameError{Name: "-pool", Reason: "bad"}
+	roleErr := &argokaas.NodeRoleError{Role: "-role", Reasons: []string{"bad"}}
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "gpu error", err: fmt.Errorf("failed to create app values: %w", gpuErr), want: gpuErr.Error()},
+		{name: "node group name error", err: nameErr, want: nameErr.Error()},
+		{name: "node role error", err: roleErr, want: roleErr.Error()},
+		{name: "other error stays generic", err: errors.New("boom"), want: http.StatusText(http.StatusBadRequest)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := specErrorMsg(tt.err); got != tt.want {
+				t.Errorf("specErrorMsg() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

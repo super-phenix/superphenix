@@ -5042,6 +5042,17 @@ const docTemplate = `{
                 }
             }
         },
+        "config.GpuClass": {
+            "type": "object",
+            "properties": {
+                "deviceName": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "config.GpuClassEntry": {
             "type": "object",
             "properties": {
@@ -5056,6 +5067,12 @@ const docTemplate = `{
         "config.KaaSConfig": {
             "type": "object",
             "properties": {
+                "gpuClasses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/config.GpuClass"
+                    }
+                },
                 "storageClasses": {
                     "type": "array",
                     "items": {
@@ -14036,6 +14053,13 @@ const docTemplate = `{
             "properties": {
                 "cpu": {
                     "$ref": "#/definitions/view.MachineTemplateCPU"
+                },
+                "gpus": {
+                    "description": "Gpus are the GPU classes given to each worker, like Instance.Gpus.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/config.GpuClassEntry"
+                    }
                 },
                 "memory": {
                     "$ref": "#/definitions/view.MachineTemplateMemory"

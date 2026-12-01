@@ -147,3 +147,51 @@ func TestGetGpuClassHandler(t *testing.T) {
 		})
 	}
 }
+
+func TestGetKaaSConfigHandler_GpuClasses(t *testing.T) {
+	const (
+		rtxClass  = "nvidia-rtx-pro-6000-bse"
+		a100Class = "nvidia-a100"
+	)
+
+	tests := []struct {
+		name    string
+		mapping map[string]config.GpuClassEntry
+		want    []GpuClass
+	}{
+		{name: "no mapping returns an empty list", mapping: nil, want: []GpuClass{}},
+		{
+			name: "classes are sorted and carry the device name",
+			mapping: map[string]config.GpuClassEntry{
+				rtxClass:  {ID: rtxClass, DisplayName: "NVIDIA RTX PRO 6000", DeviceName: "nvidia.com/RTX"},
+				a100Class: {ID: a100Class, DeviceName: "nvidia.com/A100"},
+			},
+			want: []GpuClass{
+				{Name: a100Class, DeviceName: "nvidia.com/A100"},
+				{Name: rtxClass, DeviceName: "nvidia.com/RTX"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := config.Global.ProductsConfig.Compute.DeviceMapping
+			config.Global.ProductsConfig.Compute.DeviceMapping = tt.mapping
+			t.Cleanup(func() { config.Global.ProductsConfig.Compute.DeviceMapping = prev })
+
+			w := httptest.NewRecorder()
+			GetKaaSConfig(w, httptest.NewRequest(http.MethodGet, "/org/prj/kaas-config", nil))
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+			}
+			var got KaaSConfig
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("invalid JSON body %q: %v", w.Body.String(), err)
+			}
+			if !reflect.DeepEqual(got.GpuClasses, tt.want) {
+				t.Errorf("gpuClasses = %v, want %v", got.GpuClasses, tt.want)
+			}
+		})
+	}
+}

@@ -27,6 +27,9 @@ const (
 	// Largest boot disk or datastore size (GiB) accepted for a KaaS cluster.
 	maxStorageGiB = validation.MaxComputeValue
 
+	// Each worker of a node group gets at most one passthrough GPU.
+	maxGpusPerWorker = 1
+
 	// Disaster recovery (dedicated control plane datastore) requires Kubernetes >= 1.35.
 	dataStoreMinMajor = 1
 	dataStoreMinMinor = 35

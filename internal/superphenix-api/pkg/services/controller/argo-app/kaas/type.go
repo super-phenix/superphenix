@@ -5,12 +5,27 @@ type GroupDeletion struct {
 }
 
 type KaaSConfig struct {
-	StorageClasses []ClassMapping `json:"storageClasses"`
+	StorageClasses []ClassMapping    `json:"storageClasses"`
+	GpuClasses     []GpuClassMapping `json:"gpuClasses"`
 }
 
 type ClassMapping struct {
 	Shortname string `json:"name"`
 	Fullname  string `json:"fullname"`
+}
+
+// GpuClassMapping maps a GPU class to its KubeVirt device name, as returned by
+// the AZ controller's internal kaas-config endpoint.
+type GpuClassMapping struct {
+	Name       string `json:"name"`
+	DeviceName string `json:"deviceName"`
+}
+
+// GPU is a GPU class requested for each worker of a node group. The same shape
+// is used in the console request (group.gpu) and in the chart values
+// (template.gpus).
+type GPU struct {
+	Device string `json:"device" yaml:"device"`
 }
 
 type KaaSSpec struct {
@@ -44,6 +59,7 @@ type Group struct {
 	BootDiskSize int           `json:"bootDiskSize"`
 	StorageClass string        `json:"storageClass"`
 	Subnets      []GroupSubnet `json:"subnets"`
+	Gpu          []GPU         `json:"gpu,omitempty"`
 	Version      int           `json:"version,omitempty"`
 }
 
@@ -134,6 +150,7 @@ type Template struct {
 	BootDisk          BootDisk    `yaml:"bootDisk,omitempty"`
 	ImageTag          string      `yaml:"imageTag,omitempty"`
 	Interfaces        []Interface `yaml:"interfaces,omitempty"`
+	Gpus              []GPU       `yaml:"gpus,omitempty"`
 	AdditionalVolumes struct {
 		Disks map[string]BootDisk `yaml:"disks,omitempty"`
 	} `yaml:"additionalVolumes,omitempty"`

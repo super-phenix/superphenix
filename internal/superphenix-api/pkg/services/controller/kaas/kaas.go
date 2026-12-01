@@ -634,6 +634,10 @@ func specErrorMsg(err error) string {
 	if errors.As(err, &nameErr) {
 		return nameErr.Error()
 	}
+	var gpuErr *argokaas.GpuError
+	if errors.As(err, &gpuErr) {
+		return gpuErr.Error()
+	}
 	return http.StatusText(http.StatusBadRequest)
 }
 

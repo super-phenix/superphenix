@@ -127,7 +127,7 @@ func CreateKaaSAppValues(ctx context.Context, localId, location string, spec Kaa
 			interfaces = append(interfaces, Interface{Subnet: subnet.Id})
 		}
 
-		err = parseNodeGroup(instances, group, interfaces)
+		err = parseNodeGroup(instances, group, interfaces, kaasConfig.GpuClasses)
 		if err != nil {
 			log.Error().Err(err).
 				Str("localId", localId).
@@ -328,6 +328,9 @@ func CreateKaaSAppValues(ctx context.Context, localId, location string, spec Kaa
 	return string(valuesBytes[:]), groupToRemove, nil
 }
 
+// helmKeyEscaper escapes the characters helm --set splits a key on.
+var helmKeyEscaper = strings.NewReplacer(`\`, `\\`, `.`, `\.`, `,`, `\,`, `[`, `\[`, `=`, `\=`)
+
 // CreateArgoApp builds the ArgoCD application body for a KaaS deployment
 // rendering chart.
 func CreateArgoApp(
@@ -345,6 +348,9 @@ func CreateArgoApp(
 	helmParams.WriteString(fmt.Sprintf("--set location=%s  --set organizationID=%s  --set projectID=%s", az.Code, metadata.OrgId, metadata.ProjectId))
 	for _, class := range kaasConfig.StorageClasses {
 		helmParams.WriteString(fmt.Sprintf("  --set storageClassMapping.%s=%s", class.Shortname, class.Fullname))
+	}
+	for _, class := range kaasConfig.GpuClasses {
+		fmt.Fprintf(&helmParams, "  --set deviceMapping.%s=%s", helmKeyEscaper.Replace(class.Name), class.DeviceName)
 	}
 
 	appName := fmt.Sprintf("%s-%s", KaasPrefix, metadata.GetResourceEffectiveID())
@@ -375,8 +381,35 @@ func CreateArgoApp(
 	}, gtr, nil
 }
 
+// validateGpus checks the GPU classes requested for a node group against the
+// classes of the AZ.
+func validateGpus(group Group, gpuClasses []GpuClassMapping) error {
+	if len(group.Gpu) > maxGpusPerWorker {
+		return &GpuError{Group: group.Name, Reason: fmt.Sprintf("%d gpus requested, at most %d allowed", len(group.Gpu), maxGpusPerWorker)}
+	}
+	for _, gpu := range group.Gpu {
+		if gpu.Device == "" {
+			return &GpuError{Group: group.Name, Reason: "empty class"}
+		}
+		if !slices.ContainsFunc(gpuClasses, func(c GpuClassMapping) bool { return c.Name == gpu.Device }) {
+			return &GpuError{Group: group.Name, Reason: fmt.Sprintf("unknown class %q", gpu.Device)}
+		}
+	}
+	return nil
+}
+
+// GpuError is a node group GPU request rejected by validateGpus.
+type GpuError struct {
+	Group  string
+	Reason string
+}
+
+func (e *GpuError) Error() string {
+	return fmt.Sprintf("invalid gpu for node group %q: %s", e.Group, e.Reason)
+}
+
 // parseNodeGroup validates a node group and adds it to the instances map.
-func parseNodeGroup(instances map[string]Instance, group Group, interfaces []Interface) error {
+func parseNodeGroup(instances map[string]Instance, group Group, interfaces []Interface, gpuClasses []GpuClassMapping) error {
 	if group.Version < 0 {
 		return fmt.Errorf("version must be equals or greater than 0")
 	}
@@ -393,6 +426,10 @@ func parseNodeGroup(instances map[string]Instance, group Group, interfaces []Int
 
 	storage := resource.MustParse(fmt.Sprintf(quantityFormat, group.BootDiskSize))
 
+	if err := validateGpus(group, gpuClasses); err != nil {
+		return err
+	}
+
 	instances[group.Name] = Instance{
 		Deployment: Deployment{
 			Replicas: group.Replicas,
@@ -403,6 +440,7 @@ func parseNodeGroup(instances map[string]Instance, group Group, interfaces []Int
 			Cores:      group.Cpu,
 			Memory:     group.Memory,
 			Interfaces: interfaces,
+			Gpus:       group.Gpu,
 			BootDisk: BootDisk{
 				Storage:          storage.String(),
 				StorageClassName: group.StorageClass,
@@ -466,6 +504,7 @@ func isSameGroup(g1, g2 Group) bool {
 		g1.BootDiskSize != g2.BootDiskSize ||
 		g1.StorageClass != g2.StorageClass ||
 		g1.Name != g2.Name ||
+		!slices.Equal(g1.Gpu, g2.Gpu) ||
 		len(g1.Subnets) != len(g2.Subnets) {
 		return false
 	}
