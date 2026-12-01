@@ -1419,7 +1419,7 @@ apps:
     namespace: "csi-addons-system"
     repoURL: "oci://ghcr.io/super-phenix/charts/csi-addons"
     path: "."
-    targetRevision: "0.1.0"
+    targetRevision: "0.14.0"
     helm:
       chart: "csi-addons"
       releaseName: "csi-addons"
@@ -1438,7 +1438,7 @@ apps:
     namespace: "csi-snapshotter-system"
     repoURL: "oci://ghcr.io/super-phenix/charts/external-snapshotter"
     path: "."
-    targetRevision: "0.1.0"
+    targetRevision: "8.7.0"
     helm:
       chart: "external-snapshotter"
       releaseName: "external-snapshotter"
