@@ -8,8 +8,7 @@
 {{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
 {{- $roles := splitList "," (include "sfs-dbaas-postgresql.roles" $db) }}
 {{- $subnetID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required "Must provide a subnet" $db.subnet)) }}
-{{- $proxyLocalID := printf "proxy.%s" $localID }}
-{{- $proxyID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $proxyLocalID) }}
+{{- $proxyName := printf "postgres-proxy-%s" $dbID }}
 {{- $apiProvider := printf "%s.%s.ovn" $apiNetwork.name $apiNetwork.namespace }}
 
 {{- $config := include "sfs-dbaas-postgresql.proxyConfig" (dict "root" $ "dbID" $dbID "roles" $roles "maxConnections" ($db.maxConnections | default 100)) }}
@@ -18,11 +17,11 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $proxyID | quote }}
+  name: {{ $proxyName | quote }}
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
-    superphenix.net/resourceEffectiveID: {{ $proxyID | quote }}
-    superphenix.net/resourceLocalID: {{ $proxyLocalID | quote }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
 data:
@@ -33,11 +32,11 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $proxyID | quote }}
+  name: {{ $proxyName | quote }}
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
-    superphenix.net/resourceEffectiveID: {{ $proxyID | quote }}
-    superphenix.net/resourceLocalID: {{ $proxyLocalID | quote }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
 spec:
@@ -45,7 +44,7 @@ spec:
   selector:
     matchLabels:
       superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-      superphenix.net/workloadClass: dbaas-proxy
+      superphenix.net/workloadClass: dbaas-postgresql-proxy
   template:
     metadata:
       labels:
@@ -54,7 +53,7 @@ spec:
         superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
         superphenix.net/resourceLocalID: {{ $localID | quote }}
         superphenix.net/resourceName: {{ $db.name | quote }}
-        superphenix.net/workloadClass: dbaas-proxy
+        superphenix.net/workloadClass: dbaas-postgresql-proxy
         superphenix.net/generated: "true"
       annotations:
         checksum/config: {{ $config | sha256sum }}
@@ -80,7 +79,7 @@ spec:
               labelSelector:
                 matchLabels:
                   superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-                  superphenix.net/workloadClass: dbaas-proxy
+                  superphenix.net/workloadClass: dbaas-postgresql-proxy
       containers:
       - name: haproxy
         image: {{ $proxy.image | quote }}
@@ -106,7 +105,7 @@ spec:
       volumes:
       - name: config
         configMap:
-          name: {{ $proxyID | quote }}
+          name: {{ $proxyName | quote }}
 
 {{- if gt (int $proxy.replicas) 1 }}
 
@@ -114,11 +113,11 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ $proxyID | quote }}
+  name: {{ $proxyName | quote }}
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
-    superphenix.net/resourceEffectiveID: {{ $proxyID | quote }}
-    superphenix.net/resourceLocalID: {{ $proxyLocalID | quote }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
 spec:
@@ -126,7 +125,7 @@ spec:
   selector:
     matchLabels:
       superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-      superphenix.net/workloadClass: dbaas-proxy
+      superphenix.net/workloadClass: dbaas-postgresql-proxy
 {{- end }}
 
 {{- end }}
