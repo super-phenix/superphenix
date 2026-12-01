@@ -110,7 +110,7 @@ func TestUnstructuredToEndpoints(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := unstructuredToEndpoints(newLBRule("ns", testLocalId, tt.ports...))
+			got := unstructuredToEndpoints(newLBRule("ns", testEffectiveId(t), tt.ports...))
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("unstructuredToEndpoints() = %+v, want %+v", got, tt.want)
 			}

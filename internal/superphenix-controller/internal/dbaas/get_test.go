@@ -42,7 +42,7 @@ func TestGetDBaaS(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setFakeDynamicClient(t, tt.objects(t)...)
-			setFakeWatcher(t, informers.SwitchLBRules, newLBRule(testNamespace(t), testLocalId, 5432, 5434))
+			setFakeWatcher(t, informers.SwitchLBRules, newLBRule(testNamespace(t), testEffectiveId(t), 5432, 5434))
 
 			got, err := GetDBaaS(context.Background(), testNamespace(t), testEffectiveId(t))
 			if (err != nil) != tt.wantErr {
