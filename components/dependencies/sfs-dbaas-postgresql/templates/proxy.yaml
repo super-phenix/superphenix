@@ -41,6 +41,14 @@ metadata:
     superphenix.net/generated: "true"
 spec:
   replicas: {{ $proxy.replicas }}
+  # Time for the load balancer health checks to pass
+  minReadySeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # No extra pod during updates
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
