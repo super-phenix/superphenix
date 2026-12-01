@@ -59,7 +59,7 @@ func TestGetCredentials(t *testing.T) {
 				objs = append(objs, newCluster(t, projectId))
 			}
 			setFakeDynamicClient(t, objs...)
-			setFakeWatcher(t, informers.SwitchLBRules, newLBRule(namespace, testLocalId, 5432, 5434))
+			setFakeWatcher(t, informers.SwitchLBRules, newLBRule(namespace, eid, 5432, 5434))
 
 			fakeClient := fake.NewClientset()
 			if !tt.noSecret {

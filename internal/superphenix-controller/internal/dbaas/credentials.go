@@ -7,8 +7,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
-	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -42,6 +40,6 @@ func GetCredentials(ctx context.Context, namespace, effectiveId string) (Credent
 		Username:  string(secret.Data["username"]),
 		Password:  string(secret.Data["password"]),
 		DBName:    string(secret.Data["dbname"]),
-		Endpoints: listEndpoints(ctx, namespace, cluster.GetLabels()[spxId.SpxLabelResourceLocalID]),
+		Endpoints: listEndpoints(ctx, namespace, cluster.GetName()),
 	}, nil
 }

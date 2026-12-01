@@ -145,7 +145,7 @@ func newCluster(t *testing.T, projectId string) *unstructured.Unstructured {
 }
 
 // newLBRule builds the cluster-scoped SwitchLBRule the chart renders for a database.
-func newLBRule(namespace, localId string, ports ...int64) *unstructured.Unstructured {
+func newLBRule(namespace, effectiveId string, ports ...int64) *unstructured.Unstructured {
 	specPorts := make([]any, 0, len(ports))
 	for _, port := range ports {
 		specPorts = append(specPorts, map[string]any{"port": port, "targetPort": port, "protocol": "TCP"})
@@ -156,10 +156,10 @@ func newLBRule(namespace, localId string, ports ...int64) *unstructured.Unstruct
 			"apiVersion": "kubeovn.io/v1",
 			"kind":       "SwitchLBRule",
 			"metadata": map[string]any{
-				"name": "lb",
+				"name": RenderedPrefix + effectiveId,
 				"labels": map[string]any{
-					spxId.SpxLabelProjectID:       namespace,
-					spxId.SpxLabelResourceLocalID: LBLocalIDPrefix + localId,
+					spxId.SpxLabelProjectID:           namespace,
+					spxId.SpxLabelResourceEffectiveID: effectiveId,
 				},
 			},
 			"spec": map[string]any{
@@ -171,20 +171,26 @@ func newLBRule(namespace, localId string, ports ...int64) *unstructured.Unstruct
 }
 
 // newEIP builds the cluster-scoped IptablesEIP the chart renders for a database with external access.
-func newEIP(namespace, localId, ip string) *unstructured.Unstructured {
+func newEIP(namespace, effectiveId, ip string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "kubeovn.io/v1",
 			"kind":       "IptablesEIP",
 			"metadata": map[string]any{
-				"name": "eip",
+				"name": RenderedPrefix + effectiveId,
 				"labels": map[string]any{
-					spxId.SpxLabelProjectID:       namespace,
-					spxId.SpxLabelResourceLocalID: EIPLocalIDPrefix + localId,
+					spxId.SpxLabelProjectID:           namespace,
+					spxId.SpxLabelResourceEffectiveID: effectiveId,
 				},
 			},
 			"spec":   map[string]any{},
 			"status": map[string]any{"ip": ip},
 		},
 	}
+}
+
+// asRaw renames obj to the database effective ID.
+func asRaw(obj *unstructured.Unstructured, effectiveId string) *unstructured.Unstructured {
+	obj.SetName(effectiveId)
+	return obj
 }
