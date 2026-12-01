@@ -12,8 +12,8 @@ var (
 
 const (
 	AppPrefix = "dbaas"
-	// eipLocalIDPrefix prefixes the database localID in the localID of its EIP, like the sfs-dbaas-postgresql chart.
-	eipLocalIDPrefix = "eip."
+	// eipNamePrefix is the prefix of database EIP names.
+	eipNamePrefix = "postgres-"
 
 	quantityFormat = "%dGi"
 

@@ -7,11 +7,8 @@ const (
 	// AppSecretSuffix names the Secret CloudNative-PG creates for the application user.
 	AppSecretSuffix = "-app"
 
-	// LBLocalIDPrefix prefixes the database localID in the localID of its SwitchLBRule.
-	LBLocalIDPrefix = "lb."
-
-	// EIPLocalIDPrefix prefixes the database localID in the localID of its EIP.
-	EIPLocalIDPrefix = "eip."
+	// RenderedPrefix is the prefix of database SwitchLBRule and EIP names.
+	RenderedPrefix = "postgres-"
 )
 
 // proxyPortRoles maps the sfs-dbaas-postgresql proxy ports to the CloudNative-PG service they serve.

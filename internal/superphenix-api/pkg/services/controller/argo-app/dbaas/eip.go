@@ -6,9 +6,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// EipEffectiveID returns the effective ID of the EIP the sfs-dbaas-postgresql chart renders for a database.
-func EipEffectiveID(projectId, localId string) (string, error) {
-	return effectiveID(projectId, eipLocalIDPrefix+localId)
+// EipName returns the name of a database's EIP.
+func EipName(effectiveId string) string {
+	return eipNamePrefix + effectiveId
 }
 
 // effectiveID computes a resource effective ID like the uuidv5 Argo plugin.

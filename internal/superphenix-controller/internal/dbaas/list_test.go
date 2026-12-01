@@ -25,7 +25,7 @@ func TestListDBaaS(t *testing.T) {
 				return []*unstructured.Unstructured{newCluster(t, testProjectId)}
 			},
 			lbRules: func(t *testing.T) []*unstructured.Unstructured {
-				return []*unstructured.Unstructured{newLBRule(testNamespace(t), testLocalId, 5432, 5434)}
+				return []*unstructured.Unstructured{newLBRule(testNamespace(t), testEffectiveId(t), 5432, 5434)}
 			},
 			wantCount:     1,
 			wantEndpoints: 2,
@@ -36,7 +36,7 @@ func TestListDBaaS(t *testing.T) {
 				return []*unstructured.Unstructured{newCluster(t, testProjectId)}
 			},
 			lbRules: func(t *testing.T) []*unstructured.Unstructured {
-				return []*unstructured.Unstructured{newLBRule("spx-"+testOtherProject, testLocalId, 5432)}
+				return []*unstructured.Unstructured{newLBRule("spx-"+testOtherProject, testEffectiveId(t), 5432)}
 			},
 			wantCount: 1,
 		},
@@ -46,7 +46,7 @@ func TestListDBaaS(t *testing.T) {
 				return []*unstructured.Unstructured{newCluster(t, testProjectId)}
 			},
 			lbRules: func(t *testing.T) []*unstructured.Unstructured {
-				return []*unstructured.Unstructured{newLBRule(testNamespace(t), testOtherLocalId, 5432)}
+				return []*unstructured.Unstructured{newLBRule(testNamespace(t), "spx-"+testOtherLocalId, 5432)}
 			},
 			wantCount: 1,
 		},

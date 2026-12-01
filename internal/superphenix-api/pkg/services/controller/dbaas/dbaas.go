@@ -171,7 +171,7 @@ func (h *Service) GetDBaaS(w http.ResponseWriter, r *http.Request) {
 		log.Err(err).Str("effectiveId", resourceEId).Msg("Failed to fetch app")
 	}
 	if appFound && app.Spec.ExternalAccess {
-		result.ExternalAccess = externalAccess(r.Context(), projectDb.ID.String(), productResponse.ID)
+		result.ExternalAccess = &DBaaSExternalAccess{EipEId: argodbaas.EipName(resourceEId)}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -581,17 +581,6 @@ func (h *Service) fetchDBaaSApp(ctx context.Context, projectId, resourceEId stri
 	app.Chart = argodbaas.ChartFromApp(appView)
 
 	return app, true, nil
-}
-
-// externalAccess returns the EIP of a database from its local ID.
-func externalAccess(ctx context.Context, projectId, localId string) *DBaaSExternalAccess {
-	eid, err := argodbaas.EipEffectiveID(projectId, localId)
-	if err != nil {
-		log := logger.GetLogger(ctx)
-		log.Err(err).Str("localId", localId).Msg("Failed to compute the EIP effective ID")
-		return nil
-	}
-	return &DBaaSExternalAccess{EipEId: eid}
 }
 
 // getDBaaSConfig fetches the AZ specific configuration.
