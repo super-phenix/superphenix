@@ -216,6 +216,19 @@ Do not match Subnets with a "generated" label
 {{- end }}
 
 {{/*
+Do not match DNAT rules with a "generated" label
+*/}}
+{{- define "policies.mcNotGeneratedDnat" -}}
+{{- $generatedLabel := include "policies.generatedLabel" . -}}
+# Do not match DNAT rules with a "generated" label
+- name: matchNotGeneratedDnat
+  expression: |
+    object.kind != "IptablesDnatRule" ||
+    !has(object.metadata.labels) ||
+    !({{ $generatedLabel }} in object.metadata.labels)
+{{- end }}
+
+{{/*
 Do not match Volume Snapshots with labels starting with "snapshot.kubevirt.io/source-vm"
 */}}
 {{- define "policies.mcNotSourcedVolSnap" -}}
@@ -353,6 +366,9 @@ matchConditions:
   {{- end }}
   {{- if has "notGeneratedSubnet" $mc -}}
   {{- include "policies.mcNotGeneratedSubnet" . | nindent 2 -}}
+  {{- end }}
+  {{- if has "notGeneratedDnat" $mc -}}
+  {{- include "policies.mcNotGeneratedDnat" . | nindent 2 -}}
   {{- end }}
   {{- if has "notSourcedVolSnap" $mc -}}
   {{- include "policies.mcNotSourcedVolSnap" . | nindent 2 -}}
