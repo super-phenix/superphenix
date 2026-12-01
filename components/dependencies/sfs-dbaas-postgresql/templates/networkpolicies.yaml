@@ -4,20 +4,19 @@
 {{- $projectID := $.Values.projectID -}}
 {{- $defaults := $.Values.databaseDefaults -}}
 {{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
-{{- $netpolLocalID := printf "internal.%s" $localID }}
 
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: db-internal-{{ $dbID }}
+  name: postgres-internal-{{ $dbID }}
   annotations:
     ovn.kubernetes.io/network_policy_enforcement: lax
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
     superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-    superphenix.net/resourceLocalID: {{ $netpolLocalID | quote }}
-    superphenix.net/resourceName: {{ $netpolLocalID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
+    superphenix.net/resourceName: {{ printf "internal.%s" $localID | quote }}
     superphenix.net/generated: "true"
 spec:
   podSelector:
@@ -46,30 +45,28 @@ spec:
     - podSelector:
         matchLabels:
           superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-          superphenix.net/workloadClass: dbaas-proxy
+          superphenix.net/workloadClass: dbaas-postgresql-proxy
     ports:
     - port: {{ $defaults.port }}
-
-{{- $proxyNetpolLocalID := printf "proxy.%s" $localID }}
 
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: db-proxy-{{ $dbID }}
+  name: postgres-proxy-{{ $dbID }}
   annotations:
     ovn.kubernetes.io/network_policy_enforcement: lax
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
     superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-    superphenix.net/resourceLocalID: {{ $proxyNetpolLocalID | quote }}
-    superphenix.net/resourceName: {{ $proxyNetpolLocalID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
+    superphenix.net/resourceName: {{ printf "proxy.%s" $localID | quote }}
     superphenix.net/generated: "true"
 spec:
   podSelector:
     matchLabels:
       superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
-      superphenix.net/workloadClass: dbaas-proxy
+      superphenix.net/workloadClass: dbaas-postgresql-proxy
   policyTypes:
   - Ingress
   - Egress

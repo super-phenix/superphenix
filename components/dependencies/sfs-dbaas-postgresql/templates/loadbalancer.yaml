@@ -5,8 +5,6 @@
 {{- $defaults := $.Values.databaseDefaults -}}
 {{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
 {{- $roles := splitList "," (include "sfs-dbaas-postgresql.roles" $db) }}
-{{- $lbLocalID := printf "lb.%s" $localID }}
-{{- $lbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $lbLocalID) }}
 {{- $vip := required "Must provide a VIP for the load balancer" ($db.loadBalancer).vip }}
 {{- $subnetID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required "Must provide a subnet" $db.subnet)) }}
 {{- $vpcID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required (printf "Database %s must set vpc" $localID) $db.vpc)) }}
@@ -15,11 +13,11 @@
 apiVersion: kubeovn.io/v1
 kind: SwitchLBRule
 metadata:
-  name: {{ $lbID | quote }}
+  name: "postgres-{{ $dbID }}"
   labels:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
-    superphenix.net/resourceEffectiveID: {{ $lbID | quote }}
-    superphenix.net/resourceLocalID: {{ $lbLocalID | quote }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
   annotations:
@@ -49,7 +47,7 @@ spec:
   # Proxies in the customer subnet, they follow the instances through the CloudNative-PG services
   selector:
   - {{ printf "superphenix.net/resourceEffectiveID:%s" $dbID | quote }}
-  - "superphenix.net/workloadClass:dbaas-proxy"
+  - "superphenix.net/workloadClass:dbaas-postgresql-proxy"
 
 {{- end }}
 {{- end }}
