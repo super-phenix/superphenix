@@ -4,12 +4,12 @@
 {{- $projectID := $.Values.projectID -}}
 {{- $defaults := $.Values.databaseDefaults -}}
 {{- $proxy := $defaults.proxy -}}
-{{- $apiNetwork := $proxy.apiNetwork -}}
+{{- $serviceNetwork := $proxy.serviceNetwork -}}
 {{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
 {{- $roles := splitList "," (include "sfs-dbaas-postgresql.roles" $db) }}
 {{- $subnetID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required "Must provide a subnet" $db.subnet)) }}
 {{- $proxyName := printf "postgres-proxy-%s" $dbID }}
-{{- $apiProvider := printf "%s.%s.ovn" $apiNetwork.name $apiNetwork.namespace }}
+{{- $serviceProvider := printf "%s.%s.ovn" $serviceNetwork.name $serviceNetwork.namespace }}
 
 {{- $config := include "sfs-dbaas-postgresql.proxyConfig" (dict "root" $ "dbID" $dbID "roles" $roles "maxConnections" ($db.maxConnections | default 100)) }}
 
@@ -67,9 +67,9 @@ spec:
         checksum/config: {{ $config | sha256sum }}
         # Primary interface on the customer subnet, targeted by the load balancer
         v1.multus-cni.io/default-network: {{ printf "%s/%s" $.Release.Namespace $subnetID | quote }}
-        # Secondary interface reaching the cluster services
-        k8s.v1.cni.cncf.io/networks: {{ printf "%s/%s" $apiNetwork.namespace $apiNetwork.name | quote }}
-        {{ printf "%s.kubernetes.io/routes" $apiProvider }}: {{ toJson $apiNetwork.routes | quote }}
+        # Secondary IPv6-only interface reaching the cluster services
+        k8s.v1.cni.cncf.io/networks: {{ printf "%s/%s" $serviceNetwork.namespace $serviceNetwork.name | quote }}
+        {{ printf "%s.kubernetes.io/routes" $serviceProvider }}: {{ toJson $serviceNetwork.routes | quote }}
     spec:
       securityContext:
         # haproxy user of the image
