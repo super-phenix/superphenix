@@ -843,24 +843,15 @@ apps:
 
           # Live migration configuration for VMs
           migrations:
-            # If the VM cannot be migrated within an acceptable time using non-disrupting
-            # methods, we switch to a migration that allows for disruptions. This helps with
-            # big VMs that are hard to migrate, but also risks interrupting workload.
-            # The timeout to switch to a disrupting migration is defined by 'completionTimeoutPerGiB'.
-            allowWorkloadDisruption: true
+            # Do not allow disrupting VMs, which may cause crashes/paused VMs.
+            allowWorkloadDisruption: false
 
-            # Timeout in seconds per GiB of memory before we switch to a disrupting migration.
-            # For a VM of 10Gi, it will take 1200s for the non-disrupting migration to timeout
-            # and switch to a disrupting method.
-            completionTimeoutPerGiB: 120
-
-            # Post-copy migrations poses risks of data loss, which we want to avoid at all cost.
-            # Setting this value to false makes disrupting migrations use the "paused mode" which
-            # may freeze the VM but guarantees no data loss.
+            # Post-copy migrations pose risks of data loss, which we want to avoid at all cost.
             allowPostCopy: false
 
-            # Do not throttle VMs to optimize VM live migrations
-            allowAutoConverge: false
+            # Throttle VMs to optimize VM live migrations when they're slow to converge.
+            # This helps with big VMs that are hard to migrate by slowing them down.
+            allowAutoConverge: true
 
             # Max bandwidth allocated per migration.
             bandwidthPerMigration: 64Mi
@@ -873,8 +864,12 @@ apps:
             # Prevents overloads when draining a node.
             parallelOutboundMigrationsPerNode: 10
 
-            # Maximum amount of time where no copying happens during the migration.
+            # Timeout in seconds per GiB of memory before we consider the migration failed.
+            completionTimeoutPerGiB: 120
+
+            # Maximum amount of time when no copying happens during the migration.
             # Once the timeout is reached, we consider the migration to be failed.
+            # Resets everytime progress is made.
             progressTimeout: 150
 
           # Default network configuration of the VMs
@@ -1954,6 +1949,34 @@ apps:
         productsConfig:
           argoApp:
             kubernetes:
+              # -- KaaS profiles keyed by the minimum SPX version of the AZ they apply to.
+              # An AZ uses the profile with the highest key lower than or equal to its version.
+              versions:
+                "0.11.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-kaas"
+                    targetRevision: "0.11.0"
+                  kubeVersions:
+                    - version: "v1.37.2"
+                    - version: "v1.36.3"
+                    - version: "v1.35.5"
+                "0.10.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-kaas"
+                    targetRevision: "0.10.0"
+                  kubeVersions:
+                    - version: "v1.36.3"
+                    - version: "v1.35.5"
+                "0.0.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-kaas"
+                    targetRevision: "0.6.3"
+                  kubeVersions:
+                    - version: "v1.36.3"
+                    - version: "v1.35.5"
               # sfs-kaas >= 0.7.0: `<az code>: {internal, external}`.
               # sfs-kaas < 0.7.0: `<region>: <domain>`.
               azDomains:

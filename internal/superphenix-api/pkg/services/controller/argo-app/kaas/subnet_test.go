@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 )
 
 func TestParseSubnetId(t *testing.T) {
@@ -42,7 +40,6 @@ func TestParseSubnetId(t *testing.T) {
 }
 
 func TestCreateKaaSAppValuesRejectsInvalidSubnet(t *testing.T) {
-	config.Global.ProductsConfig.ArgoApp.Kubernetes.KubeVersions = []config.KubeVersionConfig{{Version: "1.24.0"}}
 	kaasConfig := KaaSConfig{StorageClasses: []ClassMapping{{Shortname: "sc1", Fullname: "storage-class-1"}}}
 
 	spec := func(subnetId string) KaaSSpec {
@@ -73,7 +70,6 @@ func TestCreateKaaSAppValuesRejectsInvalidSubnet(t *testing.T) {
 // The group version changes when the node group changes: the same subnet written in
 // another case must keep it, another subnet must increment it.
 func TestCreateKaaSAppValuesSubnetCaseKeepsGroupVersion(t *testing.T) {
-	config.Global.ProductsConfig.ArgoApp.Kubernetes.KubeVersions = []config.KubeVersionConfig{{Version: "1.24.0"}}
 	kaasConfig := KaaSConfig{StorageClasses: []ClassMapping{{Shortname: "sc1", Fullname: "storage-class-1"}}}
 
 	spec := func(subnetId string, version int) KaaSSpec {

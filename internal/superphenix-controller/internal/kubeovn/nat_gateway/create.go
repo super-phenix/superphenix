@@ -51,7 +51,7 @@ func CreateNatGateway(ctx context.Context, info CreateNatGwInfo) error {
 				RouterID:              bgpSpeakerDefault.RouterID,
 				Password:              bgpSpeakerDefault.Password,
 				EnableGracefulRestart: bgpSpeakerDefault.EnableGracefulRestart,
-				ExtraArgs:             bgpSpeakerDefault.ExtraArgs,
+				ExtraArgs:             append(append([]string{}, bgpSpeakerDefault.ExtraArgs...), "--enable-metrics=false"),
 			},
 		},
 	}, metav1.CreateOptions{})
