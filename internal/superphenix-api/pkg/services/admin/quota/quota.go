@@ -3,8 +3,8 @@ package quota
 import (
 	"net/http"
 
-	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/quotasync"
+	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/quota"
 	quotaService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/quota"
 )
 

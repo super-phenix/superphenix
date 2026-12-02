@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
 	"testing"
 	"time"
+
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-chi/chi/v5"

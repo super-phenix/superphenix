@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	argokaas "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/argo-app/kaas"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	"github.com/super-phenix/superphenix/pkg/utils/validation"

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 
 	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"
 

@@ -6,12 +6,12 @@ import (
 	"strings"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authorization/permify"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/product"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/project"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication/jwt"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/proxy"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/product"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/router"
 	apiToken "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/auth/apitoken"
 

@@ -3,9 +3,10 @@ package authentication
 import (
 	"context"
 	"net/http/httptest"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
 	"testing"
+
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"

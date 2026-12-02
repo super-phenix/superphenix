@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/advisorylock"
-	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/quota"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/advisorylock"
+	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/quota"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 )
 

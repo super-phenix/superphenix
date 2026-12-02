@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/advisorylock"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/advisorylock"
 	gcLog "github.com/super-phenix/superphenix/pkg/utils/log"
 
 	"github.com/google/uuid"

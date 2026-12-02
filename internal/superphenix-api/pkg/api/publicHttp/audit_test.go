@@ -30,7 +30,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/organization"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/permission"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/user"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/manager"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/project"
 	quotaService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/region/az"
@@ -54,7 +53,6 @@ func declaredRegistry() *router.Registry {
 		membership.Module(membership.New(cfg)),
 		permission.Module(permission.New(cfg)),
 		project.Module(project.New(cfg)),
-		manager.Module(cfg, manager.New(cfg)),
 		auditlog.Module(auditlog.New(cfg)),
 
 		instancectrl.Module(cfg, instancectrl.New(cfg)),

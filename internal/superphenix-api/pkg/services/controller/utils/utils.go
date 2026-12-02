@@ -10,14 +10,14 @@ import (
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/az"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/product"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/project"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	httpModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/proxy"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/product"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
