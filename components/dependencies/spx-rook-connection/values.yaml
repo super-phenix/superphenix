@@ -28,6 +28,7 @@ clusters:
 #      rbdNodeSecretName: ""
 #      # -- Name of the CSI provisioner secret (defaults to cluster name)
 #      rbdProvisionerSecretName: ""
+#    # Remote clusters also receive a rook-csi-rbd-provisioner Secret in their namespace as a backup.
 #    username: "spx-aq01-test01-virt01.local-block"
 #    token: "test"
 #    # -- Initial MON we will contact to retrieve the entire MON list
@@ -58,6 +59,7 @@ clusters:
 #            fs: "xfs"
 #            default: true
 #            reclaimPolicy: Delete
+
 #            # -- Enable encryption for the StorageClass
 #            encryption:
 #              enabled: false
@@ -102,3 +104,13 @@ clusters:
 #          - name: "bucket" # SC name will be "<cluster>.<name>" unless fullName is set. Name must be unique across every storageclass name in the cluster.
 #            # fullName: ""
 #            reclaimPolicy: Delete
+
+# -- Pre-sync migration of RBD StorageClasses. StorageClass parameters are immutable: before each sync, a Job
+# deletes the RBD StorageClasses rendered by this chart that lack the controller-publish CSI Secret, and the sync
+# recreates them. A class is only deleted when Argo CD's tracking annotations prove this Application owns it;
+# classes owned by other Applications or unmanaged ones are left unchanged. PVs/PVCs are not touched.
+storageClassMigration:
+  # -- Render the PreSync migration Job
+  enabled: true
+  # -- Image providing `kubectl` and `/bin/sh`
+  image: "alpine/k8s:1.31.13"
