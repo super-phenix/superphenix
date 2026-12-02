@@ -97,6 +97,8 @@ HAProxy configuration forwarding each proxy port to its CloudNative-PG service
 {{- $defaults := $.Values.databaseDefaults -}}
 global
   log stdout format raw local0
+  # Resolve IPv6 addresses only
+  dns-accept-family ipv6
   # Unset, HAProxy derives it from the fd limit and preallocates for it
   maxconn {{ mul (int .maxConnections) (len .roles) }}
 defaults
@@ -106,13 +108,13 @@ defaults
   timeout client 1h
   timeout server 1h
 resolvers k8s
-  parse-resolv-conf
+  nameserver dns {{ $defaults.proxy.dnsServer }}:53
   hold valid 10s
 {{- range $role := .roles }}
 frontend fe_{{ $role }}
   bind :{{ get $defaults.proxy.ports $role }}
   default_backend be_{{ $role }}
 backend be_{{ $role }}
-  server {{ $role }} {{ printf "%s-%s.%s.svc.%s" $dbID $role $.Release.Namespace $defaults.clusterDomain }}:{{ $defaults.port }} resolvers k8s resolve-prefer ipv6 init-addr none check
+  server {{ $role }} {{ printf "postgres-%s-%s.%s.svc.%s" $role $dbID $.Release.Namespace $defaults.clusterDomain }}:{{ $defaults.port }} resolvers k8s init-addr none check
 {{- end }}
 {{- end }}

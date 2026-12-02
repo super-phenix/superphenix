@@ -24,6 +24,7 @@ spec:
       cnpg.io/cluster: {{ $dbID | quote }}
   policyTypes:
   - Ingress
+  - Egress
   ingress:
   # Operator to instance manager
   - from:
@@ -48,6 +49,32 @@ spec:
           superphenix.net/workloadClass: dbaas-postgresql-proxy
     ports:
     - port: {{ $defaults.port }}
+  # Matched on pod IPs after service DNAT
+  egress:
+  # Replication between instances
+  - to:
+    - podSelector:
+        matchLabels:
+          cnpg.io/cluster: {{ $dbID | quote }}
+    ports:
+    - port: {{ $defaults.port }}
+      protocol: TCP
+    - port: {{ $defaults.statusPort }}
+      protocol: TCP
+  # Cluster DNS
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ $defaults.dnsNamespace | quote }}
+    ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  # Kubernetes API servers, on any address
+  - ports:
+    - port: {{ $defaults.apiServerPort }}
+      protocol: TCP
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -86,7 +113,7 @@ spec:
   - to:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: {{ $defaults.proxy.dnsNamespace | quote }}
+          kubernetes.io/metadata.name: {{ $defaults.dnsNamespace | quote }}
     ports:
     - port: 53
       protocol: UDP

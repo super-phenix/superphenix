@@ -23,9 +23,13 @@ Each resource lives in one AZ (*availability zone*), identified by a unique code
 
 ### Network access
 
-Instances run on the system network. Clients on the subnet set in `.subnet` reach them through HAProxy pods attached to that subnet, behind the virtual IP `.loadBalancer.vip` from `198.18.0.0/16`. The load balancer is pinned to `.subnet` and its VPC `.vpc`.
+Instances run on the `system-managed-services` subnet of the `superphenix-system` chart instead of `ovn-default`, isolated from the system components. The subnet drops traffic from other subnets unless a NetworkPolicy allows it. The chart's policy lets in the database's proxies, its other instances and the CloudNative-PG operator, and lets the instances reach only each other, the cluster DNS and the Kubernetes API servers.
 
-Port 5432 reaches the primary instance, including after a failover, 5433 the replicas (with more than one instance) and 5434 any instance. The chart disables the CloudNative-PG services it doesn't expose.
+Clients on the subnet set in `.subnet` reach the instances through HAProxy pods on that subnet, behind the virtual IP `.loadBalancer.vip` from `198.18.0.0/16`. The load balancer is pinned to `.subnet` and its VPC `.vpc`.
+
+The proxies reach the cluster DNS and the CloudNative-PG services over IPv6, through the `system-services` network of the `superphenix-system` chart. Its ACLs only allow `system-managed-services` and DNS, so security groups targeting the proxies can't open the rest of the cluster to them. The cluster must be dual-stack; clients can use IPv4.
+
+Port 5432 reaches the primary instance, including after a failover, 5433 the replicas (with more than one instance) and 5434 any instance. CloudNative-PG manages one IPv6 service per exposed port, replacing its default `ro` and `r` services.
 
 To expose the database outside of the VPC, set `.externalAccess` to `true`. The chart creates an Elastic IP on the NAT gateway of `.subnet` and one DNAT to the VIP per port of the load balancer. Security groups targeting the proxies still decide which clients get through.
 

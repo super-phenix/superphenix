@@ -5,12 +5,6 @@
 {{- $defaults := $.Values.databaseDefaults -}}
 {{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
 {{- $roles := splitList "," (include "sfs-dbaas-postgresql.roles" $db) }}
-{{- $disabledServices := list }}
-{{- range $role := list "ro" "r" }}
-{{- if not (has $role $roles) }}
-{{- $disabledServices = append $disabledServices $role }}
-{{- end }}
-{{- end }}
 
 {{- $class := (required "Must provide a storage class" $db.storageClassName) }}
 {{- $storageClass := get $.Values.storageClassMapping $class }}
@@ -62,12 +56,22 @@ spec:
       shared_buffers: {{ printf "%dMB" (div $memoryMi 4) | quote }}
       effective_cache_size: {{ printf "%dMB" (div (mul $memoryMi 3) 4) | quote }}
 
-  {{- if $disabledServices }}
-  # Services not exposed through the proxies, rw can't be disabled
   managed:
     services:
-      disabledDefaultServices: {{ toJson $disabledServices }}
-  {{- end }}
+      # Replaced by the services below, rw can't be disabled
+      disabledDefaultServices: ["ro", "r"]
+      # IPv6 services used by the proxies
+      additional:
+      {{- range $role := $roles }}
+      - selectorType: {{ $role }}
+        serviceTemplate:
+          metadata:
+            name: "postgres-{{ $role }}-{{ $dbID }}"
+          spec:
+            type: ClusterIP
+            ipFamilyPolicy: SingleStack
+            ipFamilies: ["IPv6"]
+      {{- end }}
 
   # Metadata propagated to the pods, PVCs, services and secrets of the cluster
   inheritedMetadata:
@@ -82,9 +86,9 @@ spec:
       # Excluded from security groups, network access is managed by the chart
       superphenix.net/ignoreNetworkPolicies: "true"
     annotations:
-      # Primary interface on the system network, reached by the operator
+      # Primary interface on the managed services subnet
       ovn.kubernetes.io/logical_router: ovn-cluster
-      ovn.kubernetes.io/logical_switch: ovn-default
+      ovn.kubernetes.io/logical_switch: {{ $defaults.instanceSubnet | quote }}
 
 {{- end }}
 {{- end }}

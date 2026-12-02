@@ -55,6 +55,12 @@ databaseDefaults:
   superuserReservedConnections: 3
   # -- Cluster domain used to resolve the CloudNative-PG services
   clusterDomain: "cluster.local"
+  # -- Subnet of the instances, from the `superphenix-system` chart
+  instanceSubnet: "system-managed-services"
+  # -- Namespace of the cluster DNS
+  dnsNamespace: "coredns-system"
+  # -- Port of the Kubernetes API servers
+  apiServerPort: 6443
   # -- TCP proxies exposing the database on the customer subnet
   proxy:
     image: "docker.io/library/haproxy:3.2-alpine"
@@ -72,18 +78,16 @@ databaseDefaults:
       rw: 5432
       ro: 5433
       r: 5434
-    # -- Namespace of the cluster DNS reached by the proxies
-    dnsNamespace: "coredns-system"
-    # -- NAD giving the proxies access to the cluster services
-    apiNetwork:
-      name: "ovn-kubernetes-api"
+    # -- IPv6 address of the cluster DNS
+    dnsServer: "fd00:100:ffff::a"
+    # -- IPv6-only NAD the proxies use to reach the cluster services
+    serviceNetwork:
+      name: "system-services"
       namespace: "kube-system"
-      # -- Routes to the service CIDRs through the API subnet gateways
+      # -- Route to the IPv6 service CIDR through the subnet gateway
       routes:
-      - dst: "10.16.0.0/12"
-        gw: "100.100.0.1"
       - dst: "fd00:100:ffff::/112"
-        gw: "fd00:100:100::1"
+        gw: "fd00:120::1"
 
 # -- Defines PostgreSQL databases.
 # One database per key, see values.yaml for the syntax.
