@@ -984,6 +984,11 @@ func TestCreateArgoApp_HelmParams(t *testing.T) {
 			unwantedParams: []string{"storageClassName", "snapshotClassName"},
 		},
 		{
+			name:           "dotted class is escaped into a single key",
+			storageClasses: []ClassMapping{{Shortname: "ssd.fast", Fullname: "az01-storage01.ssd-fast"}},
+			wantParams:     []string{`--set storageClassMapping.ssd\.fast=az01-storage01.ssd-fast`},
+		},
+		{
 			name:           "no classes keeps base params only",
 			storageClasses: nil,
 			wantParams:     []string{"--set location=az01", "--set organizationID=org", "--set projectID=proj"},

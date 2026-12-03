@@ -347,7 +347,7 @@ func CreateArgoApp(
 	var helmParams strings.Builder
 	helmParams.WriteString(fmt.Sprintf("--set location=%s  --set organizationID=%s  --set projectID=%s", az.Code, metadata.OrgId, metadata.ProjectId))
 	for _, class := range kaasConfig.StorageClasses {
-		helmParams.WriteString(fmt.Sprintf("  --set storageClassMapping.%s=%s", class.Shortname, class.Fullname))
+		helmParams.WriteString(fmt.Sprintf("  --set storageClassMapping.%s=%s", helmKeyEscaper.Replace(class.Shortname), class.Fullname))
 	}
 	for _, class := range kaasConfig.GpuClasses {
 		fmt.Fprintf(&helmParams, "  --set deviceMapping.%s=%s", helmKeyEscaper.Replace(class.Name), class.DeviceName)
