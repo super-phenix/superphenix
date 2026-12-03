@@ -47,6 +47,15 @@ A handful of top-level values act as blast-radius controls over every generated 
 
 Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVersion` — the tag of this Git repository. That keeps every Superphenix-owned component in lockstep with the release of this chart.
 
+### Managed service networks
+
+Managed services, such as databases, run on two subnets of the `kubeovn` app instead of `ovn-default`, to isolate them from the system components on the pod network:
+
+- `system-services` (`fd00:120::/64`): IPv6-only secondary network of the proxies, which also sit on a customer subnet. Its ACLs take precedence over NetworkPolicies, including customer security groups, and only allow traffic to `system-managed-services` and DNS.
+- `system-managed-services` (`10.33.0.0/16`, `fd00:130::/64`): main network of the backends. It drops traffic from other subnets unless a NetworkPolicy allows it.
+
+Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, enforced by `spx-policies`.
+
 ## Values
 
 <table>
@@ -895,6 +904,86 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
           },
           "spec": {
             "config": "{ \"cniVersion\": \"0.3.0\", \"type\": \"kube-ovn\", \"server_socket\": \"/run/openvswitch/kube-ovn-daemon.sock\", \"provider\": \"system-isolated-egress.kube-system.ovn\" }"
+          }
+        },
+        {
+          "apiVersion": "kubeovn.io/v1",
+          "kind": "Subnet",
+          "metadata": {
+            "name": "system-services"
+          },
+          "spec": {
+            "acls": [
+              {
+                "action": "allow-related",
+                "direction": "to-lport",
+                "match": "icmp6 \u0026\u0026 (ip6.src == fd00:120::1 || ip6.dst == fd00:120::1)",
+                "priority": 3101
+              },
+              {
+                "action": "allow-related",
+                "direction": "to-lport",
+                "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:130::/64",
+                "priority": 3101
+              },
+              {
+                "action": "allow-related",
+                "direction": "to-lport",
+                "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:100::/96 \u0026\u0026 (udp.dst == 53 || tcp.dst == 53)",
+                "priority": 3101
+              },
+              {
+                "action": "drop",
+                "direction": "to-lport",
+                "match": "ip",
+                "priority": 3100
+              }
+            ],
+            "cidrBlock": "fd00:120::/64",
+            "gateway": "fd00:120::1",
+            "protocol": "IPv6",
+            "provider": "system-services.kube-system.ovn",
+            "vpc": "ovn-cluster"
+          }
+        },
+        {
+          "apiVersion": "k8s.cni.cncf.io/v1",
+          "kind": "NetworkAttachmentDefinition",
+          "metadata": {
+            "name": "system-services",
+            "namespace": "kube-system"
+          },
+          "spec": {
+            "config": "{ \"cniVersion\": \"0.3.0\", \"type\": \"kube-ovn\", \"server_socket\": \"/run/openvswitch/kube-ovn-daemon.sock\", \"provider\": \"system-services.kube-system.ovn\" }"
+          }
+        },
+        {
+          "apiVersion": "kubeovn.io/v1",
+          "kind": "Subnet",
+          "metadata": {
+            "name": "system-managed-services"
+          },
+          "spec": {
+            "acls": [
+              {
+                "action": "allow-related",
+                "direction": "to-lport",
+                "match": "(icmp4 \u0026\u0026 (ip4.src == 10.33.0.1 || ip4.dst == 10.33.0.1)) || (icmp6 \u0026\u0026 (ip6.src == fd00:130::1 || ip6.dst == fd00:130::1))",
+                "priority": 1001
+              },
+              {
+                "action": "drop",
+                "direction": "to-lport",
+                "match": "(ip4.dst == 10.33.0.0/16 \u0026\u0026 ip4.src != 10.33.0.0/16 \u0026\u0026 ip4.src != 10.16.0.0/12) || (ip6.dst == fd00:130::/64 \u0026\u0026 ip6.src != fd00:130::/64 \u0026\u0026 ip6.src != fd00:100:ffff::/112)",
+                "priority": 1000
+              }
+            ],
+            "allowEWTraffic": false,
+            "cidrBlock": "10.33.0.0/16,fd00:130::/64",
+            "gateway": "10.33.0.1,fd00:130::1",
+            "natOutgoing": false,
+            "protocol": "Dual",
+            "vpc": "ovn-cluster"
           }
         }
       ],
@@ -3734,6 +3823,86 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
         "spec": {
           "config": "{ \"cniVersion\": \"0.3.0\", \"type\": \"kube-ovn\", \"server_socket\": \"/run/openvswitch/kube-ovn-daemon.sock\", \"provider\": \"system-isolated-egress.kube-system.ovn\" }"
         }
+      },
+      {
+        "apiVersion": "kubeovn.io/v1",
+        "kind": "Subnet",
+        "metadata": {
+          "name": "system-services"
+        },
+        "spec": {
+          "acls": [
+            {
+              "action": "allow-related",
+              "direction": "to-lport",
+              "match": "icmp6 \u0026\u0026 (ip6.src == fd00:120::1 || ip6.dst == fd00:120::1)",
+              "priority": 3101
+            },
+            {
+              "action": "allow-related",
+              "direction": "to-lport",
+              "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:130::/64",
+              "priority": 3101
+            },
+            {
+              "action": "allow-related",
+              "direction": "to-lport",
+              "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:100::/96 \u0026\u0026 (udp.dst == 53 || tcp.dst == 53)",
+              "priority": 3101
+            },
+            {
+              "action": "drop",
+              "direction": "to-lport",
+              "match": "ip",
+              "priority": 3100
+            }
+          ],
+          "cidrBlock": "fd00:120::/64",
+          "gateway": "fd00:120::1",
+          "protocol": "IPv6",
+          "provider": "system-services.kube-system.ovn",
+          "vpc": "ovn-cluster"
+        }
+      },
+      {
+        "apiVersion": "k8s.cni.cncf.io/v1",
+        "kind": "NetworkAttachmentDefinition",
+        "metadata": {
+          "name": "system-services",
+          "namespace": "kube-system"
+        },
+        "spec": {
+          "config": "{ \"cniVersion\": \"0.3.0\", \"type\": \"kube-ovn\", \"server_socket\": \"/run/openvswitch/kube-ovn-daemon.sock\", \"provider\": \"system-services.kube-system.ovn\" }"
+        }
+      },
+      {
+        "apiVersion": "kubeovn.io/v1",
+        "kind": "Subnet",
+        "metadata": {
+          "name": "system-managed-services"
+        },
+        "spec": {
+          "acls": [
+            {
+              "action": "allow-related",
+              "direction": "to-lport",
+              "match": "(icmp4 \u0026\u0026 (ip4.src == 10.33.0.1 || ip4.dst == 10.33.0.1)) || (icmp6 \u0026\u0026 (ip6.src == fd00:130::1 || ip6.dst == fd00:130::1))",
+              "priority": 1001
+            },
+            {
+              "action": "drop",
+              "direction": "to-lport",
+              "match": "(ip4.dst == 10.33.0.0/16 \u0026\u0026 ip4.src != 10.33.0.0/16 \u0026\u0026 ip4.src != 10.16.0.0/12) || (ip6.dst == fd00:130::/64 \u0026\u0026 ip6.src != fd00:130::/64 \u0026\u0026 ip6.src != fd00:100:ffff::/112)",
+              "priority": 1000
+            }
+          ],
+          "allowEWTraffic": false,
+          "cidrBlock": "10.33.0.0/16,fd00:130::/64",
+          "gateway": "10.33.0.1,fd00:130::1",
+          "natOutgoing": false,
+          "protocol": "Dual",
+          "vpc": "ovn-cluster"
+        }
       }
     ],
     "features": {
@@ -5859,5 +6028,3 @@ false
 	</tbody>
 </table>
 
-----------------------------------------------
-Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)

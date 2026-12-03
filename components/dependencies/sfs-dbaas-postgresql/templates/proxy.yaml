@@ -1,0 +1,140 @@
+{{- range $localID, $db := .Values.databases }}
+{{- if eq $db.location $.Values.location }}
+
+{{- $projectID := $.Values.projectID -}}
+{{- $defaults := $.Values.databaseDefaults -}}
+{{- $proxy := $defaults.proxy -}}
+{{- $serviceNetwork := $proxy.serviceNetwork -}}
+{{- $dbID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" $localID) }}
+{{- $roles := splitList "," (include "sfs-dbaas-postgresql.roles" $db) }}
+{{- $subnetID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required "Must provide a subnet" $db.subnet)) }}
+{{- $proxyName := printf "postgres-proxy-%s" $dbID }}
+{{- $serviceProvider := printf "%s.%s.ovn" $serviceNetwork.name $serviceNetwork.namespace }}
+
+{{- $config := include "sfs-dbaas-postgresql.proxyConfig" (dict "root" $ "dbID" $dbID "roles" $roles "maxConnections" ($db.maxConnections | default 100)) }}
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $proxyName | quote }}
+  labels:
+    {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
+    superphenix.net/resourceName: {{ $db.name | quote }}
+    superphenix.net/generated: "true"
+data:
+  haproxy.cfg: |
+    {{- $config | nindent 4 }}
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $proxyName | quote }}
+  labels:
+    {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
+    superphenix.net/resourceName: {{ $db.name | quote }}
+    superphenix.net/generated: "true"
+spec:
+  replicas: {{ $proxy.replicas }}
+  # Time for the load balancer health checks to pass
+  minReadySeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # No extra pod during updates
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+      superphenix.net/workloadClass: dbaas-postgresql-proxy
+  template:
+    metadata:
+      labels:
+        # No selector labels, every database of the release shares them
+        {{- include "sfs-dbaas-postgresql.spxLabels" $ | nindent 8 }}
+        superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+        superphenix.net/resourceLocalID: {{ $localID | quote }}
+        superphenix.net/resourceName: {{ $db.name | quote }}
+        superphenix.net/workloadClass: dbaas-postgresql-proxy
+        superphenix.net/generated: "true"
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+        # Primary interface on the customer subnet, targeted by the load balancer
+        v1.multus-cni.io/default-network: {{ printf "%s/%s" $.Release.Namespace $subnetID | quote }}
+        # Secondary IPv6-only interface reaching the cluster services
+        k8s.v1.cni.cncf.io/networks: {{ printf "%s/%s" $serviceNetwork.namespace $serviceNetwork.name | quote }}
+        {{ printf "%s.kubernetes.io/routes" $serviceProvider }}: {{ toJson $serviceNetwork.routes | quote }}
+    spec:
+      securityContext:
+        # haproxy user of the image
+        runAsNonRoot: true
+        runAsUser: 99
+        runAsGroup: 99
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 1
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+                  superphenix.net/workloadClass: dbaas-postgresql-proxy
+      containers:
+      - name: haproxy
+        image: {{ $proxy.image | quote }}
+        ports:
+        {{- range $role := $roles }}
+        - name: {{ printf "pg-%s" $role }}
+          containerPort: {{ get $proxy.ports $role }}
+          protocol: TCP
+        {{- end }}
+        # No probes: kubelet can't reach pods in a custom VPC without Kube-OVN tproxy
+        resources:
+          {{- toYaml $proxy.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: config
+          mountPath: /usr/local/etc/haproxy/haproxy.cfg
+          subPath: haproxy.cfg
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: {{ $proxyName | quote }}
+
+{{- if gt (int $proxy.replicas) 1 }}
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $proxyName | quote }}
+  labels:
+    {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
+    superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+    superphenix.net/resourceLocalID: {{ $localID | quote }}
+    superphenix.net/resourceName: {{ $db.name | quote }}
+    superphenix.net/generated: "true"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
+      superphenix.net/workloadClass: dbaas-postgresql-proxy
+{{- end }}
+
+{{- end }}
+{{- end }}

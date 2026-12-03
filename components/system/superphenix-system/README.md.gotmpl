@@ -47,6 +47,15 @@ A handful of top-level values act as blast-radius controls over every generated 
 
 Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVersion` — the tag of this Git repository. That keeps every Superphenix-owned component in lockstep with the release of this chart.
 
+### Managed service networks
+
+Managed services, such as databases, run on two subnets of the `kubeovn` app instead of `ovn-default`, to isolate them from the system components on the pod network:
+
+- `system-services` (`fd00:120::/64`): IPv6-only secondary network of the proxies, which also sit on a customer subnet. Its ACLs take precedence over NetworkPolicies, including customer security groups, and only allow traffic to `system-managed-services` and DNS.
+- `system-managed-services` (`10.33.0.0/16`, `fd00:130::/64`): main network of the backends. It drops traffic from other subnets unless a NetworkPolicy allows it.
+
+Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, enforced by `spx-policies`.
+
 {{ template "chart.valuesSectionHtml" . }}
 
 {{ template "helm-docs.versionFooter" . }}
