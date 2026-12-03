@@ -19,10 +19,19 @@ import (
 
 type KaaSConfig struct {
 	StorageClasses []StorageClass `json:"storageClasses"`
+	GpuClasses     []GpuClass     `json:"gpuClasses"`
 }
 type StorageClass struct {
 	Shortname string `json:"name"`
 	Fullname  string `json:"fullname"`
+}
+
+// GpuClass maps a GPU class to its KubeVirt device name. Unlike the public
+// gpu-class endpoint, kaas-config is only called by the API gateway, which
+// needs the device name to render the KaaS chart's deviceMapping.
+type GpuClass struct {
+	Name       string `json:"name"`
+	DeviceName string `json:"deviceName"`
 }
 
 type S3Config struct {
@@ -193,8 +202,15 @@ func GetKaaSConfig(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	gpuClassList := kovm.GpuClassList()
+	gpuClasses := make([]GpuClass, 0, len(gpuClassList))
+	for _, class := range gpuClassList {
+		gpuClasses = append(gpuClasses, GpuClass{Name: class.ID, DeviceName: class.DeviceName})
+	}
+
 	kaasConfig := KaaSConfig{
 		StorageClasses: storageClasses,
+		GpuClasses:     gpuClasses,
 	}
 
 	b, _ := json.Marshal(kaasConfig)

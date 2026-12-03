@@ -10265,6 +10265,14 @@ const docTemplate = `{
                 }
             }
         },
+        "kaas.GPU": {
+            "type": "object",
+            "properties": {
+                "device": {
+                    "type": "string"
+                }
+            }
+        },
         "kaas.Group": {
             "type": "object",
             "properties": {
@@ -10273,6 +10281,12 @@ const docTemplate = `{
                 },
                 "cpu": {
                     "type": "integer"
+                },
+                "gpu": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/kaas.GPU"
+                    }
                 },
                 "memory": {
                     "type": "string"

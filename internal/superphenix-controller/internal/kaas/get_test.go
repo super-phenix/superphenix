@@ -2,6 +2,8 @@ package kaas
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/models/view"
@@ -239,6 +241,56 @@ func TestClusterChartAndKubeVersion(t *testing.T) {
 					t.Errorf("%s: chart = %q, kubeVersion = %q, want %q, %q",
 						path, res.Chart, res.KubeVersion, tt.wantChart, tt.wantKubeVersion)
 				}
+			}
+		})
+	}
+}
+
+func TestUnstructuredToKubevirtMachineTemplate_Gpus(t *testing.T) {
+	const (
+		rtxClass  = "nvidia-rtx-pro-6000-bse"
+		rtxDevice = "nvidia.com/GB202GL_RTX_PRO_6000_BLACKWELL_SERVER_EDITION"
+	)
+	prev := config.Global.ProductsConfig.Compute.DeviceMapping
+	config.Global.ProductsConfig.Compute.DeviceMapping = map[string]config.GpuClassEntry{
+		rtxClass: {ID: rtxClass, DisplayName: "NVIDIA RTX PRO 6000", DeviceName: rtxDevice},
+	}
+	t.Cleanup(func() { config.Global.ProductsConfig.Compute.DeviceMapping = prev })
+
+	template := func(gpus []any) unstructured.Unstructured {
+		obj := map[string]any{}
+		if gpus != nil {
+			path := strings.Split("spec.template.spec.virtualMachineTemplate.spec.template.spec.domain.devices.gpus", ".")
+			if err := unstructured.SetNestedSlice(obj, gpus, path...); err != nil {
+				t.Fatalf("SetNestedSlice() error = %v", err)
+			}
+		}
+		return unstructured.Unstructured{Object: obj}
+	}
+
+	tests := []struct {
+		name string
+		gpus []any
+		want []config.GpuClassEntry
+	}{
+		{name: "no gpu", gpus: nil, want: nil},
+		{
+			name: "mapped device returns its class",
+			gpus: []any{map[string]any{"deviceName": rtxDevice}},
+			want: []config.GpuClassEntry{{ID: rtxClass, DisplayName: "NVIDIA RTX PRO 6000", DeviceName: rtxDevice}},
+		},
+		{
+			name: "unmapped device returns the undefined class",
+			gpus: []any{map[string]any{"deviceName": "nvidia.com/OTHER"}},
+			want: []config.GpuClassEntry{{ID: "undefined-gpu-class", DisplayName: "nvidia.com/OTHER"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := unstructuredToKubevirtMachineTemplate(template(tt.gpus)).MachineTemplate.Gpus
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Gpus = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

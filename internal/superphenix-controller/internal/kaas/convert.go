@@ -5,6 +5,7 @@ import (
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/models/view"
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -120,6 +121,18 @@ func unstructuredToKubevirtMachineTemplate(item unstructured.Unstructured) view.
 
 	memoryGuest, _, _ := unstructured.NestedString(vmTemplateSpec, "template", "spec", "domain", "memory", "guest")
 
+	var gpus []config.GpuClassEntry
+	gpuDevices, _, _ := unstructured.NestedSlice(vmTemplateSpec, "template", "spec", "domain", "devices", "gpus")
+	for _, g := range gpuDevices {
+		gpu, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		if deviceName, _, _ := unstructured.NestedString(gpu, "deviceName"); deviceName != "" {
+			gpus = append(gpus, view.GpuClassFromDevice(deviceName))
+		}
+	}
+
 	labels := utils.FilterLabels(item.GetLabels())
 
 	kmt := view.KubevirtMachineTemplateSimplified{
@@ -141,6 +154,7 @@ func unstructuredToKubevirtMachineTemplate(item unstructured.Unstructured) view.
 			Preference: view.MachineTemplatePreference{
 				Name: preferenceName,
 			},
+			Gpus: gpus,
 		},
 	}
 

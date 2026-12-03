@@ -1,6 +1,7 @@
 package view
 
 import (
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
 	"sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -34,6 +35,8 @@ type MachineTemplate struct {
 	CPU        MachineTemplateCPU        `json:"cpu"`
 	Memory     MachineTemplateMemory     `json:"memory"`
 	Preference MachineTemplatePreference `json:"preference"`
+	// Gpus are the GPU classes given to each worker, like Instance.Gpus.
+	Gpus []config.GpuClassEntry `json:"gpus,omitempty"`
 }
 
 type MachineTemplateCPU struct {

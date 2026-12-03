@@ -158,6 +158,7 @@ func ConvertAppToUpdateKaaSSpec(app view.AppView) (KaaSSpec, error) {
 				BootDiskSize: storage,
 				StorageClass: instance.Template.BootDisk.StorageClassName,
 				Subnets:      subnets,
+				Gpu:          instance.Template.Gpus,
 				Version:      instance.Template.Version,
 			})
 		}

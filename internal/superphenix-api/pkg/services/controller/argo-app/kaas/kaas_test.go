@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -983,6 +984,11 @@ func TestCreateArgoApp_HelmParams(t *testing.T) {
 			unwantedParams: []string{"storageClassName", "snapshotClassName"},
 		},
 		{
+			name:           "dotted class is escaped into a single key",
+			storageClasses: []ClassMapping{{Shortname: "ssd.fast", Fullname: "az01-storage01.ssd-fast"}},
+			wantParams:     []string{`--set storageClassMapping.ssd\.fast=az01-storage01.ssd-fast`},
+		},
+		{
 			name:           "no classes keeps base params only",
 			storageClasses: nil,
 			wantParams:     []string{"--set location=az01", "--set organizationID=org", "--set projectID=proj"},
@@ -1246,6 +1252,203 @@ func TestCreateKaaSAppValues_NodeGroupName(t *testing.T) {
 			var nameErr *NodeGroupNameError
 			if tt.wantErr && !errors.As(err, &nameErr) {
 				t.Errorf("error = %v, want a *NodeGroupNameError", err)
+			}
+		})
+	}
+}
+
+const (
+	testGpuRtxClass  = "nvidia-rtx-pro-6000-bse"
+	testGpuA100Class = "nvidia-a100"
+	testGpuRtxDevice = "nvidia.com/GB202GL_RTX_PRO_6000_BLACKWELL_SERVER_EDITION"
+	testGpuGroupName = "gpu-pool"
+)
+
+func TestCreateKaaSAppValues_Gpus(t *testing.T) {
+	ctx := context.Background()
+	kaasConfig := KaaSConfig{
+		StorageClasses: []ClassMapping{{Shortname: "sc1", Fullname: "storage-class-1"}},
+		GpuClasses: []GpuClassMapping{
+			{Name: testGpuA100Class, DeviceName: "nvidia.com/A100"},
+			{Name: testGpuRtxClass, DeviceName: testGpuRtxDevice},
+		},
+	}
+	specWith := func(gpus []GPU) KaaSSpec {
+		return KaaSSpec{
+			KubeVersion:   "1.35.0",
+			CPNetPol:      "default",
+			WorkersNetPol: "default",
+			Groups: []Group{{
+				Name: testGpuGroupName, Replicas: 1, Cpu: 2, Memory: "4Gi", BootDiskSize: 20,
+				StorageClass: "sc1", Subnets: []GroupSubnet{{Order: 1, Id: "subnet-1"}}, Gpu: gpus,
+			}},
+		}
+	}
+	rtx := []GPU{{Device: testGpuRtxClass}}
+	a100 := []GPU{{Device: testGpuA100Class}}
+
+	tests := []struct {
+		name        string
+		gpus        []GPU
+		oldGpus     *[]GPU // nil: create, otherwise update from a group with these GPUs
+		wantGpus    []GPU
+		wantVersion int
+		wantErr     string
+	}{
+		{name: "no gpu", gpus: nil, wantGpus: nil, wantVersion: 1},
+		{name: "empty list means no gpu", gpus: []GPU{}, wantGpus: nil, wantVersion: 1},
+		{name: "one gpu", gpus: rtx, wantGpus: rtx, wantVersion: 1},
+		{name: "unchanged gpu keeps the version", gpus: rtx, oldGpus: &rtx, wantGpus: rtx, wantVersion: 1},
+		{name: "added gpu bumps the version", gpus: rtx, oldGpus: &[]GPU{}, wantGpus: rtx, wantVersion: 2},
+		{name: "changed gpu bumps the version", gpus: a100, oldGpus: &rtx, wantGpus: a100, wantVersion: 2},
+		{name: "removed gpu bumps the version", gpus: []GPU{}, oldGpus: &rtx, wantGpus: nil, wantVersion: 2},
+		{name: "unknown class", gpus: []GPU{{Device: "nvidia-h100"}}, wantErr: `unknown class "nvidia-h100"`},
+		{name: "empty class", gpus: []GPU{{Device: ""}}, wantErr: "empty class"},
+		{name: "two gpus", gpus: []GPU{{Device: testGpuRtxClass}, {Device: testGpuA100Class}}, wantErr: "2 gpus requested"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var oldSpec *KaaSSpec
+			if tt.oldGpus != nil {
+				old := specWith(*tt.oldGpus)
+				old.Groups[0].Version = 1
+				oldSpec = &old
+			}
+
+			values, _, err := CreateKaaSAppValues(ctx, "test-cluster", "test-loc", specWith(tt.gpus), kaasConfig, oldSpec)
+			if tt.wantErr != "" {
+				var gpuErr *GpuError
+				if !errors.As(err, &gpuErr) || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want an invalid gpu error containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CreateKaaSAppValues() error = %v", err)
+			}
+
+			var parsed Values
+			if err := yaml.Unmarshal([]byte(values), &parsed); err != nil {
+				t.Fatalf("invalid values YAML: %v", err)
+			}
+			template := parsed.Clusters["test-cluster"].Workers.Instances[testGpuGroupName].Template
+			if !slices.Equal(template.Gpus, tt.wantGpus) {
+				t.Errorf("template.gpus = %v, want %v", template.Gpus, tt.wantGpus)
+			}
+			if template.Version != tt.wantVersion {
+				t.Errorf("template.version = %d, want %d", template.Version, tt.wantVersion)
+			}
+			if len(tt.wantGpus) == 0 && strings.Contains(values, "gpus:") {
+				t.Errorf("values should not contain gpus:\n%s", values)
+			}
+
+			// The console reads the spec back from the values.
+			got, err := ConvertAppToUpdateKaaSSpec(appViewWithHelmValues(values))
+			if err != nil {
+				t.Fatalf("ConvertAppToUpdateKaaSSpec() error = %v", err)
+			}
+			if !slices.Equal(got.Groups[0].Gpu, tt.wantGpus) {
+				t.Errorf("converted group gpu = %v, want %v", got.Groups[0].Gpu, tt.wantGpus)
+			}
+		})
+	}
+}
+
+func TestIsSameGroup_Gpu(t *testing.T) {
+	base := Group{Name: testGpuGroupName, Cpu: 2, Memory: "4Gi", BootDiskSize: 20, StorageClass: "sc1"}
+	withGpu := func(gpus []GPU) Group {
+		g := base
+		g.Gpu = gpus
+		return g
+	}
+
+	tests := []struct {
+		name   string
+		g1, g2 Group
+		want   bool
+	}{
+		{name: "no gpu on both", g1: withGpu(nil), g2: withGpu(nil), want: true},
+		{name: "nil and empty are the same", g1: withGpu(nil), g2: withGpu([]GPU{}), want: true},
+		{name: "same class", g1: withGpu([]GPU{{Device: testGpuRtxClass}}), g2: withGpu([]GPU{{Device: testGpuRtxClass}}), want: true},
+		{name: "gpu added", g1: withGpu(nil), g2: withGpu([]GPU{{Device: testGpuRtxClass}}), want: false},
+		{name: "class changed", g1: withGpu([]GPU{{Device: testGpuA100Class}}), g2: withGpu([]GPU{{Device: testGpuRtxClass}}), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isSameGroup(tt.g1, tt.g2); got != tt.want {
+				t.Errorf("isSameGroup() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCreateArgoApp_Gpus(t *testing.T) {
+	az := config.AZConfig{Code: "az01", Destination: "dest1"}
+	metadata := spxId.Metadata{OrgId: "org", ProjectId: "proj", ResourceEffectiveId: "cluster"}
+	group := Group{
+		Name: testGpuGroupName, Replicas: 1, Cpu: 2, Memory: "4Gi", BootDiskSize: 20,
+		StorageClass: "default", Subnets: []GroupSubnet{{Order: 1, Id: "subnet-1"}},
+	}
+
+	tests := []struct {
+		name           string
+		gpuClasses     []GpuClassMapping
+		gpus           []GPU
+		wantParams     []string
+		unwantedParams []string
+		wantGpuErr     bool
+	}{
+		{
+			name:       "each AZ class is forwarded as a deviceMapping entry",
+			gpuClasses: []GpuClassMapping{{Name: testGpuRtxClass, DeviceName: testGpuRtxDevice}, {Name: testGpuA100Class, DeviceName: "nvidia.com/A100"}},
+			wantParams: []string{
+				"--set deviceMapping." + testGpuRtxClass + "=" + testGpuRtxDevice,
+				"--set deviceMapping." + testGpuA100Class + "=nvidia.com/A100",
+			},
+		},
+		{
+			name:       "dotted class is escaped into a single key",
+			gpuClasses: []GpuClassMapping{{Name: "nvidia.a100", DeviceName: "nvidia.com/A100"}},
+			gpus:       []GPU{{Device: "nvidia.a100"}},
+			wantParams: []string{`--set deviceMapping.nvidia\.a100=nvidia.com/A100`},
+		},
+		{name: "no class adds no deviceMapping", gpuClasses: nil, unwantedParams: []string{"deviceMapping"}},
+		{name: "unknown class keeps the gpu error", gpuClasses: nil, gpus: []GPU{{Device: testGpuRtxClass}}, wantGpuErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := group
+			g.Gpu = tt.gpus
+			spec := KaaSSpec{KubeVersion: "1.35.0", CPNetPol: "default", WorkersNetPol: "default", Groups: []Group{g}}
+			body, _, err := CreateArgoApp(context.Background(), "cluster", az, spec, metadata, KaaSConfig{GpuClasses: tt.gpuClasses}, nil, config.RepoArgoAppConfig{})
+			if tt.wantGpuErr {
+				var gpuErr *GpuError
+				if !errors.As(err, &gpuErr) {
+					t.Fatalf("error = %v, want a *GpuError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CreateArgoApp() error = %v", err)
+			}
+			var helmParams string
+			for _, env := range body.Spec.Source.Plugin.Env {
+				if env.Name == "HELM_PARAMS" {
+					helmParams = env.Value
+				}
+			}
+			for _, want := range tt.wantParams {
+				if !strings.Contains(helmParams, want) {
+					t.Errorf("expected HELM_PARAMS to contain %q.\nHELM_PARAMS: %s", want, helmParams)
+				}
+			}
+			for _, unwanted := range tt.unwantedParams {
+				if strings.Contains(helmParams, unwanted) {
+					t.Errorf("expected HELM_PARAMS to NOT contain %q.\nHELM_PARAMS: %s", unwanted, helmParams)
+				}
 			}
 		})
 	}
