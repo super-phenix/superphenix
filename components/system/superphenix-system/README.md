@@ -2914,7 +2914,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
   "namespace": "csi-addons-system",
   "path": ".",
   "repoURL": "oci://ghcr.io/super-phenix/charts/csi-addons",
-  "targetRevision": "0.1.0",
+  "targetRevision": "0.14.0",
   "wave": "0"
 }
 </pre>
@@ -2946,7 +2946,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
   "namespace": "csi-snapshotter-system",
   "path": ".",
   "repoURL": "oci://ghcr.io/super-phenix/charts/external-snapshotter",
-  "targetRevision": "0.1.0",
+  "targetRevision": "8.7.0",
   "wave": "0"
 }
 </pre>

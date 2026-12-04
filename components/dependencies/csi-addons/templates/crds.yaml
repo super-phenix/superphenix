@@ -771,7 +771,7 @@ spec:
                       rule: self == oldSelf
                 type: object
                 x-kubernetes-validations:
-                - message: secrets are immutable
+                - message: secret is immutable
                   rule: self == oldSelf
             required:
             - cidrs
@@ -1303,10 +1303,19 @@ spec:
     kind: VolumeGroupReplicationClass
     listKind: VolumeGroupReplicationClassList
     plural: volumegroupreplicationclasses
+    shortNames:
+    - vgrc
     singular: volumegroupreplicationclass
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.provisioner
+      name: provisioner
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: VolumeGroupReplicationClass is the Schema for the volumegroupreplicationclasses
@@ -1379,10 +1388,22 @@ spec:
     kind: VolumeGroupReplicationContent
     listKind: VolumeGroupReplicationContentList
     plural: volumegroupreplicationcontents
+    shortNames:
+    - vgrcontent
     singular: volumegroupreplicationcontent
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.volumeGroupReplicationClassName
+      name: VolumeGroupReplicationClass
+      type: string
+    - jsonPath: .spec.volumeGroupReplicationRef.name
+      name: VolumeGroupReplication
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: VolumeGroupReplicationContent is the Schema for the volumegroupreplicationcontents
@@ -1559,10 +1580,28 @@ spec:
     kind: VolumeGroupReplication
     listKind: VolumeGroupReplicationList
     plural: volumegroupreplications
+    shortNames:
+    - vgr
     singular: volumegroupreplication
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.volumeGroupReplicationClassName
+      name: VolumeGroupReplicationClass
+      type: string
+    - jsonPath: .spec.volumeGroupReplicationContentName
+      name: VolumeGroupReplicationContent
+      type: string
+    - jsonPath: .spec.replicationState
+      name: desiredState
+      type: string
+    - jsonPath: .status.state
+      name: currentState
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: VolumeGroupReplication is the Schema for the volumegroupreplications
@@ -1844,6 +1883,9 @@ spec:
     - jsonPath: .spec.provisioner
       name: provisioner
       type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -1931,8 +1973,11 @@ spec:
     - jsonPath: .spec.volumeReplicationClass
       name: volumeReplicationClass
       type: string
+    - jsonPath: .spec.dataSource.kind
+      name: SourceKind
+      type: string
     - jsonPath: .spec.dataSource.name
-      name: pvcName
+      name: SourceName
       type: string
     - jsonPath: .spec.replicationState
       name: desiredState
