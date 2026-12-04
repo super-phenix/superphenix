@@ -61,3 +61,12 @@ Create the name of the service account to use
 {{- end }}
 {{- end }}
 
+{{/*
+krbd map options of the RBD StorageClasses. Shared with the StorageClass migration Job,
+which recreates classes whose mapOptions differ (StorageClass parameters are immutable).
+  rxbounce: necessary for Windows (https://kubevirt.io/monitoring/runbooks/VMStorageClassWarning.html)
+  noshare: map each image with its own RADOS client instead of sharing one per node
+*/}}
+{{- define "spx-ceph-conn.rbdMapOptions" -}}
+krbd:rxbounce,noshare
+{{- end }}
