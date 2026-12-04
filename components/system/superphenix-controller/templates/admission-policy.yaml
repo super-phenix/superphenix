@@ -8,8 +8,7 @@
 # The controller needs cluster-wide rights: project namespaces are created on
 # the fly and Kube-OVN objects are cluster-scoped. This policy confines what it
 # may change with them, so that a compromised controller cannot alter system
-# workloads: namespaced writes stay in the project namespaces, only project
-# namespaces (config.spxPrefix, "spx" by default) can be created or deleted, and pod updates cannot touch the spec.
+# workloads. Project namespaces are named "<config.spxPrefix>-..." ("spx" by default).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -29,16 +28,24 @@ spec:
     - name: controller-service-account
       expression: 'request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "superphenix-controller.serviceAccountName" . }}"'
   variables:
-    - name: allowedNamespaces
-      expression: {{ .Values.admissionPolicy.allowedNamespaces | default list | toJson | quote }}
+    # Cluster-scoped objects (Kube-OVN, namespaces) have no namespace.
+    - name: isClusterScoped
+      expression: 'request.namespace == ""'
+    - name: isAllowedNamespace
+      expression: 'request.namespace.startsWith("{{ $prefix }}") || request.namespace in {{ .Values.admissionPolicy.allowedNamespaces | default list | toJson }}'
     - name: isNamespace
       expression: 'request.resource.group == "" && request.resource.resource == "namespaces"'
+    - name: isPodUpdate
+      expression: 'request.resource.group == "" && request.resource.resource == "pods" && request.operation == "UPDATE"'
   validations:
-    - expression: 'request.namespace == "" || request.namespace.startsWith("{{ $prefix }}") || request.namespace in variables.allowedNamespaces'
+    # Namespaced objects: only in project namespaces (and admissionPolicy.allowedNamespaces).
+    - expression: 'variables.isClusterScoped || variables.isAllowedNamespace'
       messageExpression: '"superphenix-controller may not change objects in namespace " + request.namespace'
+    # Namespaces: only project namespaces can be created, updated or deleted.
     - expression: '!variables.isNamespace || request.name.startsWith("{{ $prefix }}")'
       messageExpression: '"superphenix-controller may not change namespace " + request.name'
-    - expression: 'request.resource.group != "" || request.resource.resource != "pods" || request.operation != "UPDATE" || object.spec == oldObject.spec'
+    # Pods: the controller only copies user labels onto virt-launcher pods, so an update may not change the spec.
+    - expression: '!variables.isPodUpdate || object.spec == oldObject.spec'
       message: "superphenix-controller may only change pod metadata"
 ---
 apiVersion: admissionregistration.k8s.io/v1
