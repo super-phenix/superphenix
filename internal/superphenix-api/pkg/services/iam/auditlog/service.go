@@ -7,12 +7,12 @@ import (
 	"sync"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authorization/permify"
-	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/audit-event"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication/jwt"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/audit-event"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/router"
 	apiToken "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/auth/apitoken"
 

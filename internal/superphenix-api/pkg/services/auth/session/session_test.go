@@ -7,14 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"testing"
+	"time"
+
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authentication/jwt"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
-	"testing"
-	"time"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	golangJwt "github.com/golang-jwt/jwt/v4"

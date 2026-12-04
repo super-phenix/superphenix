@@ -358,7 +358,7 @@ type resolvedRoute struct {
 // Middleware order (globals, module-shared, group-shared, route-specific) is
 // preserved because authentication must run before authorization. Routes are
 // materialised flat at their full path rather than through per-module sub-routers,
-// since module mounts overlap (e.g. "/v1" and "/v1/project-manager") and chi panics
+// since module mounts overlap (e.g. "/v1" and "/v1/organization") and chi panics
 // on overlapping sub-router mounts.
 func (r *Registry) Build(root chi.Router) {
 	// Global middlewares must precede any route registration.

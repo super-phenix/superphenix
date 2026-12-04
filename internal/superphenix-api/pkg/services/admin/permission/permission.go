@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/group"
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 

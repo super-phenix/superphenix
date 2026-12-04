@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 )
 

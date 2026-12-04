@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/quota"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/quota"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	spxQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/quota"
 )
 

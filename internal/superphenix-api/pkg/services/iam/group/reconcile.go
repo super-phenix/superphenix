@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	groupDb "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/group"
-	orgaDb "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	groupDb "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
+	orgaDb "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
 	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"

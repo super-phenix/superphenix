@@ -16,9 +16,9 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
-	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
+	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/quota"
 )
 
 func setupMockDB(t *testing.T) sqlmock.Sqlmock {

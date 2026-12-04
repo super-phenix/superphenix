@@ -8,9 +8,9 @@ import (
 	"net/http"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	crud "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/product"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
+	crud "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/product"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 	"github.com/super-phenix/superphenix/pkg/utils/names"
 

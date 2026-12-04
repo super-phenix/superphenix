@@ -14,8 +14,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/router"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )

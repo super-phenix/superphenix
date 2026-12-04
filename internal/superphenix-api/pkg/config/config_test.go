@@ -243,3 +243,40 @@ func TestVersionedProfilesFor(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadExtra(t *testing.T) {
+	const defaults = "edition:\n  identityProvider:\n    adminUrl: \"http://default\"\n"
+	tests := []struct {
+		name string
+		file string
+		env  string
+		want string
+	}{
+		{name: "default without config file", want: "http://default"},
+		{name: "default when the file omits the key", file: "logging:\n  pretty: true\n", want: "http://default"},
+		{name: "file", file: "edition:\n  identityProvider:\n    adminUrl: http://file\n", want: "http://file"},
+		{name: "env wins over the file", file: "edition:\n  identityProvider:\n    adminUrl: http://file\n", env: "http://env", want: "http://env"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if tt.file != "" {
+				if err := os.WriteFile("config.yaml", []byte(tt.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.env != "" {
+				t.Setenv("SUPERPHENIX-API_EDITION_IDENTITYPROVIDER_ADMINURL", tt.env)
+			}
+			var out struct {
+				Edition struct{ IdentityProvider struct{ AdminURL string } }
+			}
+			if err := LoadExtra([]byte(defaults), &out); err != nil {
+				t.Fatalf("LoadExtra: %v", err)
+			}
+			if got := out.Edition.IdentityProvider.AdminURL; got != tt.want {
+				t.Errorf("adminUrl = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

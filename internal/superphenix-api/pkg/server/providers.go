@@ -31,7 +31,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/organization"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/permission"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/user"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/manager"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/project"
 	quotaService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/region/az"
@@ -46,6 +45,7 @@ type RegisterFunc func(cfg *config.Config, reg *router.Registry)
 // Providers holds one RegisterFunc per service. To swap an implementation, start from
 // DefaultProviders() and reassign the field for that service before calling
 // InitializeServerWith/InitializeAdminServerWith — the per-service equivalent of a DI bind.
+// To add modules, append them to the Extra lists.
 type Providers struct {
 	// public
 	Organization  RegisterFunc
@@ -57,7 +57,6 @@ type Providers struct {
 	IAM           RegisterFunc
 	Permission    RegisterFunc
 	Project       RegisterFunc
-	ProjectMgr    RegisterFunc
 	AuditLog      RegisterFunc
 	Instance      RegisterFunc
 	VmSnapshot    RegisterFunc
@@ -84,6 +83,12 @@ type Providers struct {
 
 	// health
 	Health RegisterFunc
+
+	// ExtraPublic, ExtraAdmin and ExtraHealth are additional modules. They are registered after every module above,
+	// so they can also override or remove those.
+	ExtraPublic []RegisterFunc
+	ExtraAdmin  []RegisterFunc
+	ExtraHealth []RegisterFunc
 }
 
 // DefaultProviders returns the default service set.
@@ -98,7 +103,6 @@ func DefaultProviders() Providers {
 		IAM:           membership.ProvideService,
 		Permission:    permission.ProvideService,
 		Project:       project.ProvideService,
-		ProjectMgr:    manager.ProvideService,
 		AuditLog:      auditlog.ProvideService,
 		Instance:      instancectrl.ProvideService,
 		VmSnapshot:    vmsnapshotctrl.ProvideService,
@@ -127,14 +131,14 @@ func DefaultProviders() Providers {
 }
 
 // registerPublic registers every public service on reg, in a fixed order. A nil
-// field is skipped, so an edition can drop a service by zeroing its slot.
+// field is skipped, so a caller can drop a service by zeroing its slot.
 func (p Providers) registerPublic(cfg *config.Config, reg *router.Registry) {
-	for _, register := range []RegisterFunc{
+	for _, register := range append([]RegisterFunc{
 		p.Organization, p.Session, p.APIToken, p.AZ, p.User, p.Group, p.IAM,
-		p.Permission, p.Project, p.ProjectMgr, p.AuditLog,
+		p.Permission, p.Project, p.AuditLog,
 		p.Instance, p.VmSnapshot, p.Disk, p.Bucket, p.Snapshot, p.BaaS, p.VPC, p.Subnet,
 		p.Eip, p.LoadBalancer, p.SecurityGroup, p.SSH, p.KaaS, p.Metadata, p.Summary, p.Quota, p.Argo,
-	} {
+	}, p.ExtraPublic...) {
 		if register == nil {
 			log.Debug().Msg("server: skipping nil public provider")
 			continue
@@ -144,11 +148,11 @@ func (p Providers) registerPublic(cfg *config.Config, reg *router.Registry) {
 }
 
 // registerAdmin registers every admin service on reg, in a fixed order. A nil
-// field is skipped, so an edition can drop a service by zeroing its slot.
+// field is skipped, so a caller can drop a service by zeroing its slot.
 func (p Providers) registerAdmin(cfg *config.Config, reg *router.Registry) {
-	for _, register := range []RegisterFunc{
+	for _, register := range append([]RegisterFunc{
 		p.AdminPermission, p.AdminBilling, p.AdminQuota,
-	} {
+	}, p.ExtraAdmin...) {
 		if register == nil {
 			log.Debug().Msg("server: skipping nil admin provider")
 			continue
@@ -158,11 +162,11 @@ func (p Providers) registerAdmin(cfg *config.Config, reg *router.Registry) {
 }
 
 // registerHealth registers every health service on reg, in a fixed order. A nil
-// field is skipped, so an edition can drop a service by zeroing its slot.
+// field is skipped, so a caller can drop a service by zeroing its slot.
 func (p Providers) registerHealth(cfg *config.Config, reg *router.Registry) {
-	for _, register := range []RegisterFunc{
+	for _, register := range append([]RegisterFunc{
 		p.Health,
-	} {
+	}, p.ExtraHealth...) {
 		if register == nil {
 			log.Debug().Msg("server: skipping nil health provider")
 			continue

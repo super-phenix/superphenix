@@ -11,12 +11,12 @@ import (
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authentication/jwt"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/user"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/authentication"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/user"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 )
 

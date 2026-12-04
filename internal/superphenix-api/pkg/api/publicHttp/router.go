@@ -30,7 +30,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/organization"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/permission"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/user"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/manager"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/project"
 	quotaService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/region/az"
@@ -94,7 +93,6 @@ func wirePublicRoutes() chi.Router {
 	membership.ProvideService(&config.Global, reg)
 	permission.ProvideService(&config.Global, reg)
 	project.ProvideService(&config.Global, reg)
-	manager.ProvideService(&config.Global, reg)
 	auditlog.ProvideService(&config.Global, reg)
 
 	instancectrl.ProvideService(&config.Global, reg)
@@ -154,7 +152,7 @@ func rejectPathTraversal(next http.Handler) http.Handler {
 func sessionCorsMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 	return cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.Session.Cors.AllowedOrigins,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		ExposedHeaders:   []string{"Content-Type"},
 		AllowCredentials: true,

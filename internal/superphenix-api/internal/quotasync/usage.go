@@ -13,9 +13,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/az"
-	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/quota"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/proxy"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	crudQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/quota"
 	spxQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/quota"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 )

@@ -452,13 +452,6 @@ func init() {
 func LoadConfig() error {
 	v := newViper()
 
-	// Fetch configs from config.yaml
-	v.SetConfigName("config")
-
-	// Places where the config file can be stored
-	v.AddConfigPath("/etc/" + AppName + "/")
-	v.AddConfigPath(".")
-
 	// Set the default configuration
 	if err := loadDefaults(v); err != nil {
 		return fmt.Errorf("failed to load default configuration: %s", err.Error())
@@ -486,6 +479,21 @@ func LoadConfig() error {
 		return err
 	}
 	return nil
+}
+
+// LoadExtra decodes into out configuration keys that Config does not declare,
+// from the same file and env variables as LoadConfig. defaults is YAML declaring
+// every extra key with its default value: an env variable only overrides a key
+// that viper knows.
+func LoadExtra(defaults []byte, out any) error {
+	v := newViper()
+	if err := v.ReadConfig(bytes.NewReader(defaults)); err != nil {
+		return fmt.Errorf("failed to read extra default configuration: %w", err)
+	}
+	if err := v.MergeInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
+		return fmt.Errorf("failed to read configuration file: %w", err)
+	}
+	return v.Unmarshal(out)
 }
 
 // maxAuditLogBatchSize caps how many events one delete statement of the sweep removes.
@@ -611,10 +619,14 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// newViper returns a YAML viper instance using keyDelimiter, with values
-// overridable by SUPERPHENIX-API_<PATH> env variables ("_" separated).
+// newViper returns a YAML viper instance using keyDelimiter, reading config.yaml
+// from /etc/superphenix-api/ or the working directory, with values overridable by
+// SUPERPHENIX-API_<PATH> env variables ("_" separated).
 func newViper() *viper.Viper {
 	v := viper.NewWithOptions(viper.KeyDelimiter(keyDelimiter))
+	v.SetConfigName("config")
+	v.AddConfigPath("/etc/" + AppName + "/")
+	v.AddConfigPath(".")
 	v.SetConfigType("yaml")
 	v.SetEnvPrefix(strings.ToUpper(AppName))
 	v.SetEnvKeyReplacer(strings.NewReplacer(keyDelimiter, "_"))
