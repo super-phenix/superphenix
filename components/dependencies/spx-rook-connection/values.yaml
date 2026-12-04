@@ -106,8 +106,8 @@ clusters:
 #            reclaimPolicy: Delete
 
 # -- Pre-sync migration of RBD StorageClasses. StorageClass parameters are immutable: before each sync, a Job
-# deletes the RBD StorageClasses rendered by this chart that lack the controller-publish CSI Secret, and the sync
-# recreates them. A class is only deleted when Argo CD's tracking annotations prove this Application owns it;
+# deletes the RBD StorageClasses rendered by this chart that lack the controller-publish CSI Secret or whose
+# mapOptions differ from the chart's, and the sync recreates them. A class is only deleted when Argo CD's tracking annotations prove this Application owns it;
 # classes owned by other Applications or unmanaged ones are left unchanged. PVs/PVCs are not touched.
 storageClassMigration:
   # -- Render the PreSync migration Job
