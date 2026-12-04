@@ -132,6 +132,8 @@ spec:
               value: {{ $name | quote }}
             - name: JOB_NAMESPACE
               value: {{ .Release.Namespace | quote }}
+            - name: EXPECTED_MAP_OPTIONS
+              value: {{ include "spx-ceph-conn.rbdMapOptions" . | quote }}
             - name: DESIRED_STORAGE_CLASSES
               value: {{ join "\n" $desired | quote }}
 {{- end }}
