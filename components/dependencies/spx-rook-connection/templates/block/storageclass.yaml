@@ -30,7 +30,8 @@ parameters:
   csi.storage.k8s.io/provisioner-secret-namespace: {{ $csi.secretNamespace | default $cluster }}
   imageFeatures: {{ .features | default "layering,fast-diff,object-map,deep-flatten,exclusive-lock" }}
   imageFormat: {{ .imageFormat | default "2" | quote }}
-  mapOptions: "krbd:rxbounce" # Necessary for Windows (https://kubevirt.io/monitoring/runbooks/VMStorageClassWarning.html)
+  # See spx-ceph-conn.rbdMapOptions: changing it recreates the classes (storageClassMigration).
+  mapOptions: {{ include "spx-ceph-conn.rbdMapOptions" $ | quote }}
   mounter: rbd
   pool: {{ $pool }}
   {{- if .dataPool }}
