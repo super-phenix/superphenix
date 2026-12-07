@@ -159,7 +159,7 @@ spec:
 
           {{- with $volumes }}
           disks:
-          {{- range .disks }}
+          {{- range $i, $disk := .disks }}
           {{- $dvID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" .name ) }}
           - name: {{ $dvID | quote}}
             {{- if .cdrom }}
@@ -171,6 +171,9 @@ spec:
               {{- with .bus}}
               bus: {{ . | quote }}
               {{- end }}
+            {{- end }}
+            {{- if not .doNotBoot }}
+            bootOrder: {{ add1 $i }}
             {{- end }}
           {{- end }}
           {{- with .cloudInitNoCloud }}

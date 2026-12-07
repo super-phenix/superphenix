@@ -9890,6 +9890,9 @@ const docTemplate = `{
                 "disk": {
                     "$ref": "#/definitions/instance.CreateDiskBody"
                 },
+                "doNotBoot": {
+                    "type": "boolean"
+                },
                 "eid": {
                     "type": "string"
                 },

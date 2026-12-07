@@ -508,3 +508,51 @@ func TestWithCloudInit(t *testing.T) {
 		})
 	}
 }
+
+func TestWithDataVolumeDisks_BootOrder(t *testing.T) {
+	tests := []struct {
+		name  string
+		disks []Disk
+		want  map[string]uint // disk name -> boot order, absent means none
+	}{
+		{
+			name:  "disks booted in disk order",
+			disks: []Disk{{Order: 1, Eid: "b"}, {Order: 0, Eid: "a"}, {Order: 2, Eid: "c"}},
+			want:  map[string]uint{"a": 1, "b": 2, "c": 3},
+		},
+		{
+			name:  "doNotBoot disk skipped and following disks keep their position",
+			disks: []Disk{{Order: 0, Eid: "a"}, {Order: 1, Eid: "b", DoNotBoot: true}, {Order: 2, Eid: "c"}},
+			want:  map[string]uint{"a": 1, "c": 3},
+		},
+		{
+			name:  "cdrom gets a boot order like any disk",
+			disks: []Disk{{Order: 0, Eid: "a", DoNotBoot: true}, {Order: 1, Eid: "iso", Cdrom: true, Bus: string(v1.DiskBusSATA)}},
+			want:  map[string]uint{"iso": 2},
+		},
+		{
+			name:  "no disk",
+			disks: nil,
+			want:  map[string]uint{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vm := &v1.VirtualMachine{Spec: v1.VirtualMachineSpec{Template: &v1.VirtualMachineInstanceTemplateSpec{}}}
+			if err := withDataVolumeDisks(context.Background(), vm, tt.disks); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			got := map[string]uint{}
+			for _, d := range vm.Spec.Template.Spec.Domain.Devices.Disks {
+				if d.BootOrder != nil {
+					got[d.Name] = *d.BootOrder
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("boot orders = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

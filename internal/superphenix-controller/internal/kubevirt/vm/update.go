@@ -27,6 +27,10 @@ func UpdateVM(ctx context.Context, namespace, name string, vmInfo UpdateVMInfo) 
 		return errCloudInitRequired
 	}
 
+	if err := validateBootableDisks(vmInfo.Disks); err != nil {
+		return err
+	}
+
 	// Update the VM
 	vmToUpdate, err := config.VirtClient.VirtualMachine(namespace).Get(ctx, name, k8smetav1.GetOptions{})
 	if err != nil {

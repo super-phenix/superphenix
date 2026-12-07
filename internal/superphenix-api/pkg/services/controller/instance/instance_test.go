@@ -1,9 +1,11 @@
 package instance
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
@@ -538,6 +540,34 @@ func TestInstanceCloudInitBody_Validation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validation.GetValidatorV1().Validator().Struct(tt.body)
 			assert.Equal(t, tt.wantErr, err != nil, "error: %v", err)
+		})
+	}
+}
+
+func TestInitializeNewDisks_ExistingDisksKeepBootFields(t *testing.T) {
+	tests := []struct {
+		name  string
+		disks []InstanceDiskBody
+		want  []InstanceDiskSpxControllerBody
+	}{
+		{
+			name:  "doNotBoot forwarded",
+			disks: []InstanceDiskBody{{Order: 0, Eid: "a"}, {Order: 1, Eid: "b", Bus: "sata", DoNotBoot: true}},
+			want:  []InstanceDiskSpxControllerBody{{Order: 0, Eid: "a"}, {Order: 1, Eid: "b", Bus: "sata", DoNotBoot: true}},
+		},
+		{
+			name:  "cdrom forwarded",
+			disks: []InstanceDiskBody{{Order: 0, Eid: "iso", Cdrom: true}},
+			want:  []InstanceDiskSpxControllerBody{{Order: 0, Eid: "iso", Cdrom: true}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			created, got, err := initializeNewDisks(context.Background(), uuid.New(), uuid.New(), "az", tt.disks)
+			assert.NoError(t, err)
+			assert.Empty(t, created)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

@@ -15633,6 +15633,10 @@ const docTemplate = `{
                 "disk": {
                     "$ref": "#/definitions/datavolume.CreateDiskInfo"
                 },
+                "doNotBoot": {
+                    "description": "DoNotBoot leaves the disk without a boot order, so the firmware never boots from it.",
+                    "type": "boolean"
+                },
                 "eid": {
                     "type": "string"
                 },
