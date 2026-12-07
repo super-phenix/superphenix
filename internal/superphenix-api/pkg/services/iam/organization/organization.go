@@ -7,10 +7,10 @@ import (
 	"net/http"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authorization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/group"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/user"
 	httpModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/user"
 	groupsvc "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/group"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/project"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
@@ -20,10 +20,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	crudProject "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/project"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/utils"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	crudProject "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 
 	pw "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg"

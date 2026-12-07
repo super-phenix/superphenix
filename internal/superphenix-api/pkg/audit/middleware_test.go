@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/audit-event"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/audit-event"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/router"
 
 	"github.com/go-chi/chi/v5"

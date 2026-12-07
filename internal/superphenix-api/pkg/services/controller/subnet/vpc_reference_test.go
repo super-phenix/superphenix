@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

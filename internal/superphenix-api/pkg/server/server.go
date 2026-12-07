@@ -22,12 +22,7 @@ type Server struct {
 	public chi.Router
 }
 
-// InitializeServer builds the public Server with the default service set.
-func InitializeServer(cfg *config.Config) (*Server, error) {
-	return InitializeServerWith(cfg, DefaultProviders())
-}
-
-// InitializeServerWith builds the public Server from the given Providers. An edition
+// InitializeServerWith builds the public Server from the given Providers. A caller
 // passes a DefaultProviders() copy with selected fields overridden.
 func InitializeServerWith(cfg *config.Config, p Providers) (*Server, error) {
 	if err := app.ProvideInfra(cfg); err != nil {
@@ -48,11 +43,6 @@ func (s *Server) Run(addr string) error {
 // AdminServer holds the assembled admin HTTP router.
 type AdminServer struct {
 	admin chi.Router
-}
-
-// InitializeAdminServer builds the admin Server with the default service set.
-func InitializeAdminServer(cfg *config.Config) (*AdminServer, error) {
-	return InitializeAdminServerWith(cfg, DefaultProviders())
 }
 
 // InitializeAdminServerWith builds the admin Server from the given Providers. The
@@ -77,11 +67,6 @@ func (s *AdminServer) Run(addr string) error {
 // HealthServer holds the assembled health HTTP router.
 type HealthServer struct {
 	health chi.Router
-}
-
-// InitializeHealthServer builds the health Server with the default service set.
-func InitializeHealthServer(cfg *config.Config) (*HealthServer, error) {
-	return InitializeHealthServerWith(cfg, DefaultProviders())
 }
 
 // InitializeHealthServerWith builds the health Server from the given Providers.

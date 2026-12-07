@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/advisorylock"
-	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/audit-event"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/advisorylock"
+	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/audit-event"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	gcLog "github.com/super-phenix/superphenix/pkg/utils/log"
 
 	"github.com/google/uuid"

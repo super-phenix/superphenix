@@ -8,9 +8,9 @@ import (
 	"net/url"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/provider"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/provider"
 
 	kratos "github.com/ory/kratos-client-go"
 	"github.com/rs/zerolog/log"

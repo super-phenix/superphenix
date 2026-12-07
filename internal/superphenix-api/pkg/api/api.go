@@ -1,13 +1,25 @@
 package api
 
 import (
+	"context"
+	l "log"
+	"os"
+	"time"
+
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/app"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/metrics"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/opentelemetry/tracing"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/server"
 
+	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
+
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
-// StartAPI
+// Run boots the API and serves the public API in the foreground, the admin and health APIs in the background. It
+// blocks. extraConfig, when not nil, loads configuration keys that config.Config does not declare, after it.
 //
 //	@title									Superphenix API
 //	@version								0.1
@@ -60,16 +72,82 @@ import (
 //	@scope.ProjectEipWrite					Grants write access to LoadBalancer in project
 //	@scope.ProjectSSHRead					Grants read access to SSH in project
 //	@scope.ProjectSSHWrite					Grants write access to SSH in project
+func Run(p server.Providers, extraConfig func() error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer tracing.StopTracing(ctx)
 
-func StartAPI() {
+	loadConfig(extraConfig)
+	startLogging()
+	startTracing()
+	startMetrics()
+	spxId.SetFrameworkPrefix(config.Global.SpxPrefix)
+	app.StartGarbageCollection(ctx, &config.Global)
+	app.StartAuditLogGC(ctx, &config.Global)
+	app.StartQuotaResync(ctx, &config.Global)
+
 	log.Debug().Msg("Starting APIs")
-	go startAdminHTTP()
-	go startHealthHTTP()
-	startHTTP()
+	go startAdminHTTP(p)
+	go startHealthHTTP(p)
+	startHTTP(p)
 }
 
-func startHTTP() {
-	srv, err := server.InitializeServer(&config.Global)
+func loadConfig(extraConfig func() error) {
+	if err := config.LoadConfig(); err != nil {
+		if err == config.FileNotFound {
+			l.Print("Config file not found, falling back to environment variables and defaults")
+		} else {
+			l.Fatalf("An error occurred while loading config file: %v", err)
+		}
+	}
+	if extraConfig != nil {
+		if err := extraConfig(); err != nil {
+			l.Fatalf("An error occurred while loading extra config: %v", err)
+		}
+	}
+}
+
+func startLogging() {
+	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
+	if config.Global.Logging.Pretty {
+		log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339}).With().Timestamp().Caller().Logger()
+	} else {
+		log.Logger = log.Logger.With().Timestamp().Caller().Logger()
+	}
+
+	log.Debug().Msg("Starting logging")
+}
+
+func startTracing() {
+	if !config.Global.Tracing.Enabled {
+		return
+	}
+
+	err := tracing.StartTracing()
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to start tracer")
+	}
+
+	log.Debug().Msg("Starting tracing")
+}
+
+func startMetrics() {
+	if !config.Global.Metrics.Enabled {
+		return
+	}
+
+	log.Debug().Msg("Starting collecting and exposing metrics")
+
+	go func() {
+		err := metrics.StartMetrics()
+		if err != nil {
+			log.Fatal().Err(err).Msg("Failed to start metric endpoint")
+		}
+	}()
+}
+
+func startHTTP(p server.Providers) {
+	srv, err := server.InitializeServerWith(&config.Global, p)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize Public HTTP server")
 	}
@@ -78,23 +156,24 @@ func startHTTP() {
 	}
 }
 
-func startAdminHTTP() {
-	if config.Global.AdminHTTP.Enabled {
-		srv, err := server.InitializeAdminServer(&config.Global)
-		if err != nil {
-			log.Fatal().Err(err).Msg("Failed to initialize Admin HTTP server")
-		}
-		if err := srv.Run(config.Global.AdminHTTP.Address); err != nil {
-			log.Fatal().Err(err).Msg("Failed to start Admin HTTP endpoint")
-		}
+func startAdminHTTP(p server.Providers) {
+	if !config.Global.AdminHTTP.Enabled {
+		return
+	}
+	srv, err := server.InitializeAdminServerWith(&config.Global, p)
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to initialize Admin HTTP server")
+	}
+	if err := srv.Run(config.Global.AdminHTTP.Address); err != nil {
+		log.Fatal().Err(err).Msg("Failed to start Admin HTTP endpoint")
 	}
 }
 
-func startHealthHTTP() {
+func startHealthHTTP(p server.Providers) {
 	if !config.Global.ReadinessProbe.Enabled {
 		return
 	}
-	srv, err := server.InitializeHealthServer(&config.Global)
+	srv, err := server.InitializeHealthServerWith(&config.Global, p)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize Health HTTP server")
 	}

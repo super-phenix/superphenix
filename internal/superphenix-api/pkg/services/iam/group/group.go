@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net/http"
 
-	groupDb "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/group"
-	orgaDb "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/organization"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/project"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/utils"
 	httpModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
+	groupDb "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
+	orgaDb "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 

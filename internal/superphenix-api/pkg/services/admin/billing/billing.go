@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"

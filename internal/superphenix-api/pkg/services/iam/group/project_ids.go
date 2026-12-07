@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/project"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
 
 	"github.com/google/uuid"
 )

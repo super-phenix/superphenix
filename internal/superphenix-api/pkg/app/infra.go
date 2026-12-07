@@ -9,9 +9,9 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo/gc"
 	auditGc "github.com/super-phenix/superphenix/internal/superphenix-api/internal/audit/gc"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/quotasync"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/group"
 
 	pwClient "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/client"

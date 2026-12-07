@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/crud/audit-event"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/utils"
+	auditEvent "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/audit-event"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 
 	ch "github.com/super-phenix/superphenix/pkg/chi-helper"
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
