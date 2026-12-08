@@ -28,7 +28,15 @@ func withDataVolumeDisks(ctx context.Context, vm *v1.VirtualMachine, diskList []
 		return diskList[i].Order < diskList[j].Order
 	})
 
-	for _, disk := range diskList {
+	// KubeVirt needs unique values for explicit boot order, so the position is used as is as gaps isn't a problem for
+	// Kubevirt disk order.
+	for i, disk := range diskList {
+		var bootOrder *uint
+		if !disk.DoNotBoot {
+			order := uint(i + 1)
+			bootOrder = &order
+		}
+
 		// Create new disk
 		if !disk.Disk.IsEmpty() {
 			err := disk.Disk.CreateDisk(ctx, vm.Namespace)
@@ -64,6 +72,7 @@ func withDataVolumeDisks(ctx context.Context, vm *v1.VirtualMachine, diskList []
 			vm.Spec.Template.Spec.Domain.Devices.Disks = append(vm.Spec.Template.Spec.Domain.Devices.Disks, v1.Disk{
 				Name:       disk.Eid,
 				DiskDevice: v1.DiskDevice{CDRom: &cdrom},
+				BootOrder:  bootOrder,
 			})
 
 		} else {
@@ -78,6 +87,7 @@ func withDataVolumeDisks(ctx context.Context, vm *v1.VirtualMachine, diskList []
 			vm.Spec.Template.Spec.Domain.Devices.Disks = append(vm.Spec.Template.Spec.Domain.Devices.Disks, v1.Disk{
 				Name:       disk.Eid,
 				DiskDevice: diskDevice,
+				BootOrder:  bootOrder,
 			})
 		}
 	}

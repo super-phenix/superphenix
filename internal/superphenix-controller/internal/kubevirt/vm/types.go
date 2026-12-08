@@ -22,6 +22,8 @@ type Disk struct {
 	Bus   string                    `json:"bus"`
 	Eid   string                    `json:"eid,omitempty"`
 	Disk  datavolume.CreateDiskInfo `json:"disk,omitempty"`
+	// DoNotBoot leaves the disk without a boot order, so the firmware never boots from it.
+	DoNotBoot bool `json:"doNotBoot,omitempty"`
 }
 
 type CloudInit struct {

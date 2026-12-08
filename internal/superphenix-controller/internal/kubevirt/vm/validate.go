@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
 	"github.com/super-phenix/superphenix/pkg/utils/validation"
@@ -11,6 +12,19 @@ import (
 // errCloudInitRequired is checked before any Kubernetes resource is created, so
 // a rejected request leaves no orphan DataVolume behind.
 var errCloudInitRequired = errors.New("invalid cloud-init: config is required")
+
+// errNoBootableDisk is checked before any Kubernetes resource is created, like errCloudInitRequired.
+var errNoBootableDisk = errors.New("invalid disks: at least one disk must be bootable")
+
+// validateBootableDisks rejects a disk list where every disk is marked doNotBoot:
+// with no boot order left, the console could not tell it apart from a VM created
+// before boot orders existed.
+func validateBootableDisks(disks []Disk) error {
+	if len(disks) > 0 && !slices.ContainsFunc(disks, func(d Disk) bool { return !d.DoNotBoot }) {
+		return errNoBootableDisk
+	}
+	return nil
+}
 
 // validateNetworkIP checks that any provided static IP falls within the subnet CIDR.
 // Returns an error prefixed "invalid network ip" so the HTTP layer can map it to 400.

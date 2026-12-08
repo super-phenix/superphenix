@@ -378,6 +378,8 @@ vms:
 #          # -- Mounts the disk as a CD-ROM. The bus will default to "sata" if none was provided to
 #          # be able to use the disk as an installation drive (as no virtio driver will be present).
 #          cdrom: true
+#          # -- Never boot from this disk. The other disks are tried in the order of this list.
+#          doNotBoot: false
 #      # -- Cloud Init configuration drive
 #      cloudInitNoCloud:
 #        bus: virtio

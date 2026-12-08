@@ -618,9 +618,10 @@ func initializeNewDisks(ctx context.Context, orgID, projectID uuid.UUID, azCode 
 			}
 
 			disksForCtrl = append(disksForCtrl, InstanceDiskSpxControllerBody{
-				Order: diskToCreate.Order,
-				Cdrom: diskToCreate.Cdrom,
-				Bus:   diskToCreate.Bus,
+				Order:     diskToCreate.Order,
+				Cdrom:     diskToCreate.Cdrom,
+				Bus:       diskToCreate.Bus,
+				DoNotBoot: diskToCreate.DoNotBoot,
 				Disk: CreateDiskSpxControllerBody{
 					Metadata: m,
 					General: struct {
@@ -642,10 +643,11 @@ func initializeNewDisks(ctx context.Context, orgID, projectID uuid.UUID, azCode 
 			})
 		} else {
 			disksForCtrl = append(disksForCtrl, InstanceDiskSpxControllerBody{
-				Order: diskToCreate.Order,
-				Cdrom: diskToCreate.Cdrom,
-				Bus:   diskToCreate.Bus,
-				Eid:   diskToCreate.Eid,
+				Order:     diskToCreate.Order,
+				Cdrom:     diskToCreate.Cdrom,
+				Bus:       diskToCreate.Bus,
+				Eid:       diskToCreate.Eid,
+				DoNotBoot: diskToCreate.DoNotBoot,
 			})
 		}
 	}
@@ -870,11 +872,12 @@ type InstanceNetworkBody struct {
 }
 
 type InstanceDiskBody struct {
-	Order int            `json:"order"`
-	Cdrom bool           `json:"cdrom"`
-	Bus   string         `json:"bus"`
-	Eid   string         `json:"eid,omitempty"`
-	Disk  CreateDiskBody `json:"disk,omitempty"`
+	Order     int            `json:"order"`
+	Cdrom     bool           `json:"cdrom"`
+	Bus       string         `json:"bus"`
+	Eid       string         `json:"eid,omitempty"`
+	Disk      CreateDiskBody `json:"disk,omitempty"`
+	DoNotBoot bool           `json:"doNotBoot,omitempty"`
 }
 
 // InstanceGpuBody is one requested passthrough GPU, identified by its class
@@ -896,11 +899,12 @@ type InstanceCloudInitSpxControllerBody struct {
 }
 
 type InstanceDiskSpxControllerBody struct {
-	Order int                         `json:"order"`
-	Cdrom bool                        `json:"cdrom"`
-	Bus   string                      `json:"bus"`
-	Eid   string                      `json:"eid,omitempty"`
-	Disk  CreateDiskSpxControllerBody `json:"disk,omitempty"`
+	Order     int                         `json:"order"`
+	Cdrom     bool                        `json:"cdrom"`
+	Bus       string                      `json:"bus"`
+	Eid       string                      `json:"eid,omitempty"`
+	Disk      CreateDiskSpxControllerBody `json:"disk,omitempty"`
+	DoNotBoot bool                        `json:"doNotBoot,omitempty"`
 }
 
 type InstanceFullResponse struct {

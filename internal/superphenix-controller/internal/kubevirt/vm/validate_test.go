@@ -135,3 +135,28 @@ func TestValidateNetworkMAC(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateBootableDisks(t *testing.T) {
+	tests := []struct {
+		name    string
+		disks   []Disk
+		wantErr bool
+	}{
+		{name: "no disk", disks: nil},
+		{name: "every disk bootable", disks: []Disk{{Eid: "a"}, {Eid: "b"}}},
+		{name: "one disk bootable", disks: []Disk{{Eid: "a", DoNotBoot: true}, {Eid: "b"}}},
+		{name: "no disk bootable", disks: []Disk{{Eid: "a", DoNotBoot: true}, {Eid: "b", DoNotBoot: true}}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateBootableDisks(tt.disks)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.HasPrefix(err.Error(), "invalid disks") {
+				t.Errorf("err = %q, want the \"invalid disks\" prefix mapped to 400", err)
+			}
+		})
+	}
+}
