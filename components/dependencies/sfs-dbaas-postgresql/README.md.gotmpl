@@ -23,11 +23,11 @@ Each resource lives in one AZ (*availability zone*), identified by a unique code
 
 ### Network access
 
-Instances run on the `system-managed-services` subnet of the `superphenix-system` chart instead of `ovn-default`, isolated from the system components. The subnet drops traffic from other subnets unless a NetworkPolicy allows it. The chart's policy lets in the database's proxies, its other instances and the CloudNative-PG operator, and lets the instances reach only each other, the cluster DNS and the Kubernetes API servers.
+Instances run on the IPv6-only `system-services` subnet of the `superphenix-system` chart instead of `ovn-default`. Security groups don't apply to them. The chart's policy lets in the database's proxies, its other instances and the CloudNative-PG operator, and lets the instances reach only each other, the cluster DNS and the Kubernetes API servers. The cluster must be dual-stack with IPv6 listed first, so that the instances reach the Kubernetes API.
 
 Clients on the subnet set in `.subnet` reach the instances through HAProxy pods on that subnet, behind the virtual IP `.loadBalancer.vip` from `198.18.0.0/16`. The load balancer is pinned to `.subnet` and its VPC `.vpc`.
 
-The proxies reach the cluster DNS and the CloudNative-PG services over IPv6, through the `system-services` network of the `superphenix-system` chart. Its ACLs only allow `system-managed-services` and DNS, so security groups targeting the proxies can't open the rest of the cluster to them. The cluster must be dual-stack; clients can use IPv4.
+The proxies reach the cluster DNS and the CloudNative-PG services over IPv6, through a second interface on `system-services`. On that network, the `system-network` ClusterNetworkPolicy of the `superphenix-system` chart only lets them reach the instances and the DNS. It is evaluated before security groups, so security groups targeting the proxies can't open the rest of the cluster to them. Port security keeps the proxies from routing between the two networks. Clients can use IPv4.
 
 Port 5432 reaches the primary instance, including after a failover, 5433 the replicas (with more than one instance) and 5434 any instance. CloudNative-PG manages one IPv6 service per exposed port, replacing its default `ro` and `r` services.
 
