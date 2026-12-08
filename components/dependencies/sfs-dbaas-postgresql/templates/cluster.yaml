@@ -85,8 +85,10 @@ spec:
       superphenix.net/generated: "true"
       # Excluded from security groups, network access is managed by the chart
       superphenix.net/ignoreNetworkPolicies: "true"
+      # Reachable from the system interface of the proxies
+      superphenix.net/systemNetwork: backend
     annotations:
-      # Primary interface on the managed services subnet
+      # Primary interface on the system network
       ovn.kubernetes.io/logical_router: ovn-cluster
       ovn.kubernetes.io/logical_switch: {{ $defaults.instanceSubnet | quote }}
 

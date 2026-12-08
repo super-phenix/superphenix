@@ -10,6 +10,7 @@
 {{- $subnetID := include "sfs-dbaas-postgresql.spxEID" (dict "project" $projectID "localID" (required "Must provide a subnet" $db.subnet)) }}
 {{- $proxyName := printf "postgres-proxy-%s" $dbID }}
 {{- $serviceProvider := printf "%s.%s.ovn" $serviceNetwork.name $serviceNetwork.namespace }}
+{{- $subnetProvider := printf "%s.%s.ovn" $subnetID $.Release.Namespace }}
 
 {{- $config := include "sfs-dbaas-postgresql.proxyConfig" (dict "root" $ "dbID" $dbID "roles" $roles "maxConnections" ($db.maxConnections | default 100)) }}
 
@@ -63,6 +64,8 @@ spec:
         superphenix.net/resourceName: {{ $db.name | quote }}
         superphenix.net/workloadClass: dbaas-postgresql-proxy
         superphenix.net/generated: "true"
+        # Outbound traffic on the system network limited by the system-network ClusterNetworkPolicy
+        superphenix.net/systemNetwork: dualHomed
       annotations:
         checksum/config: {{ $config | sha256sum }}
         # Primary interface on the customer subnet, targeted by the load balancer
@@ -70,6 +73,9 @@ spec:
         # Secondary IPv6-only interface reaching the cluster services
         k8s.v1.cni.cncf.io/networks: {{ printf "%s/%s" $serviceNetwork.namespace $serviceNetwork.name | quote }}
         {{ printf "%s.kubernetes.io/routes" $serviceProvider }}: {{ toJson $serviceNetwork.routes | quote }}
+        # Only the addresses of each interface, so the proxy can't route between the two networks
+        {{ printf "%s.kubernetes.io/port_security" $subnetProvider }}: "true"
+        {{ printf "%s.kubernetes.io/port_security" $serviceProvider }}: "true"
     spec:
       securityContext:
         # haproxy user of the image

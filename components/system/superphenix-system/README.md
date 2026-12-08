@@ -49,12 +49,12 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
 
 ### Managed service networks
 
-Managed services, such as databases, run on two subnets of the `kubeovn` app instead of `ovn-default`, to isolate them from the system components on the pod network:
+Managed services, such as databases, run on the IPv6-only `system-services` subnet (`fd00:120::/64`) of the `kubeovn` app instead of `ovn-default`. It is the main interface of the backends, and the secondary interface of the proxies, which also sit on a customer subnet.
 
-- `system-services` (`fd00:120::/64`): IPv6-only secondary network of the proxies, which also sit on a customer subnet. Its ACLs take precedence over NetworkPolicies, including customer security groups, and only allow traffic to `system-managed-services` and DNS.
-- `system-managed-services` (`10.33.0.0/16`, `fd00:130::/64`): main network of the backends. It drops traffic from other subnets unless a NetworkPolicy allows it.
+- The `system-network` Admin ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: dualHomed`. On the system side, it only lets them reach backends, DNS and the subnet gateway, and denies the rest of `fd00::/16` and other pods' link-local addresses. Customer security groups can't reopen what it denies.
+- The `system-network-baseline` Baseline ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: backend`. A backend that no NetworkPolicy selects is closed in both directions, except for traffic with its own node, which Kube-OVN allows before this tier.
 
-Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, enforced by `spx-policies`.
+Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix.net/ignoreNetworkPolicies: "true"` labels, other pods on the subnet the `superphenix.net/systemNetwork: dualHomed` label. Both are enforced by `spx-policies`.
 
 ## Values
 
@@ -913,32 +913,6 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
             "name": "system-services"
           },
           "spec": {
-            "acls": [
-              {
-                "action": "allow-related",
-                "direction": "to-lport",
-                "match": "icmp6 \u0026\u0026 (ip6.src == fd00:120::1 || ip6.dst == fd00:120::1)",
-                "priority": 3101
-              },
-              {
-                "action": "allow-related",
-                "direction": "to-lport",
-                "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:130::/64",
-                "priority": 3101
-              },
-              {
-                "action": "allow-related",
-                "direction": "to-lport",
-                "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:100::/96 \u0026\u0026 (udp.dst == 53 || tcp.dst == 53)",
-                "priority": 3101
-              },
-              {
-                "action": "drop",
-                "direction": "to-lport",
-                "match": "ip",
-                "priority": 3100
-              }
-            ],
             "cidrBlock": "fd00:120::/64",
             "gateway": "fd00:120::1",
             "protocol": "IPv6",
@@ -958,36 +932,168 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
           }
         },
         {
-          "apiVersion": "kubeovn.io/v1",
-          "kind": "Subnet",
+          "apiVersion": "policy.networking.k8s.io/v1alpha2",
+          "kind": "ClusterNetworkPolicy",
           "metadata": {
-            "name": "system-managed-services"
+            "name": "system-network"
           },
           "spec": {
-            "acls": [
+            "egress": [
               {
-                "action": "allow-related",
-                "direction": "to-lport",
-                "match": "(icmp4 \u0026\u0026 (ip4.src == 10.33.0.1 || ip4.dst == 10.33.0.1)) || (icmp6 \u0026\u0026 (ip6.src == fd00:130::1 || ip6.dst == fd00:130::1))",
-                "priority": 1001
+                "action": "Pass",
+                "name": "system-services",
+                "to": [
+                  {
+                    "pods": {
+                      "namespaceSelector": {},
+                      "podSelector": {
+                        "matchLabels": {
+                          "superphenix.net/systemNetwork": "backend"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "networks": [
+                      "fd00:120::1/128"
+                    ]
+                  }
+                ]
               },
               {
-                "action": "drop",
-                "direction": "to-lport",
-                "match": "(ip4.dst == 10.33.0.0/16 \u0026\u0026 ip4.src != 10.33.0.0/16 \u0026\u0026 ip4.src != 10.16.0.0/12) || (ip6.dst == fd00:130::/64 \u0026\u0026 ip6.src != fd00:130::/64 \u0026\u0026 ip6.src != fd00:100:ffff::/112)",
-                "priority": 1000
+                "action": "Pass",
+                "name": "cluster-dns",
+                "ports": [
+                  {
+                    "portNumber": {
+                      "port": 53,
+                      "protocol": "UDP"
+                    }
+                  },
+                  {
+                    "portNumber": {
+                      "port": 53,
+                      "protocol": "TCP"
+                    }
+                  }
+                ],
+                "to": [
+                  {
+                    "networks": [
+                      "fd00:100::/96"
+                    ]
+                  }
+                ]
+              },
+              {
+                "action": "Deny",
+                "name": "platform",
+                "to": [
+                  {
+                    "networks": [
+                      "fd00::/16"
+                    ]
+                  }
+                ]
+              },
+              {
+                "action": "Deny",
+                "name": "link-local",
+                "ports": [
+                  {
+                    "portRange": {
+                      "end": 65535,
+                      "protocol": "TCP",
+                      "start": 1
+                    }
+                  },
+                  {
+                    "portRange": {
+                      "end": 65535,
+                      "protocol": "UDP",
+                      "start": 1
+                    }
+                  },
+                  {
+                    "portRange": {
+                      "end": 65535,
+                      "protocol": "SCTP",
+                      "start": 1
+                    }
+                  }
+                ],
+                "to": [
+                  {
+                    "networks": [
+                      "fe80::/10"
+                    ]
+                  }
+                ]
               }
             ],
-            "allowEWTraffic": false,
-            "cidrBlock": "10.33.0.0/16,fd00:130::/64",
-            "gateway": "10.33.0.1,fd00:130::1",
-            "natOutgoing": false,
-            "protocol": "Dual",
-            "vpc": "ovn-cluster"
+            "priority": 10,
+            "subject": {
+              "pods": {
+                "namespaceSelector": {},
+                "podSelector": {
+                  "matchLabels": {
+                    "superphenix.net/systemNetwork": "dualHomed"
+                  }
+                }
+              }
+            },
+            "tier": "Admin"
+          }
+        },
+        {
+          "apiVersion": "policy.networking.k8s.io/v1alpha2",
+          "kind": "ClusterNetworkPolicy",
+          "metadata": {
+            "name": "system-network-baseline"
+          },
+          "spec": {
+            "egress": [
+              {
+                "action": "Deny",
+                "name": "default-deny",
+                "to": [
+                  {
+                    "networks": [
+                      "0.0.0.0/0",
+                      "::/0"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "ingress": [
+              {
+                "action": "Deny",
+                "from": [
+                  {
+                    "namespaces": {}
+                  }
+                ],
+                "name": "default-deny"
+              }
+            ],
+            "priority": 10,
+            "subject": {
+              "pods": {
+                "namespaceSelector": {},
+                "podSelector": {
+                  "matchLabels": {
+                    "superphenix.net/systemNetwork": "backend"
+                  }
+                }
+              }
+            },
+            "tier": "Baseline"
           }
         }
       ],
       "features": {
+        "ENABLE_ANP": true,
         "enableNetworkPolicies": true
       },
       "masterNodes": "invalid,invalid,invalid",
@@ -1441,6 +1547,44 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
       ]
     },
     "wave": "-100"
+  },
+  "network-policy-api-v1alpha1": {
+    "automation": {
+      "cleanupOnDeletion": false,
+      "enabled": true,
+      "prune": true,
+      "selfHeal": true,
+      "syncOptions": {}
+    },
+    "enabled": true,
+    "modes": [
+      "Hyperconverged",
+      "DecoupledWorkload"
+    ],
+    "namespace": "kube-system",
+    "path": "config/crd/experimental",
+    "repoURL": "https://github.com/kubernetes-sigs/network-policy-api.git",
+    "targetRevision": "v0.1.8",
+    "wave": "-110"
+  },
+  "network-policy-api-v1alpha2": {
+    "automation": {
+      "cleanupOnDeletion": false,
+      "enabled": true,
+      "prune": true,
+      "selfHeal": true,
+      "syncOptions": {}
+    },
+    "enabled": true,
+    "modes": [
+      "Hyperconverged",
+      "DecoupledWorkload"
+    ],
+    "namespace": "kube-system",
+    "path": "config/crd/experimental",
+    "repoURL": "https://github.com/kubernetes-sigs/network-policy-api.git",
+    "targetRevision": "3910463a568629fe7e22688451eceaa47759c7a9",
+    "wave": "-110"
   },
   "permify": {
     "automation": {
@@ -3831,32 +3975,6 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
           "name": "system-services"
         },
         "spec": {
-          "acls": [
-            {
-              "action": "allow-related",
-              "direction": "to-lport",
-              "match": "icmp6 \u0026\u0026 (ip6.src == fd00:120::1 || ip6.dst == fd00:120::1)",
-              "priority": 3101
-            },
-            {
-              "action": "allow-related",
-              "direction": "to-lport",
-              "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:130::/64",
-              "priority": 3101
-            },
-            {
-              "action": "allow-related",
-              "direction": "to-lport",
-              "match": "ip6.src == fd00:120::/64 \u0026\u0026 ip6.dst == fd00:100::/96 \u0026\u0026 (udp.dst == 53 || tcp.dst == 53)",
-              "priority": 3101
-            },
-            {
-              "action": "drop",
-              "direction": "to-lport",
-              "match": "ip",
-              "priority": 3100
-            }
-          ],
           "cidrBlock": "fd00:120::/64",
           "gateway": "fd00:120::1",
           "protocol": "IPv6",
@@ -3876,36 +3994,168 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
         }
       },
       {
-        "apiVersion": "kubeovn.io/v1",
-        "kind": "Subnet",
+        "apiVersion": "policy.networking.k8s.io/v1alpha2",
+        "kind": "ClusterNetworkPolicy",
         "metadata": {
-          "name": "system-managed-services"
+          "name": "system-network"
         },
         "spec": {
-          "acls": [
+          "egress": [
             {
-              "action": "allow-related",
-              "direction": "to-lport",
-              "match": "(icmp4 \u0026\u0026 (ip4.src == 10.33.0.1 || ip4.dst == 10.33.0.1)) || (icmp6 \u0026\u0026 (ip6.src == fd00:130::1 || ip6.dst == fd00:130::1))",
-              "priority": 1001
+              "action": "Pass",
+              "name": "system-services",
+              "to": [
+                {
+                  "pods": {
+                    "namespaceSelector": {},
+                    "podSelector": {
+                      "matchLabels": {
+                        "superphenix.net/systemNetwork": "backend"
+                      }
+                    }
+                  }
+                },
+                {
+                  "networks": [
+                    "fd00:120::1/128"
+                  ]
+                }
+              ]
             },
             {
-              "action": "drop",
-              "direction": "to-lport",
-              "match": "(ip4.dst == 10.33.0.0/16 \u0026\u0026 ip4.src != 10.33.0.0/16 \u0026\u0026 ip4.src != 10.16.0.0/12) || (ip6.dst == fd00:130::/64 \u0026\u0026 ip6.src != fd00:130::/64 \u0026\u0026 ip6.src != fd00:100:ffff::/112)",
-              "priority": 1000
+              "action": "Pass",
+              "name": "cluster-dns",
+              "ports": [
+                {
+                  "portNumber": {
+                    "port": 53,
+                    "protocol": "UDP"
+                  }
+                },
+                {
+                  "portNumber": {
+                    "port": 53,
+                    "protocol": "TCP"
+                  }
+                }
+              ],
+              "to": [
+                {
+                  "networks": [
+                    "fd00:100::/96"
+                  ]
+                }
+              ]
+            },
+            {
+              "action": "Deny",
+              "name": "platform",
+              "to": [
+                {
+                  "networks": [
+                    "fd00::/16"
+                  ]
+                }
+              ]
+            },
+            {
+              "action": "Deny",
+              "name": "link-local",
+              "ports": [
+                {
+                  "portRange": {
+                    "end": 65535,
+                    "protocol": "TCP",
+                    "start": 1
+                  }
+                },
+                {
+                  "portRange": {
+                    "end": 65535,
+                    "protocol": "UDP",
+                    "start": 1
+                  }
+                },
+                {
+                  "portRange": {
+                    "end": 65535,
+                    "protocol": "SCTP",
+                    "start": 1
+                  }
+                }
+              ],
+              "to": [
+                {
+                  "networks": [
+                    "fe80::/10"
+                  ]
+                }
+              ]
             }
           ],
-          "allowEWTraffic": false,
-          "cidrBlock": "10.33.0.0/16,fd00:130::/64",
-          "gateway": "10.33.0.1,fd00:130::1",
-          "natOutgoing": false,
-          "protocol": "Dual",
-          "vpc": "ovn-cluster"
+          "priority": 10,
+          "subject": {
+            "pods": {
+              "namespaceSelector": {},
+              "podSelector": {
+                "matchLabels": {
+                  "superphenix.net/systemNetwork": "dualHomed"
+                }
+              }
+            }
+          },
+          "tier": "Admin"
+        }
+      },
+      {
+        "apiVersion": "policy.networking.k8s.io/v1alpha2",
+        "kind": "ClusterNetworkPolicy",
+        "metadata": {
+          "name": "system-network-baseline"
+        },
+        "spec": {
+          "egress": [
+            {
+              "action": "Deny",
+              "name": "default-deny",
+              "to": [
+                {
+                  "networks": [
+                    "0.0.0.0/0",
+                    "::/0"
+                  ]
+                }
+              ]
+            }
+          ],
+          "ingress": [
+            {
+              "action": "Deny",
+              "from": [
+                {
+                  "namespaces": {}
+                }
+              ],
+              "name": "default-deny"
+            }
+          ],
+          "priority": 10,
+          "subject": {
+            "pods": {
+              "namespaceSelector": {},
+              "podSelector": {
+                "matchLabels": {
+                  "superphenix.net/systemNetwork": "backend"
+                }
+              }
+            }
+          },
+          "tier": "Baseline"
         }
       }
     ],
     "features": {
+      "ENABLE_ANP": true,
       "enableNetworkPolicies": true
     },
     "masterNodes": "invalid,invalid,invalid",
@@ -4397,6 +4647,60 @@ Backends must have the `superphenix.net/ignoreNetworkPolicies: "true"` label, en
 </pre>
 </td>
 			<td>Multus CNI meta-plugin, enables multi-homed pods and VMs.</td>
+		</tr>
+		<tr>
+			<td>apps.network-policy-api-v1alpha1</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "automation": {
+    "cleanupOnDeletion": false,
+    "enabled": true,
+    "prune": true,
+    "selfHeal": true,
+    "syncOptions": {}
+  },
+  "enabled": true,
+  "modes": [
+    "Hyperconverged",
+    "DecoupledWorkload"
+  ],
+  "namespace": "kube-system",
+  "path": "config/crd/experimental",
+  "repoURL": "https://github.com/kubernetes-sigs/network-policy-api.git",
+  "targetRevision": "v0.1.8",
+  "wave": "-110"
+}
+</pre>
+</td>
+			<td>network-policy-api v1alpha1 CRDs (AdminNetworkPolicy, BaselineAdminNetworkPolicy), watched by Kube-OVN. Must match the network-policy-api version of the Kube-OVN release.</td>
+		</tr>
+		<tr>
+			<td>apps.network-policy-api-v1alpha2</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "automation": {
+    "cleanupOnDeletion": false,
+    "enabled": true,
+    "prune": true,
+    "selfHeal": true,
+    "syncOptions": {}
+  },
+  "enabled": true,
+  "modes": [
+    "Hyperconverged",
+    "DecoupledWorkload"
+  ],
+  "namespace": "kube-system",
+  "path": "config/crd/experimental",
+  "repoURL": "https://github.com/kubernetes-sigs/network-policy-api.git",
+  "targetRevision": "3910463a568629fe7e22688451eceaa47759c7a9",
+  "wave": "-110"
+}
+</pre>
+</td>
+			<td>network-policy-api v1alpha2 CRD (ClusterNetworkPolicy), watched by Kube-OVN. Pinned to the untagged commit Kube-OVN v1.16 is built against.</td>
 		</tr>
 		<tr>
 			<td>apps.permify</td>

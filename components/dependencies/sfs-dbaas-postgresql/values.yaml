@@ -55,8 +55,8 @@ databaseDefaults:
   superuserReservedConnections: 3
   # -- Cluster domain used to resolve the CloudNative-PG services
   clusterDomain: "cluster.local"
-  # -- Subnet of the instances, from the `superphenix-system` chart
-  instanceSubnet: "system-managed-services"
+  # -- IPv6-only system subnet of the instances, from the `superphenix-system` chart
+  instanceSubnet: "system-services"
   # -- Namespace of the cluster DNS
   dnsNamespace: "coredns-system"
   # -- Port of the Kubernetes API servers

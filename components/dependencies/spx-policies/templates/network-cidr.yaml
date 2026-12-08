@@ -47,6 +47,21 @@ spec:
           )
         ).join(", ") + " #####"
       message: "##### Forbidden cidrBlock CIDR range #####"
+    # Check that the cidrBlock CIDR(s) don't overlap the reserved ranges
+    - expression: |
+        variables.cidrBlock.all(block,
+          variables.reservedCidrs.all(range,
+            !cidr(range).containsCIDR(block.trim()) && !cidr(block.trim()).containsCIDR(range)
+          )
+        )
+      messageExpression: |
+        "##### " + object.kind + " has a CIDR (cidrBlock) overlapping a reserved range: " +
+        variables.cidrBlock.filter(block,
+          variables.reservedCidrs.exists(range,
+            cidr(range).containsCIDR(block.trim()) || cidr(block.trim()).containsCIDR(range)
+          )
+        ).join(", ") + " #####"
+      message: "##### Reserved cidrBlock CIDR range #####"
 
 ---
 apiVersion: admissionregistration.k8s.io/v1

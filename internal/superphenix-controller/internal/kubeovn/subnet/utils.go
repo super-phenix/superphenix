@@ -42,13 +42,13 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 		}
 
 		if !isCIDRAllowed(cidrV4) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+			err := fmt.Errorf("cidr is not in allowed CIDRs or overlaps a reserved CIDR")
 			log.Error().Err(err).Str("cidrV4", cidrV4.String()).Send()
 			return "", "", "", err
 		}
 
 		if !isCIDRAllowed(cidrV6) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+			err := fmt.Errorf("cidr is not in allowed CIDRs or overlaps a reserved CIDR")
 			log.Error().Err(err).Str("cidrV6", cidrV6.String()).Send()
 			return "", "", "", err
 		}
@@ -70,7 +70,7 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 		}
 
 		if !isCIDRAllowed(cidrV6) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+			err := fmt.Errorf("cidr is not in allowed CIDRs or overlaps a reserved CIDR")
 			log.Error().Err(err).Str("cidrV6", cidrV6.String()).Send()
 			return "", "", "", err
 		}
@@ -92,7 +92,7 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 		}
 
 		if !isCIDRAllowed(cidrV4) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+			err := fmt.Errorf("cidr is not in allowed CIDRs or overlaps a reserved CIDR")
 			log.Error().Err(err).Str("cidrV4", cidrV4.String()).Send()
 			return "", "", "", err
 		}
@@ -179,7 +179,12 @@ func parseSubnetCIDR(protocol, cidr string) (string, string, error) {
 }
 
 func isCIDRAllowed(network *net.IPNet) bool {
-	// Check if CIDR is allowed
+	for _, reservedCIDR := range reservedCIDRs {
+		if utils.ContainsNet(reservedCIDR, network) || utils.ContainsNet(network, reservedCIDR) {
+			return false
+		}
+	}
+
 	for _, allowedCIDR := range allowedCIDRs {
 		if utils.ContainsNet(allowedCIDR, network) {
 			return true
