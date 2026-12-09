@@ -507,10 +507,10 @@ func isSameGroup(g1, g2 Group) bool {
 }
 
 // isSameGroupSubnet checks if two GroupSubnet objects have the same ID and Order.
-// IDs are UUIDs, compared without case: a spec stored before they were normalized
-// may hold an upper case form.
+// The new IDs are already normalized, so the comparison is exact: a stored ID in
+// another form renders a different network name, and the version must change.
 func isSameGroupSubnet(s1, s2 GroupSubnet) bool {
-	return strings.EqualFold(s1.Id, s2.Id) && s1.Order == s2.Order
+	return s1.Id == s2.Id && s1.Order == s2.Order
 }
 
 // kubeVersionAtLeast checks if version is >= minMajor.minMinor.

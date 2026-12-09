@@ -67,9 +67,10 @@ func TestCreateKaaSAppValuesRejectsInvalidSubnet(t *testing.T) {
 	}
 }
 
-// The group version changes when the node group changes: the same subnet written in
-// another case must keep it, another subnet must increment it.
-func TestCreateKaaSAppValuesSubnetCaseKeepsGroupVersion(t *testing.T) {
+// The group version changes when the rendered subnet reference changes. A request in
+// another case is normalized and keeps it. A stored upper case reference renders a
+// different network name once normalized, so it increments it, as another subnet does.
+func TestCreateKaaSAppValuesSubnetCaseGroupVersion(t *testing.T) {
 	kaasConfig := KaaSConfig{StorageClasses: []ClassMapping{{Shortname: "sc1", Fullname: "storage-class-1"}}}
 
 	spec := func(subnetId string, version int) KaaSSpec {
@@ -93,7 +94,7 @@ func TestCreateKaaSAppValuesSubnetCaseKeepsGroupVersion(t *testing.T) {
 		version string
 	}{
 		{name: "upper case request, lower case stored", newId: upper, oldId: lower, version: "version: 3"},
-		{name: "lower case request, upper case stored", newId: lower, oldId: upper, version: "version: 3"},
+		{name: "lower case request, upper case stored", newId: lower, oldId: upper, version: "version: 4"},
 		{name: "another subnet", newId: "00000000-0000-4000-8000-000000000002", oldId: lower, version: "version: 4"},
 	}
 	for _, tt := range tests {
