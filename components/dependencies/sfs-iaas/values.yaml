@@ -416,6 +416,11 @@ vms:
 #      enabled: true
 #      # -- Enable TPM persistence
 #      persistent: false
+#    # -- Enable vhost multiqueue on the virtio network interfaces (one queue per vCPU).
+#    # Inherits the VM preference, or KubeVirt's default (disabled), when omitted.
+#    # Applied at the next VM restart.
+#    # @section -- Virtual Machines
+#    networkInterfaceMultiqueue: true
 #    # -- UEFI configuration.
 #    # Enabling EFI automatically enables Secure Boot, unless the secureBoot field is set to false.
 #    # By default, VMs run with a BIOS, unless this option is enabled.

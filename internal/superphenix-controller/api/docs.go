@@ -15473,6 +15473,14 @@ const docTemplate = `{
         "vm.AdvancedDevices": {
             "type": "object",
             "properties": {
+                "networkInterfaceMultiqueue": {
+                    "description": "NetworkInterfaceMultiqueue toggles vhost multiqueue on virtio network\ninterfaces. enabled: nil=inherit, true=on, false=off.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/vm.BlockToggle"
+                        }
+                    ]
+                },
                 "tpm": {
                     "$ref": "#/definitions/vm.TPMOptions"
                 }
@@ -15508,6 +15516,14 @@ const docTemplate = `{
                 },
                 "uuid": {
                     "type": "string"
+                }
+            }
+        },
+        "vm.BlockToggle": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
                 }
             }
         },

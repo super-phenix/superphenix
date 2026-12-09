@@ -9699,6 +9699,14 @@ const docTemplate = `{
         "instance.AdvancedDevicesBody": {
             "type": "object",
             "properties": {
+                "networkInterfaceMultiqueue": {
+                    "description": "NetworkInterfaceMultiqueue toggles vhost multiqueue on virtio network\ninterfaces (enabled: nil=inherit, true=on, false=off).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/instance.BlockToggle"
+                        }
+                    ]
+                },
                 "tpm": {
                     "$ref": "#/definitions/instance.TPMOptionsBody"
                 }
@@ -9709,6 +9717,14 @@ const docTemplate = `{
             "properties": {
                 "bootloader": {
                     "$ref": "#/definitions/instance.AdvancedBootloaderBody"
+                }
+            }
+        },
+        "instance.BlockToggle": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
                 }
             }
         },

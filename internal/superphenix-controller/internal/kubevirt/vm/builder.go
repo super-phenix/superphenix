@@ -262,6 +262,13 @@ func withAdvancedOptions(vm *v1.VirtualMachine, adv *AdvancedOptionsInput) {
 		devices.TPM = tpm
 	}
 
+	// Network multiqueue: nil drops our override so the preference
+	// (PreferredNetworkInterfaceMultiQueue) or the kubevirt default (off) applies.
+	devices.NetworkInterfaceMultiQueue = nil
+	if enabled := adv.Devices.NetworkInterfaceMultiqueue.Enabled; enabled != nil {
+		devices.NetworkInterfaceMultiQueue = boolPtr(*enabled)
+	}
+
 	// Firmware / EFI block. enabled drives the bootloader mode; the sub-fields
 	// configure it when present. Mirrors the TPM handler. No pinning - leaving
 	// the EFI override off lets kubevirt apply PreferredEfi (which it skips
