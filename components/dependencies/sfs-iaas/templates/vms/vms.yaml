@@ -140,6 +140,9 @@ spec:
             persistent: {{ $vm.tpm.persistent }}
             {{- end }}
           {{- end }}
+          {{- if hasKey $vm "networkInterfaceMultiqueue" }}
+          networkInterfaceMultiqueue: {{ $vm.networkInterfaceMultiqueue }}
+          {{- end }}
           {{- if and $vm.network $vm.network.interfaces }}
           interfaces:
           {{- range $i, $if := $vm.network.interfaces }}
