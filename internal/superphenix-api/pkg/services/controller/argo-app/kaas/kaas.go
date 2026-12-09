@@ -436,11 +436,12 @@ func parseNodeGroup(instances map[string]Instance, group Group, interfaces []Int
 			NodeRole: group.NodeRole,
 		},
 		Template: Template{
-			Version:    group.Version,
-			Cores:      group.Cpu,
-			Memory:     group.Memory,
-			Interfaces: interfaces,
-			Gpus:       group.Gpu,
+			Version:                    group.Version,
+			Cores:                      group.Cpu,
+			Memory:                     group.Memory,
+			Interfaces:                 interfaces,
+			Gpus:                       group.Gpu,
+			NetworkInterfaceMultiqueue: group.NetworkInterfaceMultiqueue,
 			BootDisk: BootDisk{
 				Storage:          storage.String(),
 				StorageClassName: group.StorageClass,
@@ -505,6 +506,7 @@ func isSameGroup(g1, g2 Group) bool {
 		g1.StorageClass != g2.StorageClass ||
 		g1.Name != g2.Name ||
 		!slices.Equal(g1.Gpu, g2.Gpu) ||
+		g1.NetworkInterfaceMultiqueue != g2.NetworkInterfaceMultiqueue ||
 		len(g1.Subnets) != len(g2.Subnets) {
 		return false
 	}

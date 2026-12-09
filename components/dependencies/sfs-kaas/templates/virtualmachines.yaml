@@ -210,6 +210,9 @@ spec:
                 memory:
                   guest: {{ $template.memory | default "2Gi" }}
                 devices:
+                  {{- if $template.networkInterfaceMultiqueue }}
+                  networkInterfaceMultiqueue: true
+                  {{- end }}
                   interfaces:
                   {{- range $i, $if := $template.interfaces }}
                     - name: {{ printf "interface-%d" $i }}

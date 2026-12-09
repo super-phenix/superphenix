@@ -10182,6 +10182,10 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 63
                 },
+                "networkInterfaceMultiqueue": {
+                    "description": "NetworkInterfaceMultiqueue enables vhost multiqueue on the workers' virtio interfaces.",
+                    "type": "boolean"
+                },
                 "nodeRole": {
                     "type": "string"
                 },
