@@ -843,6 +843,9 @@ type EFIOptionsBody struct {
 
 type AdvancedDevicesBody struct {
 	Tpm TPMOptionsBody `json:"tpm"`
+	// NetworkInterfaceMultiqueue toggles vhost multiqueue on virtio network
+	// interfaces (enabled: nil=inherit, true=on, false=off).
+	NetworkInterfaceMultiqueue BlockToggle `json:"networkInterfaceMultiqueue"`
 }
 
 type AdvancedBootloaderBody struct {

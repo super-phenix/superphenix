@@ -295,3 +295,38 @@ func TestWithAdvancedOptions(t *testing.T) {
 		}
 	})
 }
+
+// TestWithAdvancedOptionsNetworkMultiqueue checks the multiqueue toggle: true and
+// false are written on the VM, nil drops a previous override so the preference
+// or the kubevirt default applies again.
+func TestWithAdvancedOptionsNetworkMultiqueue(t *testing.T) {
+	tests := []struct {
+		name        string
+		current, in *bool
+		want        *bool
+	}{
+		{name: "enable", in: boolPtr(true), want: boolPtr(true)},
+		{name: "disable", current: boolPtr(true), in: boolPtr(false), want: boolPtr(false)},
+		{name: "inherit clears a prior override", current: boolPtr(true), in: nil, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vm := applyVM(v1.DomainSpec{Devices: v1.Devices{NetworkInterfaceMultiQueue: tt.current}})
+			adv := &AdvancedOptionsInput{}
+			adv.Devices.NetworkInterfaceMultiqueue.Enabled = tt.in
+			withAdvancedOptions(vm, adv)
+
+			if got := vm.Spec.Template.Spec.Domain.Devices.NetworkInterfaceMultiQueue; !eqBoolPtr(got, tt.want) {
+				t.Fatalf("networkInterfaceMultiQueue: got %v, want %v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("nil advanced block keeps the current value", func(t *testing.T) {
+		vm := applyVM(v1.DomainSpec{Devices: v1.Devices{NetworkInterfaceMultiQueue: boolPtr(true)}})
+		withAdvancedOptions(vm, nil)
+		if got := vm.Spec.Template.Spec.Domain.Devices.NetworkInterfaceMultiQueue; got == nil || !*got {
+			t.Fatalf("networkInterfaceMultiQueue: got %v, want true", got)
+		}
+	})
+}

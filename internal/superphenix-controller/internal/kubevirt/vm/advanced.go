@@ -138,6 +138,23 @@ var advancedSchema = []blockSpec{
 		},
 	},
 	{
+		key:         "networkInterfaceMultiqueue",
+		label:       "Network multiqueue",
+		description: "vhost multiqueue on virtio network interfaces (one queue per vCPU)",
+		path:        "devices.networkInterfaceMultiqueue",
+		onLabel:     "Enabled",
+		offLabel:    "Disabled",
+		enabled: fieldSpec{
+			activeDefault: true,
+			value: func(d *v1.DomainSpec) *bool {
+				if d == nil {
+					return nil
+				}
+				return d.Devices.NetworkInterfaceMultiQueue
+			},
+		},
+	},
+	{
 		key:         "efi",
 		label:       "EFI firmware",
 		description: "UEFI boot. Disabled boots legacy BIOS.",

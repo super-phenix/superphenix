@@ -26,6 +26,11 @@ func TestAdvancedSchema(t *testing.T) {
 			fields: []fieldMeta{{"persistent", "Persistent", "Persist the TPM state across reboots"}},
 		},
 		{
+			key: "networkInterfaceMultiqueue", label: "Network multiqueue",
+			description: "vhost multiqueue on virtio network interfaces (one queue per vCPU)",
+			path:        "devices.networkInterfaceMultiqueue", onLabel: "Enabled", offLabel: "Disabled",
+		},
+		{
 			key: "efi", label: "EFI firmware", description: "UEFI boot. Disabled boots legacy BIOS.",
 			path: "firmware.bootloader.efi", onLabel: "EFI", offLabel: "BIOS",
 			fields: []fieldMeta{
@@ -63,7 +68,8 @@ func TestResolveAdvancedOptionsDefaults(t *testing.T) {
 	leaves := advLeaves(ResolveAdvancedOptions(advDomainVM(v1.DomainSpec{}), advDomainVM(v1.DomainSpec{}), nil))
 	want := map[string]bool{
 		"tpm.enabled": true, "tpm.persistent": false,
-		"efi.enabled": true, "efi.secureBoot": true, "efi.persistent": false,
+		"networkInterfaceMultiqueue.enabled": true,
+		"efi.enabled":                        true, "efi.secureBoot": true, "efi.persistent": false,
 	}
 	for k, w := range want {
 		if got := leaves[k].Default; got != w {
@@ -367,6 +373,48 @@ func TestResolveAdvancedOptions(t *testing.T) {
 				if !eqResolvedBool(got[key], want) {
 					t.Errorf("%s: got %+v, want %+v", key, got[key], want)
 				}
+			}
+		})
+	}
+}
+
+// TestResolveNetworkMultiqueue checks the multiqueue toggle resolves like the
+// other blocks: off by default, the preference value when only the preference
+// sets it, the VM value when set on the VM, and stale when the running VMI
+// still carries the previous value.
+func TestResolveNetworkMultiqueue(t *testing.T) {
+	mq := func(v *bool) v1.DomainSpec {
+		return v1.DomainSpec{Devices: v1.Devices{NetworkInterfaceMultiQueue: v}}
+	}
+	const key = "networkInterfaceMultiqueue.enabled"
+
+	tests := []struct {
+		name               string
+		raw, expanded, vmi *bool
+		running            bool
+		want               view.ResolvedBool
+	}{
+		{name: "default off", want: rbVal(false, view.SourceDefault)},
+		{name: "from preference", expanded: boolPtr(true), want: rbVal(true, view.SourcePreference)},
+		{name: "set on the VM", raw: boolPtr(false), expanded: boolPtr(false), want: rbVal(false, view.SourceVM)},
+		{
+			name: "enabled on a running VM booted without it", raw: boolPtr(true), expanded: boolPtr(true), running: true,
+			want: view.ResolvedBool{Value: boolPtr(true), Source: view.SourceVM, Live: boolPtr(false), Stale: true},
+		},
+		{
+			name: "applied on the running VM", raw: boolPtr(true), expanded: boolPtr(true), vmi: boolPtr(true), running: true,
+			want: view.ResolvedBool{Value: boolPtr(true), Source: view.SourceVM, Live: boolPtr(true)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var vmi *v1.VirtualMachineInstance
+			if tt.running {
+				vmi = advDomainVMI(mq(tt.vmi))
+			}
+			got := advLeaves(ResolveAdvancedOptions(advDomainVM(mq(tt.raw)), advDomainVM(mq(tt.expanded)), vmi))[key]
+			if !eqResolvedBool(got, tt.want) {
+				t.Fatalf("%s: got %+v, want %+v", key, got, tt.want)
 			}
 		})
 	}
