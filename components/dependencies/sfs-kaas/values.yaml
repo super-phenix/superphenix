@@ -313,6 +313,11 @@ clusters: {}
   #           gpus:
   #             - device: ""
 
+  #           # -- Enable vhost multiqueue on the virtio network interfaces (one queue per vCPU)
+  #           # @section -- Worker VM template
+  #           # @default -- false
+  #           networkInterfaceMultiqueue: true
+
   #           # -- List of NTP server IPs or DNS names
   #           # Uses systemd-timesyncd which implements SNTP
   #           # @section -- Worker VM template

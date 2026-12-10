@@ -60,7 +60,9 @@ type Group struct {
 	StorageClass string        `json:"storageClass"`
 	Subnets      []GroupSubnet `json:"subnets"`
 	Gpu          []GPU         `json:"gpu,omitempty"`
-	Version      int           `json:"version,omitempty"`
+	// NetworkInterfaceMultiqueue enables vhost multiqueue on the workers' virtio interfaces.
+	NetworkInterfaceMultiqueue bool `json:"networkInterfaceMultiqueue,omitempty"`
+	Version                    int  `json:"version,omitempty"`
 }
 
 type PostInstallChartSpec struct {
@@ -144,14 +146,16 @@ type Deployment struct {
 }
 
 type Template struct {
-	Version           int         `yaml:"version,omitempty"`
-	Cores             int         `yaml:"cores,omitempty"`
-	Memory            string      `yaml:"memory,omitempty"`
-	BootDisk          BootDisk    `yaml:"bootDisk,omitempty"`
-	ImageTag          string      `yaml:"imageTag,omitempty"`
-	Interfaces        []Interface `yaml:"interfaces,omitempty"`
-	Gpus              []GPU       `yaml:"gpus,omitempty"`
-	AdditionalVolumes struct {
+	Version    int         `yaml:"version,omitempty"`
+	Cores      int         `yaml:"cores,omitempty"`
+	Memory     string      `yaml:"memory,omitempty"`
+	BootDisk   BootDisk    `yaml:"bootDisk,omitempty"`
+	ImageTag   string      `yaml:"imageTag,omitempty"`
+	Interfaces []Interface `yaml:"interfaces,omitempty"`
+	Gpus       []GPU       `yaml:"gpus,omitempty"`
+	// NetworkInterfaceMultiqueue is rendered only when true (KubeVirt default: off).
+	NetworkInterfaceMultiqueue bool `yaml:"networkInterfaceMultiqueue,omitempty"`
+	AdditionalVolumes          struct {
 		Disks map[string]BootDisk `yaml:"disks,omitempty"`
 	} `yaml:"additionalVolumes,omitempty"`
 }

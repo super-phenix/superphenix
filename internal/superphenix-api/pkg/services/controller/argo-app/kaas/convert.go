@@ -150,16 +150,17 @@ func ConvertAppToUpdateKaaSSpec(app view.AppView) (KaaSSpec, error) {
 			}
 
 			result.Groups = append(result.Groups, Group{
-				Name:         key,
-				NodeRole:     instance.Deployment.NodeRole,
-				Replicas:     instance.Deployment.Replicas,
-				Cpu:          instance.Template.Cores,
-				Memory:       mem,
-				BootDiskSize: storage,
-				StorageClass: instance.Template.BootDisk.StorageClassName,
-				Subnets:      subnets,
-				Gpu:          instance.Template.Gpus,
-				Version:      instance.Template.Version,
+				Name:                       key,
+				NodeRole:                   instance.Deployment.NodeRole,
+				Replicas:                   instance.Deployment.Replicas,
+				Cpu:                        instance.Template.Cores,
+				Memory:                     mem,
+				BootDiskSize:               storage,
+				StorageClass:               instance.Template.BootDisk.StorageClassName,
+				Subnets:                    subnets,
+				Gpu:                        instance.Template.Gpus,
+				NetworkInterfaceMultiqueue: instance.Template.NetworkInterfaceMultiqueue,
+				Version:                    instance.Template.Version,
 			})
 		}
 
