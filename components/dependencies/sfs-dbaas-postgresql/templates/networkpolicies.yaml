@@ -16,7 +16,7 @@ metadata:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
     superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
     superphenix.net/resourceLocalID: {{ $localID | quote }}
-    superphenix.net/resourceName: {{ printf "internal.%s" $localID | quote }}
+    superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
 spec:
   podSelector:
@@ -87,7 +87,7 @@ metadata:
     {{- include "sfs-dbaas-postgresql.labels" $ | nindent 4 }}
     superphenix.net/resourceEffectiveID: {{ $dbID | quote }}
     superphenix.net/resourceLocalID: {{ $localID | quote }}
-    superphenix.net/resourceName: {{ printf "proxy.%s" $localID | quote }}
+    superphenix.net/resourceName: {{ $db.name | quote }}
     superphenix.net/generated: "true"
 spec:
   podSelector:
