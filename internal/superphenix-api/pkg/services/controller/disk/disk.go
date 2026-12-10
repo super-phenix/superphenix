@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -244,14 +243,9 @@ func (h *Service) CreateDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if v, err := strconv.Atoi(body.General.Storage); err != nil || v > 5000 {
-		reason := fmt.Errorf("storage size is bigger than 5000")
-		if err != nil {
-			reason = fmt.Errorf("failed to convert storage size")
-		}
-
-		log.Err(reason).Msg("Create Disk Body not valid")
-		httpError.Http(w, r, http.StatusBadRequest).Str("reason", reason.Error()).Msg(http.StatusText(http.StatusBadRequest))
+	if _, err := strconv.Atoi(body.General.Storage); err != nil {
+		log.Err(err).Msg("Create Disk Body not valid")
+		httpError.Http(w, r, http.StatusBadRequest).Str("reason", "failed to convert storage size").Msg(http.StatusText(http.StatusBadRequest))
 		return
 	}
 
