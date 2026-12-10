@@ -407,16 +407,12 @@ apps:
               - portNumber:
                   protocol: TCP
                   port: 53
-            # Platform IPv6 range, reserved from customer subnets
-            - name: platform
+            # Every other IPv6 destination, link-local included. ICMPv6 stays open for neighbor discovery.
+            # These pods serve customers over IPv4 only.
+            - name: ipv6
               action: Deny
               to:
-              - networks: ["fd00::/16"]
-            # Other pods on the subnet through their link-local address, neighbor discovery stays open
-            - name: link-local
-              action: Deny
-              to:
-              - networks: ["fe80::/10"]
+              - networks: ["::/0"]
               ports:
               - portRange:
                   protocol: TCP
@@ -452,6 +448,11 @@ apps:
               from:
               - namespaces: {}
             egress:
+            # Gateway for Kube-OVN's check at pod start
+            - name: gateway
+              action: Accept
+              to:
+              - networks: ["fd00:120::1/128"]
             - name: default-deny
               action: Deny
               to:

@@ -51,8 +51,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
 
 Managed services, such as databases, run on the IPv6-only `system-services` subnet (`fd00:120::/64`) of the `kubeovn` app instead of `ovn-default`. It is the main interface of the backends, and the secondary interface of the proxies, which also sit on a customer subnet.
 
-- The `system-network` Admin ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: dualHomed`. On the system side, it only lets them reach backends, DNS and the subnet gateway, and denies the rest of `fd00::/16` and other pods' link-local addresses. Customer security groups can't reopen what it denies.
-- The `system-network-baseline` Baseline ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: backend`. A backend that no NetworkPolicy selects is closed in both directions, except for traffic with its own node, which Kube-OVN allows before this tier.
+- The `system-network` Admin ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: dualHomed`. Over IPv6, it only lets them reach backends, DNS and the subnet gateway, and denies TCP, UDP and SCTP to every other address. They serve customers over IPv4 only. Customer security groups can't reopen what it denies.
+- The `system-network-baseline` Baseline ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: backend`. A backend that no NetworkPolicy selects can only reach the subnet gateway, which Kube-OVN checks at pod start, and its own node, which Kube-OVN allows before this tier.
 
 Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix.net/ignoreNetworkPolicies: "true"` labels, other pods on the subnet the `superphenix.net/systemNetwork: dualHomed` label. Both are enforced by `spx-policies`.
 
@@ -987,18 +987,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               },
               {
                 "action": "Deny",
-                "name": "platform",
-                "to": [
-                  {
-                    "networks": [
-                      "fd00::/16"
-                    ]
-                  }
-                ]
-              },
-              {
-                "action": "Deny",
-                "name": "link-local",
+                "name": "ipv6",
                 "ports": [
                   {
                     "portRange": {
@@ -1025,7 +1014,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 "to": [
                   {
                     "networks": [
-                      "fe80::/10"
+                      "::/0"
                     ]
                   }
                 ]
@@ -1053,6 +1042,17 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
           },
           "spec": {
             "egress": [
+              {
+                "action": "Accept",
+                "name": "gateway",
+                "to": [
+                  {
+                    "networks": [
+                      "fd00:120::1/128"
+                    ]
+                  }
+                ]
+              },
               {
                 "action": "Deny",
                 "name": "default-deny",
@@ -4049,18 +4049,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
             },
             {
               "action": "Deny",
-              "name": "platform",
-              "to": [
-                {
-                  "networks": [
-                    "fd00::/16"
-                  ]
-                }
-              ]
-            },
-            {
-              "action": "Deny",
-              "name": "link-local",
+              "name": "ipv6",
               "ports": [
                 {
                   "portRange": {
@@ -4087,7 +4076,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               "to": [
                 {
                   "networks": [
-                    "fe80::/10"
+                    "::/0"
                   ]
                 }
               ]
@@ -4115,6 +4104,17 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
         },
         "spec": {
           "egress": [
+            {
+              "action": "Accept",
+              "name": "gateway",
+              "to": [
+                {
+                  "networks": [
+                    "fd00:120::1/128"
+                  ]
+                }
+              ]
+            },
             {
               "action": "Deny",
               "name": "default-deny",
