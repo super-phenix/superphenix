@@ -82,6 +82,9 @@ spec:
               coreDNS:
                 disabled: true
             machine:
+              # Kube-OVN schedules its control plane on nodes with this label
+              nodeLabels:
+                kube-ovn/role: master
               # Static file containing the static token, do not do this in production
               files:
                 - content: '{{ .Values.argocdToken }},spx-bootstrap,spx-bootstrap,"system:masters"'
