@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/az"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/consts"
@@ -19,6 +18,7 @@ import (
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
+	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -243,9 +243,9 @@ func (h *Service) CreateDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := strconv.Atoi(body.General.Storage); err != nil {
-		log.Err(err).Msg("Create Disk Body not valid")
-		httpError.Http(w, r, http.StatusBadRequest).Str("reason", "failed to convert storage size").Msg(http.StatusText(http.StatusBadRequest))
+	if _, err := validation.ValidateDiskSize(body.General.Storage); err != nil {
+		log.Err(err).Msg("Invalid disk size")
+		httpError.Http(w, r, http.StatusBadRequest).Str("reason", err.Error()).Msg(http.StatusText(http.StatusBadRequest))
 		return
 	}
 
@@ -331,6 +331,12 @@ func (h *Service) UpdateDisk(w http.ResponseWriter, r *http.Request) {
 
 	var body UpdateDiskBody
 	if err := decoder.HandleHTTPJSON(w, r, &body, h.cfg.PublicHTTP.MaxBodySize); err != nil {
+		return
+	}
+
+	if _, err := validation.ValidateDiskSize(body.General.Storage); err != nil {
+		log.Err(err).Msg("Invalid disk size")
+		httpError.Http(w, r, http.StatusBadRequest).Str("reason", err.Error()).Msg(http.StatusText(http.StatusBadRequest))
 		return
 	}
 

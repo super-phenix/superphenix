@@ -11,6 +11,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
+	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
@@ -80,7 +81,11 @@ func (info *CreateDiskInfo) CreateDisk(ctx context.Context, namespace string) er
 	case SourceTypeBlank:
 		source.Blank = &v1beta1.DataVolumeBlankImage{}
 	}
-	storage := resource.MustParse(fmt.Sprintf(storageFormat, info.General.Storage))
+	storage, err := validation.ValidateDiskSize(info.General.Storage)
+	if err != nil {
+		log.Err(err).Str("namespace", namespace).Any("info", info).Msg("Invalid disk size")
+		return err
+	}
 
 	// 0 if the quantity is equal to y,
 	// -1 if the quantity is less than y, or
