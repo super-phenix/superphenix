@@ -818,7 +818,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     ],
     "namespace": "kube-system",
     "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
-    "targetRevision": "v1.16.0",
+    "targetRevision": "v1.16.22",
     "values": {
       "apiNad": {
         "enabled": true
@@ -903,8 +903,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       },
       "masterNodes": "invalid,invalid,invalid",
       "masterNodesLabels": {
-        "kube-ovn/role": null,
-        "node-role.kubernetes.io/control-plane": ""
+        "kube-ovn/role": "master"
       },
       "natGw": {
         "namePrefix": "nat-gateway"
@@ -3656,7 +3655,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
   ],
   "namespace": "kube-system",
   "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
-  "targetRevision": "v1.16.0",
+  "targetRevision": "v1.16.22",
   "values": {
     "apiNad": {
       "enabled": true
@@ -3741,8 +3740,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     },
     "masterNodes": "invalid,invalid,invalid",
     "masterNodesLabels": {
-      "kube-ovn/role": null,
-      "node-role.kubernetes.io/control-plane": ""
+      "kube-ovn/role": "master"
     },
     "natGw": {
       "namePrefix": "nat-gateway"
