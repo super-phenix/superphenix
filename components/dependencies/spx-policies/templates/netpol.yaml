@@ -27,6 +27,10 @@ spec:
       expression: object.metadata.labels[variables.projectIDLabel]
     - name: testMissingLabel
       expression: r{{ include "policies.testMissingLabel" "" }}
+    - name: generatedLabel
+      expression: r{{ include "policies.generatedLabel" "" }}
+    - name: ignoreNetpolKey
+      expression: r"superphenix.net/ignoreNetworkPolicies"
   failurePolicy: Fail
   {{- include "policies.matchConditions" $val | nindent 2 }}
   matchConstraints:
@@ -70,6 +74,27 @@ spec:
         variables.matchLabels[variables.projectIDLabel] + "), must be the ProjectID (" +
         variables.projectID + "). #####"
       message: "##### Incorrect Network Policy matchLabel \"projectID\", must be the ProjectID #####"
+    # Check that customer policies exclude pods with the "ignoreNetworkPolicies" label
+    - expression: |
+        variables.testMissingLabel in object.metadata.labels ||
+        (
+          variables.generatedLabel in object.metadata.labels &&
+          object.metadata.labels[variables.generatedLabel] == "true"
+        ) ||
+        (
+          has(object.spec.podSelector.matchExpressions) &&
+          object.spec.podSelector.matchExpressions.exists(e,
+            e.key == variables.ignoreNetpolKey &&
+            (
+              e.operator == "DoesNotExist" ||
+              (e.operator == "NotIn" && has(e.values) && "true" in e.values)
+            )
+          )
+        )
+      messageExpression: |
+        "##### " + object.kind + " must exclude pods with the \"" +
+        variables.ignoreNetpolKey + "\" label (NotIn [\"true\"] or DoesNotExist). #####"
+      message: "##### Network Policy must exclude pods with the \"ignoreNetworkPolicies\" label #####"
 
 ---
 apiVersion: admissionregistration.k8s.io/v1

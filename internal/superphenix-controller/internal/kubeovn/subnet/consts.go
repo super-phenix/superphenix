@@ -19,6 +19,14 @@ var (
 	}
 
 	allowedCIDRs []*net.IPNet
+
+	// Load balancer VIPs and the platform IPv6 range (RFC008)
+	reservedCIDRStrs = []string{
+		"198.18.0.0/16",
+		"fd00::/16",
+	}
+
+	reservedCIDRs []*net.IPNet
 )
 
 func init() {
@@ -28,6 +36,13 @@ func init() {
 		panic(err)
 	}
 	allowedCIDRs = rs
+
+	rs, err = k8sNet.ParseCIDRs(reservedCIDRStrs)
+	if err != nil {
+		fmt.Println("Failed to parse reserved CIDRs")
+		panic(err)
+	}
+	reservedCIDRs = rs
 }
 
 const (
