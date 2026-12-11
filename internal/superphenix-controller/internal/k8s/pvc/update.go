@@ -10,9 +10,9 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
+	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
 	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -22,8 +22,6 @@ type UpdateDiskInfo struct {
 		Labels  []string `json:"labels,omitempty"`
 	} `json:"general"`
 }
-
-const storageFormat = "%sGi"
 
 func (info *UpdateDiskInfo) UpdatePVC(ctx context.Context, namespace, name string, force bool) error {
 	log := logger.GetLogger(ctx)
@@ -51,7 +49,11 @@ func (info *UpdateDiskInfo) UpdatePVC(ctx context.Context, namespace, name strin
 	}
 
 	oldStorage := pvcToUpdate.Status.Capacity.Storage()
-	newStorage := resource.MustParse(fmt.Sprintf(storageFormat, info.General.Storage))
+	newStorage, err := validation.ValidateDiskSize(info.General.Storage)
+	if err != nil {
+		log.Err(err).Str("namespace", namespace).Str("name", name).Msg("Invalid disk size")
+		return err
+	}
 
 	// Old is greater than new
 	if oldStorage.Cmp(newStorage) == 1 {

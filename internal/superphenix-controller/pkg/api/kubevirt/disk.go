@@ -2,6 +2,7 @@ package kubevirt
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"net/http"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
+	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
@@ -232,7 +234,9 @@ func createDisk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = body.CreateDisk(r.Context(), namespace)
-	if err != nil {
+	if stderrors.Is(err, validation.ErrInvalidDiskSize) {
+		httpError.Http(w, r, http.StatusBadRequest).Msg(err.Error())
+	} else if err != nil {
 		log.Error().Err(err).Msg("Failed to create disk")
 		httpError.Http(w, r, http.StatusInternalServerError).Msg("Failed to create disk")
 	} else {
@@ -288,6 +292,10 @@ func updateDisk(w http.ResponseWriter, r *http.Request) {
 		if errors.IsNotFound(err) {
 			log.Err(err).Msg("Resource not found")
 			httpError.Http(w, r, http.StatusNotFound).Msg("Resource not found")
+			return
+		}
+		if stderrors.Is(err, validation.ErrInvalidDiskSize) {
+			httpError.Http(w, r, http.StatusBadRequest).Msg(err.Error())
 			return
 		}
 		log.Error().Err(err).Msg("Failed to update disk")
