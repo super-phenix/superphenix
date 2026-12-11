@@ -136,16 +136,15 @@ apps:
       syncOptions: {}
       #  - Validate=false
     repoURL: oci://ghcr.io/kubeovn/charts/kube-ovn-v2
-    targetRevision: v1.16.0
+    targetRevision: v1.16.22
     namespace: kube-system
     helm:
       chart: kube-ovn-v2
       releaseName: kube-ovn
     values:
-      # Node labels used to select where the OVS/OVN control plane is scheduled.
+      # Node labels used to select where the OVS/OVN control plane is scheduled. Nodes need every label.
       masterNodesLabels:
-        node-role.kubernetes.io/control-plane: ""
-        kube-ovn/role: null
+        kube-ovn/role: master
 
       # Control-plane node IPs (comma-separated). Must be overridden per cluster.
       masterNodes: "invalid,invalid,invalid"
