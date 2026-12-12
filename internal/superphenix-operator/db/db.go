@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -17,10 +18,15 @@ import (
 // ErrNotConnected is returned when the database connection has not been established (yet).
 var ErrNotConnected = errors.New("database client not initialized")
 
-var (
-	mu     sync.RWMutex
-	client *gorm.DB
-)
+// Store is the read access the controllers need to the Superphenix database.
+type Store interface {
+	// Connected reports whether the database connection has been established.
+	Connected() bool
+	// OrganizationExists reports whether an organization with the given UUID exists.
+	OrganizationExists(ctx context.Context, id string) (bool, error)
+	// ProjectExists reports whether a project with the given UUID exists.
+	ProjectExists(ctx context.Context, id string) (bool, error)
+}
 
 // Organization represents a Superphenix organization in the database.
 type Organization struct {
@@ -32,23 +38,48 @@ type Project struct {
 	ID uuid.UUID `gorm:"primaryKey;type:uuid"`
 }
 
-// InitDatabase connects to the Superphenix database and makes the connection available to the
-// existence checks. It is safe to call concurrently with them.
-func InitDatabase(host, user, password, dbname, port string) error {
-	c, err := gorm.Open(postgres.Open(dsn(host, user, password, dbname, port)), &gorm.Config{})
+// Client is a Store backed by PostgreSQL. The zero value is a valid, not yet connected client;
+// Connect may be called concurrently with the existence checks.
+type Client struct {
+	mu sync.RWMutex
+	db *gorm.DB
+}
+
+var _ Store = (*Client)(nil)
+
+// Connect opens the connection to the Superphenix database and makes it available to the
+// existence checks.
+func (c *Client) Connect(host, user, password, dbname, port string) error {
+	conn, err := gorm.Open(postgres.Open(dsn(host, user, password, dbname, port)), &gorm.Config{})
 	if err != nil {
 		return err
 	}
 
-	mu.Lock()
-	client = c
-	mu.Unlock()
+	c.mu.Lock()
+	c.db = conn
+	c.mu.Unlock()
 	return nil
 }
 
 // Connected reports whether the database connection has been established.
-func Connected() bool {
-	return get() != nil
+func (c *Client) Connected() bool {
+	return c.get() != nil
+}
+
+// OrganizationExists checks if an organization exists in the database.
+func (c *Client) OrganizationExists(ctx context.Context, id string) (bool, error) {
+	return exists[Organization](ctx, c.get(), id)
+}
+
+// ProjectExists checks if a project exists in the database.
+func (c *Client) ProjectExists(ctx context.Context, id string) (bool, error) {
+	return exists[Project](ctx, c.get(), id)
+}
+
+func (c *Client) get() *gorm.DB {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.db
 }
 
 // dsn builds a connection URL. Using url.URL escapes credentials containing spaces, quotes or
@@ -75,26 +106,9 @@ func dsn(host, user, password, dbname, port string) string {
 	return u.String()
 }
 
-func get() *gorm.DB {
-	mu.RLock()
-	defer mu.RUnlock()
-	return client
-}
-
-// OrganizationExists checks if an organization exists in the database.
-func OrganizationExists(id string) (bool, error) {
-	return exists[Organization](id)
-}
-
-// ProjectExists checks if a project exists in the database.
-func ProjectExists(id string) (bool, error) {
-	return exists[Project](id)
-}
-
 // exists reports whether a row of type T with the given UUID exists.
-func exists[T any](id string) (bool, error) {
-	c := get()
-	if c == nil {
+func exists[T any](ctx context.Context, conn *gorm.DB, id string) (bool, error) {
+	if conn == nil {
 		return false, ErrNotConnected
 	}
 	parsed, err := uuid.Parse(id)
@@ -103,7 +117,7 @@ func exists[T any](id string) (bool, error) {
 	}
 
 	var row T
-	if err := c.First(&row, "id = ?", parsed).Error; err != nil {
+	if err := conn.WithContext(ctx).First(&row, "id = ?", parsed).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil
 		}
