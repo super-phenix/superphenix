@@ -107,6 +107,29 @@ func IsClusterUpgradeSupported(current, target string) error {
 	return nil
 }
 
+// IsDowngrade reports whether target is a strictly lower semantic version than current.
+//
+// Empty versions and "0.0.0" (development builds) are never considered a downgrade,
+// consistently with the other helpers of this package.
+func IsDowngrade(current, target string) (bool, error) {
+	if current == "" || target == "" || current == target {
+		return false, nil
+	}
+	if current == "0.0.0" || target == "0.0.0" {
+		return false, nil
+	}
+
+	c, err := semver.NewVersion(current)
+	if err != nil {
+		return false, fmt.Errorf("invalid version %q: %w", current, err)
+	}
+	t, err := semver.NewVersion(target)
+	if err != nil {
+		return false, fmt.Errorf("invalid version %q: %w", target, err)
+	}
+	return t.LessThan(c), nil
+}
+
 // IsClusterCompatibleWithOperator checks if a cluster version is supported by an operator version.
 //
 // Validation process:

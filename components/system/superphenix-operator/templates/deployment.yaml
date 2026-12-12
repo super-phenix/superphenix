@@ -132,6 +132,16 @@ spec:
             {{- if .Values.toolbox.enabled }}
             - --toolbox-enabled
             {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - --enable-webhooks
+            - {{ printf "--webhook-cert-path=%s" (include "superphenix-operator.webhookCertPath" .) | quote }}
+            {{- end }}
+          {{- if .Values.webhook.enabled }}
+          ports:
+            - name: webhook-server
+              containerPort: 9443
+              protocol: TCP
+          {{- end }}
           env:
             - name: OPERATOR_NAMESPACE
               valueFrom:
@@ -160,6 +170,11 @@ spec:
             - name: argocd-ha-config
               mountPath: /etc/superphenix/argocd/ha
               readOnly: true
+            {{- if .Values.webhook.enabled }}
+            - name: webhook-certs
+              mountPath: {{ include "superphenix-operator.webhookCertPath" . }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -169,6 +184,11 @@ spec:
         - name: argocd-ha-config
           configMap:
             name: superphenix-mgmt-argocd-ha-config
+        {{- if .Values.webhook.enabled }}
+        - name: webhook-certs
+          secret:
+            secretName: {{ include "superphenix-operator.webhookSecretName" . }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

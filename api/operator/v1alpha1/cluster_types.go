@@ -131,7 +131,10 @@ type ClusterSpec struct {
 	TalosManagementMode TalosManagementMode `json:"talosManagementMode,omitempty"`
 
 	// TalosManagerConfiguration is a YAML dict of unknown values that will be passed to the talos-manager chart.
+	// It must be an object (map); scalars and lists are rejected.
 	// +optional
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:pruning:PreserveUnknownFields
 	TalosManagerConfiguration *apiextensionsv1.JSON `json:"talosManagerConfiguration,omitempty"`
 
 	// Region is the geographic region where this cluster is located.
@@ -145,7 +148,10 @@ type ClusterSpec struct {
 	AvailabilityZone string `json:"availabilityZone"`
 
 	// SystemConfiguration is a YAML dict of unknown values that will be passed to the system configuration chart.
+	// It must be an object (map); scalars and lists are rejected.
 	// +optional
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:pruning:PreserveUnknownFields
 	SystemConfiguration *apiextensionsv1.JSON `json:"systemConfiguration,omitempty"`
 
 	// SystemLocation specifies the location of the Superphenix system chart.
@@ -217,6 +223,8 @@ const (
 )
 
 // ClusterConnectionSpec defines the parameters to connect to the remote cluster.
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Remote' || (has(self.url) && size(self.url) > 0)",message="url is required when mode is Remote"
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Remote' || has(self.secretRef)",message="secretRef is required when mode is Remote"
 type ClusterConnectionSpec struct {
 	// Mode specifies the connection mode (Remote or Local).
 	// +kubebuilder:validation:Required
@@ -238,6 +246,7 @@ type ClusterConnectionSpec struct {
 type SecretReference struct {
 	// Name of the secret
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 
 	// Namespace of the secret. If empty, the namespace of the Cluster is used.

@@ -59,8 +59,9 @@ const (
 // ProjectSpec defines the desired state of Project.
 type ProjectSpec struct {
 	// ProjectID is the Superphenix project UUID.
-	// It must be a valid UUIDv4.
+	// It must be a valid UUIDv4 and is immutable once set.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="projectID is immutable"
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	ProjectID string `json:"projectID"`
 

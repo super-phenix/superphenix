@@ -441,16 +441,13 @@ var _ = Describe("Cluster Controller", func() {
 			}, 10, 0.5).Should(BeTrue())
 		})
 
-		It("should report ConnectionConfigError when connection is missing fields", func() {
-			By("Creating a cluster with empty connection")
-			resourceName := "nil-connection-cluster"
-			typeNamespacedName := types.NamespacedName{
-				Name:      resourceName,
-				Namespace: "default",
-			}
+		It("should reject a Remote connection missing url and secretRef at admission", func() {
+			// The API server rejects this via CEL rules on ClusterConnectionSpec, so the
+			// controller's ConnectionConfigError path can no longer be reached through the API.
+			By("Creating a cluster with an empty Remote connection")
 			cluster := &operatorv1alpha1.Cluster{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      resourceName,
+					Name:      "nil-connection-cluster",
 					Namespace: "default",
 				},
 				Spec: operatorv1alpha1.ClusterSpec{
@@ -463,43 +460,10 @@ var _ = Describe("Cluster Controller", func() {
 					},
 				},
 			}
-			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-			defer func() {
-				_ = k8sClient.Delete(ctx, cluster)
-			}()
-
-			By("Reconciling the cluster")
-			controllerReconciler := &Reconciler{
-				Client:             k8sClient,
-				Scheme:             k8sClient.Scheme(),
-				OperatorNamespace:  "default",
-				SystemChartURL:     "git@github.com:super-phenix/superphenix.git",
-				SystemChartName:    "superphenix-system",
-				SystemChartVersion: "1.0.0",
-				SyncPeriod:         5 * time.Minute,
-				SyncTimeout:        15 * time.Minute,
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Verifying status reports ConnectionConfigError")
-			updatedCluster := &operatorv1alpha1.Cluster{}
-			err = k8sClient.Get(ctx, typeNamespacedName, updatedCluster)
-			Expect(err).NotTo(HaveOccurred())
-
-			var reachableCondition *metav1.Condition
-			for i := range updatedCluster.Status.Conditions {
-				if updatedCluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeReachable {
-					reachableCondition = &updatedCluster.Status.Conditions[i]
-					break
-				}
-			}
-			Expect(reachableCondition).NotTo(BeNil())
-			Expect(reachableCondition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(reachableCondition.Reason).To(Equal(operatorv1alpha1.ReasonConnectionConfigError))
+			err := k8sClient.Create(ctx, cluster)
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected Invalid error, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("url is required when mode is Remote"))
+			Expect(err.Error()).To(ContainSubstring("secretRef is required when mode is Remote"))
 		})
 
 		It("should report SecretNotFound when secret is missing", func() {

@@ -9,6 +9,35 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+func TestIsDowngrade(t *testing.T) {
+	tests := []struct {
+		current, target string
+		want            bool
+		wantErr         bool
+	}{
+		{"1.2.0", "1.1.0", true, false},
+		{"v1.2.0", "1.1.9", true, false},
+		{"1.2.0", "1.2.0-rc.1", true, false},
+		{"1.1.0", "1.2.0", false, false},
+		{"1.2.0", "1.2.0", false, false},
+		{"1.2.0", "v1.2.0", false, false},
+		{"", "1.0.0", false, false},
+		{"1.0.0", "", false, false},
+		{"0.0.0", "1.0.0", false, false},
+		{"1.0.0", "0.0.0", false, false},
+		{"not-a-version", "1.0.0", false, true},
+	}
+	for _, tt := range tests {
+		got, err := IsDowngrade(tt.current, tt.target)
+		if tt.wantErr {
+			assert.Error(t, err, "%s -> %s", tt.current, tt.target)
+			continue
+		}
+		assert.NoError(t, err, "%s -> %s", tt.current, tt.target)
+		assert.Equal(t, tt.want, got, "%s -> %s", tt.current, tt.target)
+	}
+}
+
 func TestIsManagementUpgradeSupported(t *testing.T) {
 	oldMin := MinOperatorVersion
 	MinOperatorVersion = "1.0.0"
