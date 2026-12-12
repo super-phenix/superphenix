@@ -39,8 +39,8 @@
 
 <table>
   <tr>
-    <td><a href="https://superphenix.net"><img src="https://superphenix.net/dashboard-light.png" alt="Superphenix UI — light"></a></td>
-    <td><a href="https://superphenix.net"><img src="https://superphenix.net/instances-dark.png" alt="Superphenix UI — dark"></a></td>
+    <td><a href="https://superphenix.net"><img src="https://superphenix.net/console-dashboard.png" alt="Superphenix UI — dashboard"></a></td>
+    <td><a href="https://superphenix.net"><img src="https://superphenix.net/console-kubernetes.png" alt="Superphenix UI — Kubernetes cluster creation"></a></td>
   </tr>
 </table>
 
