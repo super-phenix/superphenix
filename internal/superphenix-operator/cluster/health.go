@@ -147,6 +147,10 @@ func (r *Reconciler) buildRESTConfig(url string, secret *corev1.Secret) (*rest.C
 
 	connData := r.extractConnectionData(secret)
 
+	if connData.insecureDenied {
+		return nil, fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
+	}
+
 	if !connData.hasAuth {
 		return nil, fmt.Errorf("%w: secret must contain authentication credentials (username/password, bearerToken or certData/keyData)", errInvalidSecret)
 	}

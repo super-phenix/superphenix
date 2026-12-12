@@ -1,8 +1,3 @@
-# -- String to partially override fullname template.
-nameOverride: ""
-# -- String to fully override fullname template.
-fullnameOverride: ""
-
 # -- Install the operator on a Kubernetes cluster with no CNI configured.
 #
 # This setting is required when bootstrapping a Superphenix cluster where the operator is responsible
@@ -21,6 +16,7 @@ installOnClusterWithoutCNI: false
 # -- Number of replicas for the operator deployment.
 replicaCount: 1
 
+# -- Leader election configuration for HA deployment of the operator.
 leaderElection:
   # -- Enable leader election for the operator, necessary if running multiple replicas.
   enabled: true
@@ -41,6 +37,7 @@ health:
 networkPolicy:
   enabled: false
 
+# -- Image configuration.
 image:
   # -- Repository for the operator image.
   repository: ghcr.io/super-phenix/superphenix-operator
@@ -52,6 +49,7 @@ image:
 # -- Secrets for pulling the operator image.
 imagePullSecrets: []
 
+# -- Service account configuration.
 serviceAccount:
   # -- Specifies whether a service account should be created.
   create: true
@@ -192,7 +190,7 @@ toolbox:
   enabled: false
 
   # -- Inject the database connection string as DATABASE_URL.
-  # When config.database.autoConnect is set, the value is the uri key of the postgres Secret.
+  # When config.database.autoConnect is set, the value is the URI key of the postgres Secret.
   # Otherwise it is built from config.database.
   injectDatabaseCredentials: false
 
@@ -245,6 +243,10 @@ management:
   # Defaults to "management".
   availabilityZone: ""
 
+  # -- Override the default Superphenix system chart version.
+  # This is useful if you want to use a custom chart.
+  version: ""
+
   # -- Override the default Superphenix system chart location.
   # This is useful if you want to use a custom chart.
   systemLocation: {}
@@ -252,9 +254,6 @@ management:
     # repoURL: ""
     # -- Override the default Superphenix system chart name.
     # chartName: ""
-  # -- Override the default Superphenix system chart version.
-  # This is useful if you want to use a custom chart.
-  version: ""
 
   # -- Lifecycle settings for the management cluster.
   lifecycle:

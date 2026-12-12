@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 	"strings"
 	"time"
 
@@ -35,7 +36,6 @@ const (
 	FinalizerName             = "operator.superphenix.net/finalizer"
 	repositorySecretPrefix    = "repository-"
 	repositorySecretTypeLabel = "argocd.argoproj.io/secret-type"
-	argocdResourcesFinalizer  = "resources-finalizer.argocd.argoproj.io"
 )
 
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=projects,verbs=get;list;watch;create;update;patch;delete
@@ -431,16 +431,15 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, proj *operato
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Project not found in Superphenix Database"
 
-	if db.Client != nil {
+	if db.Connected() {
 		found, err := db.ProjectExists(proj.Spec.ProjectID)
-		if err == nil {
-			if found {
-				status = metav1.ConditionTrue
-				reason = operatorv1alpha1.ReasonBoundFound
-				message = "Project is bound to the Superphenix Database"
-			}
-		} else if err != nil {
+		if err != nil {
 			return err
+		}
+		if found {
+			status = metav1.ConditionTrue
+			reason = operatorv1alpha1.ReasonBoundFound
+			message = "Project is bound to the Superphenix Database"
 		}
 	} else {
 		message = "Superphenix Database connection not initialized"
@@ -767,7 +766,7 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		}
 		app.Labels["operator.superphenix.net/managed"] = "true"
 
-		controllerutil.AddFinalizer(app, argocdResourcesFinalizer)
+		controllerutil.AddFinalizer(app, argocd.ResourcesFinalizer)
 
 		source := argov1alpha1.ApplicationSource{
 			RepoURL:        repoURL,

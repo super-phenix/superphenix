@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -20,7 +21,7 @@ func (r *Reconciler) reconcileAppProject(ctx context.Context, cluster *operatorv
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, project, func() error {
 		// Ensure finalizers
-		controllerutil.AddFinalizer(project, "resources-finalizer.argocd.argoproj.io")
+		controllerutil.AddFinalizer(project, argocd.ResourcesFinalizer)
 
 		// Set ownership
 		if err := r.setAppProjectOwnership(cluster, project); err != nil {

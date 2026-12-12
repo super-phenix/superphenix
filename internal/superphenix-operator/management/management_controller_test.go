@@ -50,11 +50,12 @@ var _ = Describe("Management Controller", func() {
 
 			By("Manually calling reconcileManagementArgoCD")
 			mgmtReconciler := &Reconciler{
-				Client:             k8sClient,
-				Scheme:             k8sClient.Scheme(),
-				ArgoCDChartURL:     "https://argoproj.github.io/argo-helm",
-				ArgoCDChartVersion: "7.7.12",
-				OperatorNamespace:  argoNamespace,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				ArgoCDChartURL:            "https://argoproj.github.io/argo-helm",
+				ArgoCDChartVersion:        "7.7.12",
+				OperatorNamespace:         argoNamespace,
 			}
 
 			// Create the namespace manually in test as the controller might fail to create it
@@ -132,13 +133,14 @@ var _ = Describe("Management Controller", func() {
 			Expect(os.WriteFile(haPath, []byte(haValues), 0644)).To(Succeed())
 
 			mgmtReconciler := &Reconciler{
-				Client:              k8sClient,
-				Scheme:              k8sClient.Scheme(),
-				OperatorNamespace:   argoNamespace,
-				ValuesConfigMapName: cmName,
-				ArgoCDDefaultConfig: defaultPath,
-				ArgoCDHAConfig:      haPath,
-				HAEnabled:           true,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				OperatorNamespace:         argoNamespace,
+				ValuesConfigMapName:       cmName,
+				ArgoCDDefaultConfig:       defaultPath,
+				ArgoCDHAConfig:            haPath,
+				HAEnabled:                 true,
 			}
 
 			By("Calling mergeArgoCDValues")
@@ -191,10 +193,11 @@ var _ = Describe("Management Controller", func() {
 			Expect(k8sClient.Create(ctx, cm)).To(Succeed())
 
 			mgmtReconciler := &Reconciler{
-				Client:              k8sClient,
-				Scheme:              k8sClient.Scheme(),
-				OperatorNamespace:   argoNamespace,
-				ValuesConfigMapName: cmName,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				OperatorNamespace:         argoNamespace,
+				ValuesConfigMapName:       cmName,
 			}
 
 			By("Manually calling Reconcile with the ConfigMap request")
@@ -255,11 +258,12 @@ var _ = Describe("Management Controller", func() {
 			Expect(os.WriteFile(defaultPath, []byte(defaultValues), 0644)).To(Succeed())
 
 			mgmtReconciler := &Reconciler{
-				Client:              k8sClient,
-				Scheme:              k8sClient.Scheme(),
-				OperatorNamespace:   argoNamespace,
-				ValuesConfigMapName: cmName,
-				ArgoCDDefaultConfig: defaultPath,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				OperatorNamespace:         argoNamespace,
+				ValuesConfigMapName:       cmName,
+				ArgoCDDefaultConfig:       defaultPath,
 			}
 
 			By("Calling mergeArgoCDValues")
@@ -313,11 +317,12 @@ var _ = Describe("Management Controller", func() {
 			Expect(os.WriteFile(defaultPath, []byte(defaultValues), 0644)).To(Succeed())
 
 			mgmtReconciler := &Reconciler{
-				Client:              k8sClient,
-				Scheme:              k8sClient.Scheme(),
-				OperatorNamespace:   argoNamespace,
-				ValuesConfigMapName: cmName,
-				ArgoCDDefaultConfig: defaultPath,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				OperatorNamespace:         argoNamespace,
+				ValuesConfigMapName:       cmName,
+				ArgoCDDefaultConfig:       defaultPath,
 			}
 
 			By("Calling mergeArgoCDValues")
@@ -338,12 +343,13 @@ var _ = Describe("Management Controller", func() {
 			defer func() { _ = k8sClient.Delete(ctx, ns) }()
 
 			mgmtReconciler := &Reconciler{
-				Client:             k8sClient,
-				Scheme:             k8sClient.Scheme(),
-				ArgoCDChartURL:     "https://argoproj.github.io/argo-helm",
-				ArgoCDChartVersion: "7.7.12",
-				OperatorNamespace:  argoNamespace,
-				InstallWithoutCNI:  true,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				ArgoCDChartURL:            "https://argoproj.github.io/argo-helm",
+				ArgoCDChartVersion:        "7.7.12",
+				OperatorNamespace:         argoNamespace,
+				InstallWithoutCNI:         true,
 			}
 
 			err := mgmtReconciler.reconcileManagementArgoCD(ctx)
@@ -392,12 +398,13 @@ var _ = Describe("Management Controller", func() {
 			Expect(k8sClient.Create(ctx, app)).To(Succeed())
 
 			mgmtReconciler := &Reconciler{
-				Client:             k8sClient,
-				Scheme:             k8sClient.Scheme(),
-				ArgoCDChartURL:     "https://argoproj.github.io/argo-helm",
-				ArgoCDChartVersion: "7.7.12",
-				OperatorNamespace:  argoNamespace,
-				InstallWithoutCNI:  true,
+				TolerateEnvtestHelmErrors: true,
+				Client:                    k8sClient,
+				Scheme:                    k8sClient.Scheme(),
+				ArgoCDChartURL:            "https://argoproj.github.io/argo-helm",
+				ArgoCDChartVersion:        "7.7.12",
+				OperatorNamespace:         argoNamespace,
+				InstallWithoutCNI:         true,
 			}
 
 			err := mgmtReconciler.reconcileManagementArgoCD(ctx)

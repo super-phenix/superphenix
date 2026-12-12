@@ -42,73 +42,73 @@ spec:
           command:
             - /manager
           args:
-            - --health-probe-bind-address={{ include "superphenix-operator.healthProbeBindAddress" . }}
-            - --metrics-bind-address={{ .Values.metrics.bindAddress }}
-            - --metrics-secure={{ .Values.metrics.secure }}
+            - {{ printf "--health-probe-bind-address=%v" (include "superphenix-operator.healthProbeBindAddress" .) | quote }}
+            - {{ printf "--metrics-bind-address=%v" (.Values.metrics.bindAddress) | quote }}
+            - {{ printf "--metrics-secure=%v" (.Values.metrics.secure) | quote }}
             {{- if .Values.config.argocd.chart }}
             {{- if .Values.config.argocd.chart.url }}
-            - --argocd-chart-url={{ .Values.config.argocd.chart.url }}
+            - {{ printf "--argocd-chart-url=%v" (.Values.config.argocd.chart.url) | quote }}
             {{- end }}
             {{- if .Values.config.argocd.chart.version }}
-            - --argocd-chart-version={{ .Values.config.argocd.chart.version }}
+            - {{ printf "--argocd-chart-version=%v" (.Values.config.argocd.chart.version) | quote }}
             {{- end }}
             {{- end }}
-            - --values-configmap-name={{ .Values.config.valuesConfigMap.name }}
-            - --clusters-configmap-name={{ .Values.config.clustersConfigMap.name }}
+            - {{ printf "--values-configmap-name=%v" (.Values.config.valuesConfigMap.name) | quote }}
+            - {{ printf "--clusters-configmap-name=%v" (.Values.config.clustersConfigMap.name) | quote }}
             - --operator-namespace=$(OPERATOR_NAMESPACE)
             - --argocd-default-config=/etc/superphenix/argocd/default/values.yaml
             - --argocd-ha-config=/etc/superphenix/argocd/ha/values.yaml
             {{- if .Values.config.gitops.repoURL }}
-            - --gitops-repo-url={{ .Values.config.gitops.repoURL }}
+            - {{ printf "--gitops-repo-url=%v" (.Values.config.gitops.repoURL) | quote }}
             {{- end }}
             {{- if .Values.config.gitops.path }}
-            - --gitops-path={{ .Values.config.gitops.path }}
+            - {{ printf "--gitops-path=%v" (.Values.config.gitops.path) | quote }}
             {{- end }}
             {{- if .Values.config.gitops.targetRevision }}
-            - --gitops-target-revision={{ .Values.config.gitops.targetRevision }}
+            - {{ printf "--gitops-target-revision=%v" (.Values.config.gitops.targetRevision) | quote }}
             {{- end }}
             {{- if .Values.config.database.autoConnect }}
             - --auto-database-connect
             {{- end }}
             {{- if .Values.config.database.host }}
-            - --database-host={{ .Values.config.database.host }}
+            - {{ printf "--database-host=%v" (.Values.config.database.host) | quote }}
             {{- end }}
             {{- if .Values.config.database.port }}
-            - --database-port={{ .Values.config.database.port }}
+            - {{ printf "--database-port=%v" (.Values.config.database.port) | quote }}
             {{- end }}
             {{- if .Values.config.database.user }}
-            - --database-user={{ .Values.config.database.user }}
+            - {{ printf "--database-user=%v" (.Values.config.database.user) | quote }}
             {{- end }}
             {{- if .Values.config.database.password }}
-            - --database-password={{ .Values.config.database.password }}
+            - {{ printf "--database-password=%v" (.Values.config.database.password) | quote }}
             {{- end }}
             {{- if .Values.config.database.name }}
-            - --database-name={{ .Values.config.database.name }}
+            - {{ printf "--database-name=%v" (.Values.config.database.name) | quote }}
             {{- end }}
             {{- if .Values.config.system.repoURL }}
-            - --system-chart-url={{ .Values.config.system.repoURL }}
+            - {{ printf "--system-chart-url=%v" (.Values.config.system.repoURL) | quote }}
             {{- end }}
             {{- if .Values.config.system.chartName }}
-            - --system-chart-name={{ .Values.config.system.chartName }}
+            - {{ printf "--system-chart-name=%v" (.Values.config.system.chartName) | quote }}
             {{- end }}
-            - --system-chart-version={{ .Values.config.system.version | default .Chart.AppVersion }}
+            - {{ printf "--system-chart-version=%v" (.Values.config.system.version | default .Chart.AppVersion) | quote }}
             {{- if .Values.config.talosManager.chart.url }}
-            - --talos-manager-chart-url={{ .Values.config.talosManager.chart.url }}
+            - {{ printf "--talos-manager-chart-url=%v" (.Values.config.talosManager.chart.url) | quote }}
             {{- end }}
             {{- if .Values.config.talosManager.chart.version }}
-            - --talos-manager-chart-version={{ .Values.config.talosManager.chart.version }}
+            - {{ printf "--talos-manager-chart-version=%v" (.Values.config.talosManager.chart.version) | quote }}
             {{- end }}
             {{- if .Values.config.syncPeriod }}
-            - --sync-period={{ .Values.config.syncPeriod }}
+            - {{ printf "--sync-period=%v" (.Values.config.syncPeriod) | quote }}
             {{- end }}
             {{- if .Values.config.syncTimeout }}
-            - --sync-timeout={{ .Values.config.syncTimeout }}
+            - {{ printf "--sync-timeout=%v" (.Values.config.syncTimeout) | quote }}
             {{- end }}
             {{- if .Values.config.telemetry.disabled }}
             - --disable-telemetry
             {{- end }}
             {{- if .Values.config.telemetry.endpoint }}
-            - --telemetry-endpoint={{ .Values.config.telemetry.endpoint }}
+            - {{ printf "--telemetry-endpoint=%v" (.Values.config.telemetry.endpoint) | quote }}
             {{- end }}
             {{- if .Values.config.enableHTTP2 }}
             - --enable-http2
@@ -122,8 +122,12 @@ spec:
             {{- if .Values.installOnClusterWithoutCNI }}
             - --install-without-cni
             {{- end }}
-            {{- if .Values.leaderElection.enabled }}
-            - --leader-elect
+            - {{ printf "--leader-elect=%v" (.Values.leaderElection.enabled) | quote }}
+            {{- if .Values.config.allowInsecureClusterConnections }}
+            - --allow-insecure-cluster-connections
+            {{- end }}
+            {{- if .Values.config.redfishInsecureSkipVerify }}
+            - --redfish-insecure-skip-verify
             {{- end }}
             {{- if .Values.toolbox.enabled }}
             - --toolbox-enabled

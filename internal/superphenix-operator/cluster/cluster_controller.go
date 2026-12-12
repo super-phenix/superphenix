@@ -9,7 +9,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -34,6 +33,8 @@ const (
 var (
 	errConfig        = fmt.Errorf("configuration error")
 	errInvalidSecret = fmt.Errorf("invalid secret")
+
+	errInsecureDenied = "insecure=true is not allowed (TLS verification cannot be disabled); provide caData or start the operator with --allow-insecure-cluster-connections"
 )
 
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=clusters,verbs=get;list;watch;create;update;patch;delete
@@ -65,6 +66,14 @@ type Reconciler struct {
 
 	// DisableVersionValidation disables validation of versions entirely.
 	DisableVersionValidation bool
+
+	// AllowInsecureClusterConnections allows connection Secrets to request `insecure: "true"`,
+	// which disables TLS verification of the remote cluster. Disabled by default.
+	AllowInsecureClusterConnections bool
+
+	// RedfishInsecureSkipVerify disables TLS verification when talking to Redfish/BMC endpoints
+	// during PXE setup. Disabled by default.
+	RedfishInsecureSkipVerify bool
 
 	// ToolboxEnabled controls whether the toolbox kubeconfig secrets are reconciled.
 	ToolboxEnabled bool
@@ -323,11 +332,7 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 		exists := true
 
 		existing := &unstructured.Unstructured{}
-		existing.SetGroupVersionKind(schema.GroupVersionKind{
-			Group:   "argoproj.io",
-			Version: "v1alpha1",
-			Kind:    "Application",
-		})
+		existing.SetGroupVersionKind(argocd.ApplicationGVK)
 
 		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: r.OperatorNamespace}, existing); err != nil {
 			if !apierrors.IsNotFound(err) {
@@ -341,7 +346,7 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 		if exists && reconcileErr == nil {
 			// Application exists, deleting it:
 			if err := r.Delete(ctx, existing); err != nil {
-				log.Error(err, "failed to delete ArgoCD Application %s", "name", name)
+				log.Error(err, "failed to delete ArgoCD Application", "name", name)
 				reconcileErr = err
 			}
 		}
