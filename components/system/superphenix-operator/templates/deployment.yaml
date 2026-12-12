@@ -1,9 +1,11 @@
+{{- include "superphenix-operator.validateSecurityContext" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: superphenix-operator
+  name: {{ include "superphenix-operator.fullname" . }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
 spec:
   {{- if .Values.installOnClusterWithoutCNI }}
   strategy:
@@ -21,6 +23,7 @@ spec:
       {{- end }}
       labels:
         {{- include "superphenix-operator.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: operator
     spec:
       {{- if .Values.installOnClusterWithoutCNI }}
       hostNetwork: true
@@ -132,6 +135,12 @@ spec:
             {{- if .Values.toolbox.enabled }}
             - --toolbox-enabled
             {{- end }}
+          {{- if include "superphenix-operator.metricsEnabled" . }}
+          ports:
+            - name: {{ include "superphenix-operator.metricsPortName" . }}
+              containerPort: {{ include "superphenix-operator.metricsPort" . | int }}
+              protocol: TCP
+          {{- end }}
           env:
             - name: OPERATOR_NAMESPACE
               valueFrom:
@@ -165,10 +174,10 @@ spec:
           emptyDir: {}
         - name: argocd-default-config
           configMap:
-            name: superphenix-mgmt-argocd-default-config
+            name: {{ include "superphenix-operator.fullname" . }}-argocd-default-config
         - name: argocd-ha-config
           configMap:
-            name: superphenix-mgmt-argocd-ha-config
+            name: {{ include "superphenix-operator.fullname" . }}-argocd-ha-config
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -176,6 +185,10 @@ spec:
       {{- with .Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- include "superphenix-operator.topologySpreadConstraints" . | nindent 8 }}
       {{- end }}
       {{- if or .Values.installOnClusterWithoutCNI .Values.tolerations }}
       tolerations:

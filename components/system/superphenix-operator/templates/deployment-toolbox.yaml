@@ -2,7 +2,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: superphenix-toolbox
+  name: {{ include "superphenix-operator.fullname" . }}-toolbox
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}
     app.kubernetes.io/component: toolbox
