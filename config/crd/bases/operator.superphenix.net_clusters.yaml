@@ -217,8 +217,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: Type must be Management when topology is empty
-              rule: '!has(self.deploymentTopology) || self.deploymentTopology == ''''
-                ? has(self.type) && string(self.type) == ''Management'' : true'
+              rule: '!has(self.deploymentTopology) || size(self.deploymentTopology)
+                == 0 ? has(self.type) && string(self.type) == ''Management'' : true'
             - message: Type must be Storage or Workload when topology is Decoupled
               rule: 'has(self.deploymentTopology) && self.deploymentTopology == ''Decoupled''
                 ? has(self.type) && (string(self.type) == ''Storage'' || string(self.type)

@@ -69,6 +69,16 @@ const (
 	ReasonDeleting = "Deleting"
 )
 
+// Values of ClusterStatus.Phase.
+const (
+	ClusterPhaseDeployed  = "Deployed"
+	ClusterPhaseDeploying = "Deploying"
+	ClusterPhaseOutOfSync = "OutOfSync"
+	ClusterPhaseError     = "Error"
+	ClusterPhasePaused    = "Paused"
+	ClusterPhaseUnknown   = "Unknown"
+)
+
 // DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
 // +kubebuilder:validation:Enum=Hyperconverged;Decoupled
 type DeploymentTopology string
@@ -112,7 +122,7 @@ const (
 )
 
 // ClusterSpec defines the desired state of Cluster.
-// +kubebuilder:validation:XValidation:rule="!has(self.deploymentTopology) || self.deploymentTopology == '' ? has(self.type) && string(self.type) == 'Management' : true",message="Type must be Management when topology is empty"
+// +kubebuilder:validation:XValidation:rule="!has(self.deploymentTopology) || size(self.deploymentTopology) == 0 ? has(self.type) && string(self.type) == 'Management' : true",message="Type must be Management when topology is empty"
 // +kubebuilder:validation:XValidation:rule="has(self.deploymentTopology) && self.deploymentTopology == 'Decoupled' ? has(self.type) && (string(self.type) == 'Storage' || string(self.type) == 'Workload') : true",message="Type must be Storage or Workload when topology is Decoupled"
 type ClusterSpec struct {
 	// DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
