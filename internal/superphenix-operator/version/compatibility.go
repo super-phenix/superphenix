@@ -3,12 +3,12 @@ package version
 import (
 	"context"
 	"fmt"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"github.com/Masterminds/semver/v3"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -149,11 +149,7 @@ func GetCurrentClusterVersion(ctx context.Context, c client.Reader, clusterName,
 // GetApplicationVersion attempts to retrieve the version of a given ArgoCD Application.
 func GetApplicationVersion(ctx context.Context, c client.Reader, name, namespace string) (string, error) {
 	app := &unstructured.Unstructured{}
-	app.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
 	err := c.Get(ctx, client.ObjectKey{Name: name, Namespace: namespace}, app)
 	if err != nil {

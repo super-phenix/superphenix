@@ -193,16 +193,15 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, org *operator
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Organization not found in Superphenix Database"
 
-	if db.Client != nil {
+	if db.Connected() {
 		found, err := db.OrganizationExists(org.Spec.OrganizationID)
-		if err == nil {
-			if found {
-				status = metav1.ConditionTrue
-				reason = operatorv1alpha1.ReasonBoundFound
-				message = "Organization is bound to the Superphenix Database"
-			}
-		} else if err != nil {
+		if err != nil {
 			return err
+		}
+		if found {
+			status = metav1.ConditionTrue
+			reason = operatorv1alpha1.ReasonBoundFound
+			message = "Organization is bound to the Superphenix Database"
 		}
 	} else {
 		message = "Superphenix Database connection not initialized"

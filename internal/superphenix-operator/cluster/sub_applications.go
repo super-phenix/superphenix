@@ -3,10 +3,10 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -115,11 +115,7 @@ func (r *Reconciler) terminateOperation(ctx context.Context, app *unstructured.U
 // fetchApplication retrieves a single ArgoCD Application by name from the operator namespace.
 func (r *Reconciler) fetchApplication(ctx context.Context, name string) (*unstructured.Unstructured, error) {
 	app := &unstructured.Unstructured{}
-	app.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
 	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: r.OperatorNamespace}, app); err != nil {
 		return nil, fmt.Errorf("failed to get Application %s: %w", name, err)
@@ -134,11 +130,7 @@ func (r *Reconciler) fetchApplication(ctx context.Context, name string) (*unstru
 // can be listed unambiguously without colliding with sub-applications from other clusters.
 func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv1alpha1.Cluster) ([]unstructured.Unstructured, error) {
 	appList := &unstructured.UnstructuredList{}
-	appList.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "ApplicationList",
-	})
+	appList.SetGroupVersionKind(argocd.ApplicationListGVK)
 
 	if err := r.List(ctx, appList,
 		client.InNamespace(r.OperatorNamespace),

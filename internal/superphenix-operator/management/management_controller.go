@@ -21,7 +21,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -76,6 +75,10 @@ type Reconciler struct {
 
 	// InstallWithoutCNI indicates whether to install the management without a CNI.
 	InstallWithoutCNI bool
+
+	// TolerateEnvtestHelmErrors swallows Helm install errors caused by envtest limitations.
+	// It must only be set by tests.
+	TolerateEnvtestHelmErrors bool
 }
 
 // SetupWithManager registers the controller with the Manager, watching only the management values ConfigMap.
@@ -165,11 +168,7 @@ func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 		// In CNI-less mode, we must ensure the ArgoCD Application is NOT present,
 		// as it might try to manage ArgoCD with settings that require a CNI.
 		app := &unstructured.Unstructured{}
-		app.SetGroupVersionKind(schema.GroupVersionKind{
-			Group:   "argoproj.io",
-			Version: "v1alpha1",
-			Kind:    "Application",
-		})
+		app.SetGroupVersionKind(argocd.ApplicationGVK)
 		err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
 		if err == nil {
 			log.Info("Deleting ArgoCD Application in CNI-less mode", "name", ArgoCDApp)
@@ -186,8 +185,9 @@ func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 }
 
 // setupHelmEnvironment creates a temporary directory for Helm's cache, config, and data,
-// exports the required environment variables, and returns a configured EnvSettings.
-// The caller must defer the returned cleanup function to restore the environment.
+// and returns a configured EnvSettings pointing at it. Paths are set explicitly on the settings
+// rather than through process-global HELM_* environment variables, so concurrent callers cannot race.
+// The caller must defer the returned cleanup function to remove the directory.
 func setupHelmEnvironment() (*cli.EnvSettings, func(), error) {
 	tmpDir, err := os.MkdirTemp("", "superphenix-helm-*")
 	if err != nil {
@@ -199,25 +199,19 @@ func setupHelmEnvironment() (*cli.EnvSettings, func(), error) {
 	dataDir := filepath.Join(tmpDir, "data")
 
 	for _, dir := range []string{filepath.Join(cacheDir, "repository"), configDir, dataDir} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			os.RemoveAll(tmpDir)
 			return nil, nil, fmt.Errorf("failed to create Helm directory %s: %w", dir, err)
 		}
 	}
 
-	os.Setenv("HELM_CACHE_HOME", cacheDir)
-	os.Setenv("HELM_CONFIG_HOME", configDir)
-	os.Setenv("HELM_DATA_HOME", dataDir)
-
 	helmSettings := cli.New()
 	helmSettings.KubeConfig = "" // Use in-cluster config; never load from a kubeconfig file.
 	helmSettings.RepositoryCache = filepath.Join(cacheDir, "repository")
 	helmSettings.RepositoryConfig = filepath.Join(configDir, "repositories.yaml")
+	helmSettings.RegistryConfig = filepath.Join(configDir, "registry", "config.json")
 
 	cleanup := func() {
-		os.Unsetenv("HELM_CACHE_HOME")
-		os.Unsetenv("HELM_CONFIG_HOME")
-		os.Unsetenv("HELM_DATA_HOME")
 		os.RemoveAll(tmpDir)
 	}
 
@@ -291,9 +285,10 @@ func (r *Reconciler) runHelmUpgradeInstall(ctx context.Context, actionConfig *ac
 		clientInstall.Wait = false
 
 		if _, err := clientInstall.Run(ch, vals); err != nil {
-			// Namespace-not-found and CRD ownership errors are silenced because they are a known envtest limitation.
-			if (strings.Contains(err.Error(), "namespaces") && strings.Contains(err.Error(), "not found")) ||
-				(strings.Contains(err.Error(), "exists and cannot be imported into the current release")) {
+			// Namespace-not-found and CRD ownership errors are a known envtest limitation. They are only
+			// tolerated when explicitly enabled (tests); in production every install failure is reported.
+			if r.TolerateEnvtestHelmErrors && ((strings.Contains(err.Error(), "namespaces") && strings.Contains(err.Error(), "not found")) ||
+				(strings.Contains(err.Error(), "exists and cannot be imported into the current release"))) {
 				log.Info("Silencing Helm error known to be an envtest limitation", "error", err)
 				return nil
 			}
@@ -324,11 +319,7 @@ func (r *Reconciler) ensureInitialHelmInstall(ctx context.Context) error {
 
 	// We do not do the initial install if the argo is self managed (the app is present)
 	app := &unstructured.Unstructured{}
-	app.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
 	if err == nil && !r.InstallWithoutCNI {
 		log.Info("ArgoCD is already self-managed (Application exists), skipping initial Helm install")
@@ -430,11 +421,7 @@ func (r *Reconciler) createOrUpdateArgoCDApplication(ctx context.Context, app *u
 	name := app.GetName()
 
 	existing := &unstructured.Unstructured{}
-	existing.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	existing.SetGroupVersionKind(argocd.ApplicationGVK)
 
 	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: r.OperatorNamespace}, existing)
 	if err != nil {

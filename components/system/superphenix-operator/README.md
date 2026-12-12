@@ -59,7 +59,7 @@ The Superphenix Operator is the core component responsible for managing the life
     "name": "superphenix-clusters-config"
   },
   "database": {
-    "autoConnect": true,
+    "autoConnect": false,
     "host": "",
     "name": "",
     "password": "",
@@ -153,7 +153,7 @@ false
 			<td>config.database.autoConnect</td>
 			<td>bool</td>
 			<td><pre lang="json">
-true
+false
 </pre>
 </td>
 			<td>Automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret.</td>
@@ -370,15 +370,6 @@ false
 			<td>General ConfigMap holding Helm values overrides for all management components.</td>
 		</tr>
 		<tr>
-			<td>fullnameOverride</td>
-			<td>string</td>
-			<td><pre lang="json">
-""
-</pre>
-</td>
-			<td>String to fully override fullname template.</td>
-		</tr>
-		<tr>
 			<td>health</td>
 			<td>object</td>
 			<td><pre lang="json">
@@ -397,6 +388,19 @@ false
 </pre>
 </td>
 			<td>The address the health probe endpoint binds to.</td>
+		</tr>
+		<tr>
+			<td>image</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "pullPolicy": "IfNotPresent",
+  "repository": "ghcr.io/super-phenix/superphenix-operator",
+  "tag": ""
+}
+</pre>
+</td>
+			<td>Image configuration.</td>
 		</tr>
 		<tr>
 			<td>image.pullPolicy</td>
@@ -442,6 +446,17 @@ false
 </pre>
 </td>
 			<td>Install the operator on a Kubernetes cluster with no CNI configured.  This setting is required when bootstrapping a Superphenix cluster where the operator is responsible for installing the CNI (e.g. via the superphenix-system chart). Without a CNI, Kubernetes nodes are marked as 'NotReady' and pods cannot get an IP address from the pod network. Enabling this option: 1. Adds tolerations to the operator deployment so it can be scheduled on 'NotReady' nodes. 2. Configures the operator pod to use the host network (`hostNetwork: true`). 3. Configures the managed ArgoCD instance to use the host network (`hostNetwork: true`). 4. Sets the deployment strategy to 'Recreate' to avoid port conflicts during updates.  IMPORTANT: This should be set to false once the Superphenix cluster has been fully installed and a CNI is available and functional.</td>
+		</tr>
+		<tr>
+			<td>leaderElection</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true
+}
+</pre>
+</td>
+			<td>Leader election configuration for HA deployment of the operator.</td>
 		</tr>
 		<tr>
 			<td>leaderElection.enabled</td>
@@ -588,20 +603,11 @@ true
 			<td>Whether to secure the metrics endpoint with TLS.</td>
 		</tr>
 		<tr>
-			<td>nameOverride</td>
-			<td>string</td>
-			<td><pre lang="json">
-""
-</pre>
-</td>
-			<td>String to partially override fullname template.</td>
-		</tr>
-		<tr>
 			<td>networkPolicy</td>
 			<td>object</td>
 			<td><pre lang="json">
 {
-  "enabled": true
+  "enabled": false
 }
 </pre>
 </td>
@@ -746,6 +752,19 @@ true
 			<td>Whether to mount the container's root filesystem as read-only.</td>
 		</tr>
 		<tr>
+			<td>serviceAccount</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "annotations": {},
+  "create": true,
+  "name": ""
+}
+</pre>
+</td>
+			<td>Service account configuration.</td>
+		</tr>
+		<tr>
 			<td>serviceAccount.annotations</td>
 			<td>object</td>
 			<td><pre lang="json">
@@ -794,12 +813,12 @@ true
     "tag": ""
   },
   "imagePullSecrets": [],
+  "injectDatabaseCredentials": false,
   "nodeSelector": {},
   "podAnnotations": {},
   "podSecurityContext": {},
   "resources": {
     "limits": {
-      "cpu": "200m",
       "memory": "256Mi"
     },
     "requests": {
@@ -812,7 +831,7 @@ true
 }
 </pre>
 </td>
-			<td>Superphenix toolbox configuration. The toolbox is an optional standalone Deployment deployed alongside the operator. It provides standard tooling (bash, jq, kubectl, helm, k9s and more) and mounts the kubeconfig of every cluster managed by the operator, allowing administrators to access all clusters from a single container.</td>
+			<td>Superphenix toolbox configuration. The toolbox is an optional standalone Deployment deployed alongside the operator. It provides standard tooling (bash, jq, kubectl, helm, k9s, psql and more) and mounts the kubeconfig of every cluster managed by the operator, allowing administrators to access all clusters from a single container.</td>
 		</tr>
 		<tr>
 			<td>toolbox.affinity</td>
@@ -869,6 +888,15 @@ false
 			<td>Secrets for pulling the toolbox image.</td>
 		</tr>
 		<tr>
+			<td>toolbox.injectDatabaseCredentials</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Inject the database connection string as DATABASE_URL. When config.database.autoConnect is set, the value is the URI key of the postgres Secret. Otherwise it is built from config.database.</td>
+		</tr>
+		<tr>
 			<td>toolbox.nodeSelector</td>
 			<td>object</td>
 			<td><pre lang="json">
@@ -901,7 +929,6 @@ false
 			<td><pre lang="json">
 {
   "limits": {
-    "cpu": "200m",
     "memory": "256Mi"
   },
   "requests": {

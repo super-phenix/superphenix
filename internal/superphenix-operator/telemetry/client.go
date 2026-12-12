@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -27,6 +30,13 @@ func NewClient(endpoint string) *Client {
 		endpoint: normalizeEndpoint(endpoint),
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
+			// Never follow a redirect to a non-HTTPS (non-loopback) location: reports must not be downgraded to clear text.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("stopped after 5 redirects")
+				}
+				return checkTransport(req.URL)
+			},
 		},
 	}
 }
@@ -53,6 +63,8 @@ func (c *Client) Push(ctx context.Context, report Report) error {
 		return fmt.Errorf("post telemetry: %w", err)
 	}
 	defer resp.Body.Close()
+	// Drain a bounded amount of the body so the connection can be reused.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("telemetry endpoint returned %s", resp.Status)
@@ -67,4 +79,34 @@ func normalizeEndpoint(endpoint string) string {
 		return endpoint
 	}
 	return endpoint + ingestPath
+}
+
+// ValidateEndpoint checks that the telemetry endpoint is an absolute HTTPS URL. Plain HTTP is only
+// accepted for loopback hosts (local development and tests).
+func ValidateEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("invalid telemetry endpoint: %w", err)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("invalid telemetry endpoint %q: missing host", endpoint)
+	}
+	return checkTransport(u)
+}
+
+// checkTransport rejects URLs that would send data in clear text over a non-loopback network.
+func checkTransport(u *url.URL) error {
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if host == "localhost" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("telemetry endpoint %q must use https", u.Redacted())
 }

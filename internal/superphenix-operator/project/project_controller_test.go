@@ -26,6 +26,8 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
 const testProjectID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
@@ -183,7 +185,7 @@ func TestEnsureArgoApplicationSources(t *testing.T) {
 			if err := r.Get(ctx, key, app); err != nil {
 				t.Fatal(err)
 			}
-			if !containsFinalizer(app.Finalizers, argocdResourcesFinalizer) {
+			if !containsFinalizer(app.Finalizers, argocd.ResourcesFinalizer) {
 				t.Fatalf("expected Argo CD resource finalizer, got %v", app.Finalizers)
 			}
 			if tt.wantMultiSource {
@@ -221,7 +223,7 @@ func TestProjectDeletionWaitsForGitOpsApplication(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:       "gitops-" + projectSPXID,
 					Namespace:  projectSPXID,
-					Finalizers: []string{argocdResourcesFinalizer},
+					Finalizers: []string{argocd.ResourcesFinalizer},
 				},
 			}
 			if deleting {
@@ -312,7 +314,7 @@ func TestProjectDeletionRecreatesLostSecretWhileApplicationExists(t *testing.T) 
 			Name:              "gitops-" + projectSPXID,
 			Namespace:         projectSPXID,
 			DeletionTimestamp: &now,
-			Finalizers:        []string{argocdResourcesFinalizer},
+			Finalizers:        []string{argocd.ResourcesFinalizer},
 		},
 	}
 	r := newTestReconciler(t, project, app)
@@ -487,7 +489,7 @@ func TestProjectDeletionReportsApplicationDeletionError(t *testing.T) {
 			Name:              "gitops-" + projectSPXID,
 			Namespace:         projectSPXID,
 			DeletionTimestamp: &now,
-			Finalizers:        []string{argocdResourcesFinalizer},
+			Finalizers:        []string{argocd.ResourcesFinalizer},
 		},
 		Status: argov1alpha1.ApplicationStatus{
 			Conditions: []argov1alpha1.ApplicationCondition{

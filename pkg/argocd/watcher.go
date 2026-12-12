@@ -70,7 +70,7 @@ func (w *Watcher) EnsureWatch(ctx context.Context, owner client.Object) {
 // watches only need metadata, so the informer does not store spec or status.
 func ApplicationMetadata() *metav1.PartialObjectMetadata {
 	app := &metav1.PartialObjectMetadata{}
-	app.SetGroupVersionKind(schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"})
+	app.SetGroupVersionKind(ApplicationGVK)
 	return app
 }
 

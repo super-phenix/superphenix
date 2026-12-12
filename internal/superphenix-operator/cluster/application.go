@@ -2,10 +2,11 @@ package cluster
 
 import (
 	"context"
+	"fmt"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 	"maps"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	kjson "k8s.io/apimachinery/pkg/util/json"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -33,15 +34,13 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 
 		// Handle finalizers based on CleanupOnDeletion
 		// This finalizer propagates the deletion of the app to the resources it manages
-		finalizer := "resources-finalizer.argocd.argoproj.io"
-		if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion {
-			controllerutil.AddFinalizer(app, finalizer)
-		} else {
-			controllerutil.RemoveFinalizer(app, finalizer)
-		}
+		argocd.SetResourcesFinalizer(app, cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion)
 
 		// Define and set Application Spec
-		spec := r.buildApplicationSpec(cluster)
+		spec, err := r.buildApplicationSpec(cluster)
+		if err != nil {
+			return err
+		}
 		return unstructured.SetNestedMap(app.Object, spec, "spec")
 	})
 
@@ -60,11 +59,7 @@ func (r *Reconciler) initApplication(cluster *operatorv1alpha1.Cluster) *unstruc
 	app := &unstructured.Unstructured{}
 	app.SetName(cluster.Name)
 	app.SetNamespace(r.OperatorNamespace)
-	app.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
 	return app
 }
@@ -93,7 +88,7 @@ func (r *Reconciler) setApplicationOwnership(cluster *operatorv1alpha1.Cluster, 
 }
 
 // buildApplicationSpec creates the specs of the cluster application.
-func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) map[string]interface{} {
+func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (map[string]interface{}, error) {
 	repoURL := r.SystemChartURL
 	if cluster.Spec.SystemLocation != nil && cluster.Spec.SystemLocation.RepoURL != "" {
 		repoURL = cluster.Spec.SystemLocation.RepoURL
@@ -136,6 +131,11 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) map
 		},
 	}
 
+	values, err := r.generateApplicationValues(cluster)
+	if err != nil {
+		return nil, err
+	}
+
 	return map[string]interface{}{
 		"project": cluster.Name,
 		"source": map[string]interface{}{
@@ -143,7 +143,7 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) map
 			"chart":          chartName,
 			"targetRevision": targetRevision,
 			"helm": map[string]interface{}{
-				"valuesObject": r.generateApplicationValues(cluster),
+				"valuesObject": values,
 			},
 		},
 		"destination": map[string]interface{}{
@@ -151,47 +151,59 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) map
 			"namespace": r.OperatorNamespace,
 		},
 		"syncPolicy": syncPolicy,
-	}
+	}, nil
 }
 
 // generateApplicationValues generates the values for the cluster application Helm chart.
-func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster) map[string]interface{} {
-	values := map[string]interface{}{
-		"cluster": map[string]interface{}{
-			"name":               cluster.Name,
-			"local":              cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal,
-			"region":             cluster.Spec.Region,
-			"availabilityZone":   cluster.Spec.AvailabilityZone,
-			"deploymentTopology": string(cluster.Spec.DeploymentTopology),
-		},
-		"argocd": map[string]interface{}{
-			"namespace": r.OperatorNamespace,
-			"project":   cluster.Name,
-		},
-		"forceManual":       cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Manual,
-		"cleanupOnDeletion": cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion,
-	}
+func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster) (map[string]interface{}, error) {
+	values := map[string]interface{}{}
 
-	if cluster.Spec.Type != nil {
-		values["cluster"].(map[string]interface{})["type"] = string(*cluster.Spec.Type)
+	// User-provided system configuration goes first so that it can never override the
+	// operator-owned keys set below.
+	if cluster.Spec.SystemConfiguration != nil {
+		var systemConfig map[string]interface{}
+		if err := kjson.Unmarshal(cluster.Spec.SystemConfiguration.Raw, &systemConfig); err != nil {
+			return nil, fmt.Errorf("invalid systemConfiguration: %w", err)
+		}
+		maps.Copy(values, systemConfig)
 	}
 
 	version := r.SystemChartVersion
 	if cluster.Spec.Version != "" {
 		version = cluster.Spec.Version
 	}
-	values["cluster"].(map[string]interface{})["version"] = version
 
-	if cluster.Spec.SystemConfiguration != nil {
-		var systemConfig map[string]interface{}
-		// Use k8s JSON unmarshaler (PreserveInts) so integer values like port numbers
-		// decode as int64 — matching what the API server returns when reading the spec back.
-		// Standard encoding/json decodes all numbers as float64, which causes a type mismatch
-		// in CreateOrUpdate's DeepEqual check and triggers an infinite reconcile loop.
-		if err := kjson.Unmarshal(cluster.Spec.SystemConfiguration.Raw, &systemConfig); err == nil {
-			maps.Copy(values, systemConfig)
-		}
+	clusterValues := map[string]interface{}{
+		"name":               cluster.Name,
+		"local":              cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal,
+		"region":             cluster.Spec.Region,
+		"availabilityZone":   cluster.Spec.AvailabilityZone,
+		"deploymentTopology": string(cluster.Spec.DeploymentTopology),
+		"version":            version,
+	}
+	if cluster.Spec.Type != nil {
+		clusterValues["type"] = string(*cluster.Spec.Type)
 	}
 
-	return values
+	// Operator-owned values. A user-provided "cluster" or "argocd" map is merged key by key so
+	// additional user keys are kept but operator keys always win.
+	values["cluster"] = mergeOwned(values["cluster"], clusterValues)
+	values["argocd"] = mergeOwned(values["argocd"], map[string]interface{}{
+		"namespace": r.OperatorNamespace,
+		"project":   cluster.Name,
+	})
+	values["forceManual"] = cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Manual
+	values["cleanupOnDeletion"] = cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion
+
+	return values, nil
+}
+
+// mergeOwned returns user's map (if it is one) overlaid with the operator-owned keys.
+func mergeOwned(user interface{}, owned map[string]interface{}) map[string]interface{} {
+	merged := map[string]interface{}{}
+	if m, ok := user.(map[string]interface{}); ok {
+		maps.Copy(merged, m)
+	}
+	maps.Copy(merged, owned)
+	return merged
 }

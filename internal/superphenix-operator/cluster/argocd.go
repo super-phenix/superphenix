@@ -26,6 +26,7 @@ type connectionData struct {
 	keyData         []byte
 	insecure        bool
 	serverName      string
+	insecureDenied  bool // the Secret asked for insecure=true but the operator does not allow it
 	hasAuth         bool
 	tlsClientConfig map[string]interface{}
 }
@@ -86,6 +87,9 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 		}
 
 		connData := r.extractConnectionData(connSecret)
+		if connData.insecureDenied {
+			return fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
+		}
 		if connData.bearerToken == "" && connData.username == "" && connData.password == "" && (len(connData.certData) == 0 || len(connData.keyData) == 0) {
 			return fmt.Errorf("%w: secret must contain either a bearerToken, a username/password pair or certData/keyData", errInvalidSecret)
 		}
@@ -182,8 +186,14 @@ func (r *Reconciler) extractConnectionData(secret *corev1.Secret) *connectionDat
 		data.hasAuth = true
 	}
 	if insecure := getString("insecure"); insecure != "" {
-		data.insecure = insecure == "true"
-		data.tlsClientConfig["insecure"] = data.insecure
+		if insecure == "true" {
+			if r.AllowInsecureClusterConnections {
+				data.insecure = true
+				data.tlsClientConfig["insecure"] = true
+			} else {
+				data.insecureDenied = true
+			}
+		}
 	}
 	if serverName := getString("serverName"); serverName != "" {
 		data.serverName = serverName

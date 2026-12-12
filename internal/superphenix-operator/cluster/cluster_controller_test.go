@@ -315,7 +315,15 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(tlsConfig["certData"]).To(Equal("Y2xpZW50LWNlcnQ="))
 			Expect(tlsConfig["keyData"]).To(Equal("Y2xpZW50LWtleQ=="))
 
+			By("Reconciling with insecure flag set to true while it is not allowed")
+			denied := &connectionData{}
+			deniedSecret := &corev1.Secret{Data: map[string][]byte{"bearerToken": []byte("t"), "insecure": []byte("true")}}
+			denied = (&Reconciler{}).extractConnectionData(deniedSecret)
+			Expect(denied.insecureDenied).To(BeTrue())
+			Expect(denied.insecure).To(BeFalse())
+
 			By("Reconciling with insecure flag set to true")
+			controllerReconciler.AllowInsecureClusterConnections = true
 			insecureSecretName := "insecure-secret"
 			insecureSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
@@ -1262,7 +1270,8 @@ var _ = Describe("Cluster Controller", func() {
 					},
 				},
 			}
-			values := r.generateApplicationValues(localCluster)
+			values, err := r.generateApplicationValues(localCluster)
+			Expect(err).NotTo(HaveOccurred())
 			clusterValues := values["cluster"].(map[string]interface{})
 			Expect(clusterValues["local"]).To(BeTrue())
 
@@ -1274,7 +1283,8 @@ var _ = Describe("Cluster Controller", func() {
 					},
 				},
 			}
-			values = r.generateApplicationValues(remoteCluster)
+			values, err = r.generateApplicationValues(remoteCluster)
+			Expect(err).NotTo(HaveOccurred())
 			clusterValues = values["cluster"].(map[string]interface{})
 			Expect(clusterValues["local"]).To(BeFalse())
 		})

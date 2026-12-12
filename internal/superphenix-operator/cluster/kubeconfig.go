@@ -162,6 +162,10 @@ func mergeLocalClusterIntoConfig(cfg *clientcmdapi.Config, clusterName string) e
 
 // mergeClusterIntoConfig adds a cluster, user, and context entry into the given Config.
 func mergeClusterIntoConfig(cfg *clientcmdapi.Config, clusterName, serverURL string, conn *connectionData) error {
+	if conn.insecureDenied {
+		return fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
+	}
+
 	authInfo := clientcmdapi.NewAuthInfo()
 	if conn.bearerToken != "" {
 		authInfo.Token = conn.bearerToken

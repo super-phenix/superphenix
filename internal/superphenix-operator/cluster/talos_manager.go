@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,6 +28,7 @@ import (
 	"github.com/stmcginnis/gofish/schemas"
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
 // PXE setup related variables:
@@ -216,12 +218,7 @@ func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operato
 
 			// Handle finalizers based on CleanupOnDeletion
 			// This finalizer propagates the deletion of the app to the resources it manages
-			finalizer := "resources-finalizer.argocd.argoproj.io"
-			if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion {
-				controllerutil.AddFinalizer(app, finalizer)
-			} else {
-				controllerutil.RemoveFinalizer(app, finalizer)
-			}
+			argocd.SetResourcesFinalizer(app, cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion)
 
 			// Define and set Application Spec
 			spec := r.buildTalosManagerAppSpec(values)
@@ -235,7 +232,7 @@ func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operato
 
 		return nil
 	} else {
-		return fmt.Errorf("Failed to reconcile talos-manager Application: missing TalosManagerConfiguration")
+		return errors.New("talos-manager configuration is missing (spec.talosManagerConfiguration)")
 	}
 }
 
@@ -244,11 +241,7 @@ func (r *Reconciler) initTalosManagerApp(name string) *unstructured.Unstructured
 	app := &unstructured.Unstructured{}
 	app.SetName(name)
 	app.SetNamespace(r.OperatorNamespace)
-	app.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "Application",
-	})
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
 	return app
 }
@@ -334,8 +327,6 @@ func (r *Reconciler) injectLinkAliases(config *TalosManagerConfigurationSpec) er
 
 // pxeSetup configures IPMI of servers for PXE boot and reboots them to PXE
 func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurationSpec, cluster *operatorv1alpha1.Cluster) error {
-	log := logf.FromContext(ctx)
-
 	// Lists nodes that have already been set up:
 	var doneList []string
 
@@ -397,82 +388,8 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 	for _, node := range config.Nodes {
 		// Skip node if PXE setup is not requested or if it is already set up:
 		if node.PxeSetup && !slices.Contains(doneList, node.Hostname) {
-			// Connect to Redfish endpoint:
-			c, err := gofish.Connect(gofish.ClientConfig{
-				Endpoint: fmt.Sprintf("https://%s", node.IpmiIpv4),
-				Username: node.IpmiUser,
-				Password: node.IpmiPassword,
-				Insecure: true,
-			})
-			if err != nil {
-				return err
-			}
-			defer c.Logout()
-
-			// Get the System and BIOS objects and manufacturer name:
-			systems, err := c.Service.Systems()
-			if err != nil {
-				return err
-			}
-			system := systems[0]
-			bios, err := system.Bios()
-			if err != nil {
-				return err
-			}
-			manufacturer := system.Manufacturer
-
-			// BIOS configuration for PXE:
-			if slices.Contains(PXESetupSupportedManufacturers, manufacturer) {
-				// Prepare patch for BIOS configuration:
-				var pxePatch schemas.SettingsAttributes
-				switch manufacturer {
-				case ManufacturerNames["DELL"]:
-					pxePatch = schemas.SettingsAttributes{
-						"BootMode":         "Uefi",
-						"PxeDev1EnDis":     "Enabled",
-						"PxeDev1Protocol":  "IPv4",
-						"PxeDev1Interface": node.PxeInterfaceName,
-					}
-				case ManufacturerNames["LENOVO"]:
-					pxePatch = schemas.SettingsAttributes{
-						"BootModes_SystemBootMode":            "UEFIMode",
-						"NetworkStackSettings_NetworkStack":   "Enable",
-						"NetworkStackSettings_IPv4PXESupport": "Enable",
-					}
-				}
-
-				// Adding VLAN setup to patch if required:
-				if node.Interface.UseVlan {
-					if manufacturer == ManufacturerNames["DELL"] {
-						pxePatch["PxeDev1VlanEnDis"] = "Enabled"
-						pxePatch["PxeDev1VlanId"] = config.ClusterNetwork.VlanId
-					} else {
-						log.Info(fmt.Sprintf("WARNING: Setting up PXE VLAN automatically is not supported on '%s' machines yet, it might need to be set up manually.", manufacturer))
-					}
-				}
-
-				// Apply patch:
-				if err := bios.UpdateBiosAttributesApplyAt(pxePatch, schemas.OnResetSettingsApplyTime); err != nil {
-					return err
-				}
-			} else {
-				log.Info(fmt.Sprintf("WARNING: Setting up PXE automatically is not supported on '%s' machines yet, it might need to be set up manually. Only next boot option will be set.", manufacturer))
-			}
-
-			// Set next boot option to PXE:
-			system.Boot.BootSourceOverrideEnabled = schemas.OnceBootSourceOverrideEnabled
-			system.Boot.BootSourceOverrideTarget = schemas.PxeBootSource
-			if err := system.SetBoot(&system.Boot); err != nil {
-				return err
-			}
-
-			// Reboot if already on, else power on:
-			resetType := schemas.ForceRestartResetType
-			if system.PowerState == schemas.OffPowerState {
-				resetType = schemas.OnResetType
-			}
-			if _, err := system.Reset(resetType); err != nil {
-				return err
+			if err := r.pxeSetupNode(ctx, config, node); err != nil {
+				return fmt.Errorf("PXE setup of node %s failed: %w", node.Hostname, err)
 			}
 
 			// Add this node to the "done" list:
@@ -493,6 +410,94 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 	return nil
 }
 
+// pxeSetupNode configures a single node's BIOS for PXE boot through its Redfish endpoint and
+// reboots it. The Redfish session is closed when the function returns.
+func (r *Reconciler) pxeSetupNode(ctx context.Context, config TalosManagerConfigurationSpec, node NodeSpec) error {
+	log := logf.FromContext(ctx)
+
+	// Connect to Redfish endpoint:
+	c, err := gofish.Connect(gofish.ClientConfig{
+		Endpoint: fmt.Sprintf("https://%s", node.IpmiIpv4),
+		Username: node.IpmiUser,
+		Password: node.IpmiPassword,
+		Insecure: r.RedfishInsecureSkipVerify,
+	})
+	if err != nil {
+		return err
+	}
+	defer c.Logout()
+
+	// Get the System and BIOS objects and manufacturer name:
+	systems, err := c.Service.Systems()
+	if err != nil {
+		return err
+	}
+	if len(systems) == 0 {
+		return fmt.Errorf("no system found on Redfish endpoint %s", node.IpmiIpv4)
+	}
+	system := systems[0]
+	bios, err := system.Bios()
+	if err != nil {
+		return err
+	}
+	manufacturer := system.Manufacturer
+
+	// BIOS configuration for PXE:
+	if slices.Contains(PXESetupSupportedManufacturers, manufacturer) {
+		// Prepare patch for BIOS configuration:
+		var pxePatch schemas.SettingsAttributes
+		switch manufacturer {
+		case ManufacturerNames["DELL"]:
+			pxePatch = schemas.SettingsAttributes{
+				"BootMode":         "Uefi",
+				"PxeDev1EnDis":     "Enabled",
+				"PxeDev1Protocol":  "IPv4",
+				"PxeDev1Interface": node.PxeInterfaceName,
+			}
+		case ManufacturerNames["LENOVO"]:
+			pxePatch = schemas.SettingsAttributes{
+				"BootModes_SystemBootMode":            "UEFIMode",
+				"NetworkStackSettings_NetworkStack":   "Enable",
+				"NetworkStackSettings_IPv4PXESupport": "Enable",
+			}
+		}
+
+		// Adding VLAN setup to patch if required:
+		if node.Interface.UseVlan {
+			if manufacturer == ManufacturerNames["DELL"] {
+				pxePatch["PxeDev1VlanEnDis"] = "Enabled"
+				pxePatch["PxeDev1VlanId"] = config.ClusterNetwork.VlanId
+			} else {
+				log.Info(fmt.Sprintf("WARNING: Setting up PXE VLAN automatically is not supported on '%s' machines yet, it might need to be set up manually.", manufacturer))
+			}
+		}
+
+		// Apply patch:
+		if err := bios.UpdateBiosAttributesApplyAt(pxePatch, schemas.OnResetSettingsApplyTime); err != nil {
+			return err
+		}
+	} else {
+		log.Info(fmt.Sprintf("WARNING: Setting up PXE automatically is not supported on '%s' machines yet, it might need to be set up manually. Only next boot option will be set.", manufacturer))
+	}
+
+	// Set next boot option to PXE:
+	system.Boot.BootSourceOverrideEnabled = schemas.OnceBootSourceOverrideEnabled
+	system.Boot.BootSourceOverrideTarget = schemas.PxeBootSource
+	if err := system.SetBoot(&system.Boot); err != nil {
+		return err
+	}
+
+	// Reboot if already on, else power on:
+	resetType := schemas.ForceRestartResetType
+	if system.PowerState == schemas.OffPowerState {
+		resetType = schemas.OnResetType
+	}
+	if _, err := system.Reset(resetType); err != nil {
+		return err
+	}
+	return nil
+}
+
 // generateConnectionSecret generates a connection secret for this cluster using the kubeconfig secret generated by talos-operator
 func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
@@ -506,10 +511,16 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 		if err := kyaml.Unmarshal(kubeconfigSecret.Data["kubeconfig"], &kubeconfig); err != nil {
 			return err
 		}
+		if len(kubeconfig.Clusters) == 0 || len(kubeconfig.Users) == 0 {
+			return fmt.Errorf("kubeconfig secret %s/%s must contain at least one cluster and one user", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
+		}
+		if len(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData) == 0 {
+			return fmt.Errorf("kubeconfig secret %s/%s has no certificate authority data", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
+		}
 
 		// Generate the connection secret:
 		if cluster.Spec.Connection.SecretRef == nil {
-			return fmt.Errorf("Missing connection secretRef")
+			return errors.New("connection secretRef is missing")
 		}
 		connSecretName := cluster.Spec.Connection.SecretRef.Name
 		connSecretNamespace := cluster.Spec.Connection.SecretRef.Namespace
@@ -530,7 +541,8 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 			data["caData"] = string(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData)
 			data["certData"] = string(kubeconfig.Users[0].User.ClientCertificateData)
 			data["keyData"] = string(kubeconfig.Users[0].User.ClientKeyData)
-			data["insecure"] = "true"
+			// Never carry over a previously generated insecure flag: TLS is verified against the CA.
+			delete(connSecret.Data, "insecure")
 			connSecret.StringData = data
 			return nil
 		})
@@ -539,7 +551,7 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 		}
 
 		log.Info("Successfully created cluster connection secret")
-	} else if errors.IsNotFound(err) {
+	} else if apierrors.IsNotFound(err) {
 		log.Info("talos-operator kubeconfig secret not found, cannot generate cluster connection secret yet")
 	} else {
 		log.Error(err, "Failed to create cluster connection secret")

@@ -94,12 +94,14 @@ func main() {
 	var gitopsRepoURL string
 	var gitopsPath string
 	var gitopsTargetRevision string
+	var allowInsecureClusterConnections bool
+	var redfishInsecureSkipVerify bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
+	flag.BoolVar(&enableLeaderElection, "leader-elect", true,
 		"Enable leader election for controller manager. "+
-			"Enabling this will ensure there is only one active controller manager.")
+			"Enabling this will ensure there is only one active controller manager. Use --leader-elect=false to disable it (single replica only).")
 	flag.BoolVar(&secureMetrics, "metrics-secure", true,
 		"If set, the metrics endpoint is served securely via HTTPS. Use --metrics-secure=false to use HTTP instead.")
 	flag.StringVar(&webhookCertPath, "webhook-cert-path", "", "The directory that contains the webhook certificate.")
@@ -140,16 +142,25 @@ func main() {
 	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"), "Default repository URL for project GitOps applications")
 	flag.StringVar(&gitopsPath, "gitops-path", cmp.Or(os.Getenv("GITOPS_PATH"), "."), "Default path for project GitOps applications")
 	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "HEAD"), "Default target revision for project GitOps applications")
+	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false, "Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the remote cluster. Not recommended.")
+	flag.BoolVar(&redfishInsecureSkipVerify, "redfish-insecure-skip-verify", false, "Skip TLS verification of Redfish (BMC) endpoints during PXE setup. Not recommended.")
+	// Production defaults: JSON logs, info level, stack traces on errors only.
+	// Use --zap-devel to switch to development mode.
 	opts := zap.Options{
-		Development: true,
+		Development: false,
 	}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
+	// The context is cancelled on SIGINT/SIGTERM and stops the manager and the background goroutines.
+	ctx := ctrl.SetupSignalHandler()
+
+	cfg := ctrl.GetConfigOrDie()
+
 	// Initialize Database connection
-	initDatabase(autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
+	initDatabase(ctx, cfg, autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -200,11 +211,6 @@ func main() {
 	// If the certificate is not specified, controller-runtime will automatically
 	// generate self-signed certificates for the metrics server. While convenient for development and testing,
 	// this setup is not recommended for production.
-	//
-	// TODO(user): If you enable certManager, uncomment the following lines:
-	// - [METRICS-WITH-CERTS] at config/default/kustomization.yaml to generate and use certificates
-	// managed by cert-manager for the metrics server.
-	// - [PROMETHEUS-WITH-CERTS] at config/prometheus/kustomization.yaml for TLS certification.
 	if len(metricsCertPath) > 0 {
 		setupLog.Info("Initializing metrics certificate watcher using provided certificates",
 			"metrics-cert-path", metricsCertPath, "metrics-cert-name", metricsCertName, "metrics-cert-key", metricsCertKey)
@@ -219,11 +225,10 @@ func main() {
 	// to look up the type's REST scope during manager construction). Skip the
 	// filter for now; a background goroutine polls for the CRDs and exits the
 	// process when they appear so Kubernetes restarts us with the filter applied.
-	cfg := ctrl.GetConfigOrDie()
 	argoCDCRDs := argoCDCRDsPresent(cfg)
 	if !argoCDCRDs {
 		setupLog.Info("ArgoCD CRDs not yet installed; starting without the ArgoCD Application cache filter. The operator will restart once the CRDs are available.")
-		go waitForArgoCDCRDsThenExit(cfg)
+		go waitForArgoCDCRDsThenExit(ctx, cfg)
 	}
 	cacheOpts, err := cacheOptions(operatorNamespace, argoCDCRDs)
 	if err != nil {
@@ -261,6 +266,9 @@ func main() {
 		TalosManagerChartVersion: talosManagerChartVersion,
 		DisableVersionValidation: disableVersionValidation,
 		ToolboxEnabled:           toolboxEnabled,
+
+		AllowInsecureClusterConnections: allowInsecureClusterConnections,
+		RedfishInsecureSkipVerify:       redfishInsecureSkipVerify,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Cluster")
 		os.Exit(1)
@@ -309,6 +317,10 @@ func main() {
 	// +kubebuilder:scaffold:builder
 
 	if !disableTelemetry {
+		if err := telemetry.ValidateEndpoint(telemetryEndpoint); err != nil {
+			setupLog.Error(err, "Invalid telemetry endpoint")
+			os.Exit(1)
+		}
 		runner := &telemetry.Runner{
 			Collector: &telemetry.Collector{
 				Client:          mgr.GetClient(),
@@ -337,7 +349,7 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
@@ -401,30 +413,35 @@ func argoCDCRDsPresent(cfg *rest.Config) bool {
 	return argocd.CheckCRDs(context.Background(), mapper) == nil
 }
 
-// initDatabase initializes the connection to the Superphenix Database.
-func initDatabase(autoDatabaseConnect bool, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName string) {
+// initDatabase connects to the Superphenix Database in the background, retrying every 30 seconds
+// until it succeeds or ctx is cancelled.
+func initDatabase(ctx context.Context, cfg *rest.Config, autoDatabaseConnect bool, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName string) {
 	if databaseHost == "" && !autoDatabaseConnect {
 		setupLog.Info("Superphenix Database connection parameters not provided; database-related features will be disabled")
 		return
 	}
 
 	setupLog.Info("Initializing Superphenix Database connection", "host", databaseHost, "port", databasePort, "database", databaseName, "autoConnect", autoDatabaseConnect)
+	const retryInterval = 30 * time.Second
+
 	go func() {
+		var k8sClient client.Client
 		for {
 			host, user, password, name, port := databaseHost, databaseUser, databasePassword, databaseName, databasePort
 			if autoDatabaseConnect {
-				config := ctrl.GetConfigOrDie()
-				k8sClient, err := client.New(config, client.Options{Scheme: scheme})
-				if err != nil {
-					setupLog.Error(err, "Failed to create Kubernetes client for Database auto-connect, retrying in 30s")
-					time.Sleep(30 * time.Second)
-					continue
+				var err error
+				if k8sClient == nil {
+					k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 				}
 				var secret corev1.Secret
-				err = k8sClient.Get(context.Background(), types.NamespacedName{Name: "postgres", Namespace: operatorNamespace}, &secret)
+				if err == nil {
+					err = k8sClient.Get(ctx, types.NamespacedName{Name: "postgres", Namespace: operatorNamespace}, &secret)
+				}
 				if err != nil {
-					setupLog.Error(err, "Failed to fetch 'postgres' secret, retrying in 30s", "namespace", operatorNamespace)
-					time.Sleep(30 * time.Second)
+					setupLog.Error(err, "Failed to read the 'postgres' secret for Database auto-connect, retrying", "namespace", operatorNamespace, "retryIn", retryInterval)
+					if !sleep(ctx, retryInterval) {
+						return
+					}
 					continue
 				}
 
@@ -436,28 +453,39 @@ func initDatabase(autoDatabaseConnect bool, operatorNamespace, databaseHost, dat
 			}
 
 			if err := db.InitDatabase(host, user, password, name, port); err != nil {
-				setupLog.Error(err, "Failed to initialize database connection, retrying in 30s")
-				time.Sleep(30 * time.Second)
+				setupLog.Error(err, "Failed to initialize database connection, retrying", "retryIn", retryInterval)
+				if !sleep(ctx, retryInterval) {
+					return
+				}
 				continue
 			}
 			setupLog.Info("Successfully connected to Superphenix Database")
-			break
+			return
 		}
 	}()
+}
+
+// sleep waits for d and reports false if ctx was cancelled first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // waitForArgoCDCRDsThenExit polls until the ArgoCD CRDs become available,
 // then exits so that Kubernetes restarts the pod with the ArgoCD Application
 // cache filter properly applied.
-func waitForArgoCDCRDsThenExit(cfg *rest.Config) {
+func waitForArgoCDCRDsThenExit(ctx context.Context, cfg *rest.Config) {
 	const pollInterval = 30 * time.Second
-	for {
-		time.Sleep(pollInterval)
+	for sleep(ctx, pollInterval) {
 		mapper, err := newRESTMapper(cfg)
 		if err != nil {
 			continue
 		}
-		if err := argocd.CheckCRDs(context.Background(), mapper); err == nil {
+		if err := argocd.CheckCRDs(ctx, mapper); err == nil {
 			setupLog.Info("ArgoCD CRDs are now available, exiting so the pod restarts with the Application cache filter applied")
 			os.Exit(0)
 		}

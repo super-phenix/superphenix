@@ -1,0 +1,27 @@
+# Allow-list: the build context is the repository root, send only what the operator image needs.
+*
+
+# Module definitions
+!go.work
+!go.work.sum
+!go.mod
+!go.sum
+!internal/superphenix-api/go.mod
+!internal/superphenix-api/go.sum
+!internal/superphenix-controller/go.mod
+!internal/superphenix-controller/go.sum
+!pkg/chi-helper/go.mod
+!pkg/chi-helper/go.sum
+!pkg/permify-wrapper/go.mod
+!pkg/permify-wrapper/go.sum
+
+# Sources
+!api/operator
+!cmd/superphenix-operator
+!internal/superphenix-operator
+!pkg/argocd
+!pkg/superphenix-id
+!pkg/utils
+
+# Tests are not needed to build the binary
+**/*_test.go
