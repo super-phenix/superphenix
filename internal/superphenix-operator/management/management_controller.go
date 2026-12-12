@@ -220,34 +220,34 @@ func (r *Reconciler) helm() HelmInstaller {
 }
 
 // buildApplication constructs a self-syncing ArgoCD Application manifest backed by a Helm chart.
-func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion string, vals map[string]interface{}) *unstructured.Unstructured {
+func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion string, vals map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{
-		Object: map[string]interface{}{
+		Object: map[string]any{
 			"apiVersion": "argoproj.io/v1alpha1",
 			"kind":       "Application",
-			"metadata": map[string]interface{}{
+			"metadata": map[string]any{
 				"name":      name,
 				"namespace": r.OperatorNamespace,
-				"labels": map[string]interface{}{
+				"labels": map[string]any{
 					version.ManagedLabel: "true",
 				},
 			},
-			"spec": map[string]interface{}{
+			"spec": map[string]any{
 				"project": "default",
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"repoURL":        repoURL,
 					"targetRevision": chartVersion,
 					"chart":          chartName,
-					"helm": map[string]interface{}{
+					"helm": map[string]any{
 						"valuesObject": vals,
 					},
 				},
-				"destination": map[string]interface{}{
+				"destination": map[string]any{
 					"name":      "in-cluster",
 					"namespace": r.OperatorNamespace,
 				},
-				"syncPolicy": map[string]interface{}{
-					"automated": map[string]interface{}{
+				"syncPolicy": map[string]any{
+					"automated": map[string]any{
 						"prune":    true,
 						"selfHeal": true,
 					},
@@ -258,7 +258,7 @@ func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion str
 }
 
 // buildArgoCDApplication constructs the ArgoCD Application manifest that configures ArgoCD to manage itself.
-func (r *Reconciler) buildArgoCDApplication(vals map[string]interface{}) *unstructured.Unstructured {
+func (r *Reconciler) buildArgoCDApplication(vals map[string]any) *unstructured.Unstructured {
 	return r.buildApplication(ArgoCDApp, r.ArgoCDChartURL, argoCDChartName, r.ArgoCDChartVersion, vals)
 }
 
@@ -312,7 +312,7 @@ func (r *Reconciler) ensureArgoCDSelfManaged(ctx context.Context) error {
 
 // loadYAMLFileValues reads the YAML file at path and unmarshals it into a map.
 // Returns (nil, false, nil) when the file does not exist.
-func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
+func loadYAMLFileValues(path string) (map[string]any, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -321,7 +321,7 @@ func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
 		return nil, false, fmt.Errorf("failed to read file %s: %w", path, err)
 	}
 
-	vals := make(map[string]interface{})
+	vals := make(map[string]any)
 	if err := yaml.Unmarshal(data, &vals); err != nil {
 		return nil, false, fmt.Errorf("failed to unmarshal YAML from %s: %w", path, err)
 	}
@@ -330,7 +330,7 @@ func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
 }
 
 // loadConfigMapValuesFrom fetches the specified ConfigMap and deep-merges the given key into dst.
-func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key string, dst map[string]interface{}) error {
+func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key string, dst map[string]any) error {
 	log := logf.FromContext(ctx)
 
 	cm := &corev1.ConfigMap{}
@@ -353,7 +353,7 @@ func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key stri
 		return nil
 	}
 
-	cmVals := make(map[string]interface{})
+	cmVals := make(map[string]any)
 	if err := yaml.Unmarshal([]byte(data), &cmVals); err != nil {
 		return fmt.Errorf("failed to unmarshal YAML from ConfigMap key %q: %w", key, err)
 	}
@@ -363,15 +363,15 @@ func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key stri
 }
 
 // mergeArgoCDValues builds the final Helm values for the ArgoCD chart.
-func (r *Reconciler) mergeArgoCDValues(ctx context.Context) (map[string]interface{}, error) {
+func (r *Reconciler) mergeArgoCDValues(ctx context.Context) (map[string]any, error) {
 	return r.mergeValues(ctx, r.ArgoCDDefaultConfig, r.ArgoCDHAConfig, ConfigMapKeyArgoCD)
 }
 
 // mergeValues builds a Helm values map by layering, in order:
 // base file defaults, HA overrides (when enabled), then the user overrides from the given ConfigMap key.
-func (r *Reconciler) mergeValues(ctx context.Context, defaultConfig, haConfig, configMapKey string) (map[string]interface{}, error) {
+func (r *Reconciler) mergeValues(ctx context.Context, defaultConfig, haConfig, configMapKey string) (map[string]any, error) {
 	log := logf.FromContext(ctx)
-	merged := make(map[string]interface{})
+	merged := make(map[string]any)
 
 	if defaultConfig != "" {
 		vals, found, err := loadYAMLFileValues(defaultConfig)

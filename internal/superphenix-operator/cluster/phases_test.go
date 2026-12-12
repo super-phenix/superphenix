@@ -176,9 +176,9 @@ func TestRecordClusterMetrics(t *testing.T) {
 	meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{Type: operatorv1alpha1.ConditionTypeReachable, Status: metav1.ConditionTrue, Reason: "x"})
 
 	finished := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	app := &unstructured.Unstructured{Object: map[string]interface{}{
-		"status": map[string]interface{}{
-			"operationState": map[string]interface{}{"finishedAt": finished.Format(time.RFC3339)},
+	app := &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{
+			"operationState": map[string]any{"finishedAt": finished.Format(time.RFC3339)},
 		},
 	}}
 

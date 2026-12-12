@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/super-phenix/superphenix/pkg/argocd"
 	"strings"
 	"time"
+
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"gopkg.in/yaml.v3"
@@ -200,7 +201,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 func (r *Reconciler) reconcileFinalizers(ctx context.Context, proj *operatorv1alpha1.Project) (bool, ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if !proj.ObjectMeta.DeletionTimestamp.IsZero() {
+	if !proj.DeletionTimestamp.IsZero() {
 		if !controllerutil.ContainsFinalizer(proj, FinalizerName) {
 			return true, ctrl.Result{}, nil
 		}
@@ -260,10 +261,11 @@ func (r *Reconciler) cleanupGitOps(ctx context.Context, proj *operatorv1alpha1.P
 					fmt.Sprintf("Failed to delete ArgoCD Application %s: %v", appKey, err), err
 			}
 		}
-		message := fmt.Sprintf("Waiting for ArgoCD Application %s to be deleted", appKey)
+		var message strings.Builder
+		fmt.Fprintf(&message, "Waiting for ArgoCD Application %s to be deleted", appKey)
 		for _, cond := range app.Status.Conditions {
 			if cond.Type == argov1alpha1.ApplicationConditionDeletionError {
-				message += ": " + cond.Message
+				message.WriteString(": " + cond.Message)
 			}
 		}
 		// Keep the repository Secret around (recreating it if lost) until the Application is gone.
@@ -272,7 +274,7 @@ func (r *Reconciler) cleanupGitOps(ctx context.Context, proj *operatorv1alpha1.P
 				return operatorv1alpha1.ReasonRepositorySecretReconcileFailed, err.Error(), err
 			}
 		}
-		return operatorv1alpha1.ReasonWaitingForApplication, message, nil
+		return operatorv1alpha1.ReasonWaitingForApplication, message.String(), nil
 	} else if !apierrors.IsNotFound(err) {
 		return operatorv1alpha1.ReasonApplicationDeletionFailed,
 			fmt.Sprintf("Failed to get ArgoCD Application %s: %v", appKey, err), err
@@ -718,7 +720,7 @@ func (r *Reconciler) buildHelmValues(proj *operatorv1alpha1.Project, org *operat
 	}
 
 	// Collect AZ details
-	var azs []azValue
+	azs := make([]azValue, 0, len(proj.Status.AvailableZones))
 	for _, az := range proj.Status.AvailableZones {
 		azs = append(azs, azValue{
 			Name:    az.Name,

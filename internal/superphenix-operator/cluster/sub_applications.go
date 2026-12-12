@@ -3,8 +3,9 @@ package cluster
 import (
 	"context"
 	"fmt"
-	"github.com/super-phenix/superphenix/pkg/argocd"
 	"time"
+
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -147,8 +148,8 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 // patch does not bump the generation.
 func (r *Reconciler) triggerApplicationSync(ctx context.Context, app *unstructured.Unstructured) error {
 	patch := client.MergeFrom(app.DeepCopy())
-	if err := unstructured.SetNestedMap(app.Object, map[string]interface{}{
-		"sync": map[string]interface{}{},
+	if err := unstructured.SetNestedMap(app.Object, map[string]any{
+		"sync": map[string]any{},
 	}, "operation"); err != nil {
 		return fmt.Errorf("failed to build sync operation for Application %s: %w", app.GetName(), err)
 	}

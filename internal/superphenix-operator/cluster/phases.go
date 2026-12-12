@@ -16,6 +16,9 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
+// inClusterDestination is the name ArgoCD gives the cluster it runs in.
+const inClusterDestination = "in-cluster"
+
 // phase identifies one stage of the Cluster reconciliation. It is also the "phase" label of the
 // superphenix_operator_cluster_phase_duration_seconds metric.
 type phase string

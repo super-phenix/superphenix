@@ -63,7 +63,7 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 
 	if cluster.Spec.Connection == nil {
 		err := fmt.Errorf("%w: connection configuration is missing", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 
@@ -71,7 +71,7 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 		log.Info("Using local connection mode")
 		config, err := ctrl.GetConfig()
 		if err != nil {
-			r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionFailed, err.Error())
+			r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionFailed, err.Error())
 			return nil, err
 		}
 		return config, nil
@@ -80,12 +80,12 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 	// For remote mode, we need URL and SecretRef
 	if cluster.Spec.Connection.URL == "" {
 		err := fmt.Errorf("%w: connection URL must be provided in Remote mode", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 	if cluster.Spec.Connection.SecretRef == nil {
 		err := fmt.Errorf("%w: secret reference must be provided in Remote mode", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 
@@ -103,7 +103,7 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 		if apierrors.IsNotFound(err) {
 			reason = operatorv1alpha1.ReasonSecretNotFound
 		}
-		r.setReachableCondition(cluster, metav1.ConditionFalse, reason, err.Error())
+		r.setUnreachable(cluster, reason, err.Error())
 		return nil, err
 	}
 
@@ -116,16 +116,17 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 		if errors.Is(err, errInvalidSecret) {
 			reason = operatorv1alpha1.ReasonInvalidSecret
 		}
-		r.setReachableCondition(cluster, metav1.ConditionFalse, reason, err.Error())
+		r.setUnreachable(cluster, reason, err.Error())
 		return nil, err
 	}
 	return config, nil
 }
 
-func (r *Reconciler) setReachableCondition(cluster *operatorv1alpha1.Cluster, status metav1.ConditionStatus, reason, message string) {
+// setUnreachable sets the Reachable condition to False.
+func (r *Reconciler) setUnreachable(cluster *operatorv1alpha1.Cluster, reason, message string) {
 	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
 		Type:               operatorv1alpha1.ConditionTypeReachable,
-		Status:             status,
+		Status:             metav1.ConditionFalse,
 		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: cluster.Generation,
@@ -160,7 +161,7 @@ func (r *Reconciler) buildRESTConfig(url string, secret *corev1.Secret) (*rest.C
 	}
 
 	if !connData.insecure {
-		config.TLSClientConfig.CAData = connData.caData
+		config.CAData = connData.caData
 	}
 
 	return config, nil

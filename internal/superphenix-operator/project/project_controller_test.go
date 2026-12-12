@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -434,26 +435,26 @@ func TestBuildHelmValuesDoesNotContainRepositoryCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var helmValues map[string]interface{}
+	var helmValues map[string]any
 	if err := yaml.Unmarshal([]byte(values), &helmValues); err != nil {
 		t.Fatalf("unmarshal Helm values: %v", err)
 	}
-	projectValues, ok := helmValues["project"].(map[string]interface{})
+	projectValues, ok := helmValues["project"].(map[string]any)
 	if !ok {
 		t.Fatalf("project Helm values missing: %s", values)
 	}
-	gitops, ok := projectValues["gitops"].(map[string]interface{})
+	gitops, ok := projectValues["gitops"].(map[string]any)
 	if !ok {
 		t.Fatalf("project GitOps values missing: %s", values)
 	}
-	valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+	valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 	if !ok {
 		t.Fatalf("values location missing: %s", values)
 	}
 	if got := valuesLocation["repoURL"]; got != "https://example.test/values.git" {
 		t.Errorf("repoURL = %v, want values repository URL", got)
 	}
-	credentials, ok := valuesLocation["credentials"].(map[string]interface{})
+	credentials, ok := valuesLocation["credentials"].(map[string]any)
 	if !ok {
 		t.Fatalf("credentials missing or malformed: %s", values)
 	}
@@ -466,12 +467,7 @@ func TestBuildHelmValuesDoesNotContainRepositoryCredentials(t *testing.T) {
 }
 
 func containsFinalizer(finalizers []string, name string) bool {
-	for _, finalizer := range finalizers {
-		if finalizer == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(finalizers, name)
 }
 
 func storedCondition(t *testing.T, r *Reconciler, project *operatorv1alpha1.Project, condType string) *metav1.Condition {
@@ -618,11 +614,11 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 		t.Fatalf("build Helm values: %v", err)
 	}
 
-	var values map[string]interface{}
+	var values map[string]any
 	if err := yaml.Unmarshal([]byte(valuesYAML), &values); err != nil {
 		t.Fatalf("unmarshal Helm values: %v", err)
 	}
-	projectValues, ok := values["project"].(map[string]interface{})
+	projectValues, ok := values["project"].(map[string]any)
 	if !ok {
 		t.Fatalf("project Helm values missing: %s", valuesYAML)
 	}
@@ -632,11 +628,11 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if got := projectValues["name"]; got != "project" {
 		t.Errorf("project name = %v, want project", got)
 	}
-	gitops, ok := projectValues["gitops"].(map[string]interface{})
+	gitops, ok := projectValues["gitops"].(map[string]any)
 	if !ok {
 		t.Fatalf("project GitOps values missing: %s", valuesYAML)
 	}
-	valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+	valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 	if !ok {
 		t.Fatalf("values location missing: %s", valuesYAML)
 	}
@@ -649,7 +645,7 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if _, found := valuesLocation["path"]; found {
 		t.Errorf("legacy values repository path must not be forwarded: %s", valuesYAML)
 	}
-	credentials, ok := valuesLocation["credentials"].(map[string]interface{})
+	credentials, ok := valuesLocation["credentials"].(map[string]any)
 	if !ok {
 		t.Fatalf("credentials missing or malformed: %s", valuesYAML)
 	}
@@ -659,7 +655,7 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if got := credentials["password"]; got != "git-password" {
 		t.Errorf("credentials.password = %v, want git-password", got)
 	}
-	organization, ok := values["organization"].(map[string]interface{})
+	organization, ok := values["organization"].(map[string]any)
 	if !ok {
 		t.Fatalf("organization Helm values missing: %s", valuesYAML)
 	}
@@ -697,11 +693,11 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 				t.Fatalf("build Helm values: %v", err)
 			}
 
-			var values map[string]interface{}
+			var values map[string]any
 			if err := yaml.Unmarshal([]byte(valuesYAML), &values); err != nil {
 				t.Fatalf("unmarshal Helm values: %v", err)
 			}
-			projectValues, ok := values["project"].(map[string]interface{})
+			projectValues, ok := values["project"].(map[string]any)
 			if !ok {
 				t.Fatalf("project Helm values missing: %s", valuesYAML)
 			}
@@ -711,11 +707,11 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 			if got := projectValues["name"]; got != "project" {
 				t.Errorf("project name = %v, want project", got)
 			}
-			gitops, ok := projectValues["gitops"].(map[string]interface{})
+			gitops, ok := projectValues["gitops"].(map[string]any)
 			if !ok {
 				t.Fatalf("project GitOps values missing: %s", valuesYAML)
 			}
-			valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+			valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 			if !ok {
 				t.Fatalf("values location missing: %s", valuesYAML)
 			}
@@ -725,7 +721,7 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 			if got := valuesLocation["targetRevision"]; got != "" {
 				t.Errorf("targetRevision = %v, want empty", got)
 			}
-			if _, ok := valuesLocation["credentials"].(map[string]interface{}); !ok {
+			if _, ok := valuesLocation["credentials"].(map[string]any); !ok {
 				t.Errorf("empty credentials missing or malformed: %#v", valuesLocation["credentials"])
 			}
 		})
@@ -739,20 +735,20 @@ func TestSfsGitopsApplicationsDoNotSetValuesRepositoryPath(t *testing.T) {
 	}
 
 	values := chartutil.Values{
-		"global": map[string]interface{}{
-			"organization": map[string]interface{}{
+		"global": map[string]any{
+			"organization": map[string]any{
 				"organizationID": "organization-id",
 				"name":           "organization",
 			},
-			"project": map[string]interface{}{
+			"project": map[string]any{
 				"projectID": "project-id",
 				"name":      "project",
-				"availabilityZones": []interface{}{map[string]interface{}{
+				"availabilityZones": []any{map[string]any{
 					"name":    "fr01-agc01",
 					"cluster": "cluster-1",
 				}},
-				"gitops": map[string]interface{}{
-					"valuesLocation": map[string]interface{}{
+				"gitops": map[string]any{
+					"valuesLocation": map[string]any{
 						"repoURL":        "https://example.com/values.git",
 						"path":           "./untrusted",
 						"targetRevision": "production",
@@ -760,15 +756,15 @@ func TestSfsGitopsApplicationsDoNotSetValuesRepositoryPath(t *testing.T) {
 				},
 			},
 		},
-		"kubernetes": map[string]interface{}{
-			"cluster-1": map[string]interface{}{
+		"kubernetes": map[string]any{
+			"cluster-1": map[string]any{
 				"location":    "fr01-agc01",
 				"name":        "cluster-1",
 				"kubeVersion": "1.35.0",
 			},
 		},
-		"backups": map[string]interface{}{
-			"backup-1": map[string]interface{}{
+		"backups": map[string]any{
+			"backup-1": map[string]any{
 				"location": "fr01-agc01",
 				"name":     "backup-1",
 			},
@@ -807,7 +803,7 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 	decoder := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(rendered), 4096)
 	applicationCount := 0
 	for {
-		application := map[string]interface{}{}
+		application := map[string]any{}
 		err := decoder.Decode(&application)
 		if errors.Is(err, io.EOF) {
 			break
@@ -825,7 +821,7 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 			t.Fatalf("Application sources = %v, found = %t, error = %v; want at least one source", sources, found, err)
 		}
 		for _, source := range sources {
-			sourceMap, ok := source.(map[string]interface{})
+			sourceMap, ok := source.(map[string]any)
 			if !ok {
 				t.Fatalf("source has unexpected type %T", source)
 			}

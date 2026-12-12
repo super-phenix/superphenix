@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -61,14 +62,14 @@ func (r *Reconciler) setAppProjectOwnership(cluster *operatorv1alpha1.Cluster, p
 	return controllerutil.SetControllerReference(cluster, project, r.Scheme)
 }
 
-func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[string]interface{} {
+func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[string]any {
 	destName := cluster.Name
 	if cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal {
-		destName = "in-cluster"
+		destName = inClusterDestination
 	}
 
-	destinations := []interface{}{
-		map[string]interface{}{
+	destinations := []any{
+		map[string]any{
 			"namespace": "*",
 			"name":      destName,
 		},
@@ -76,25 +77,25 @@ func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[
 
 	// Also add the in-cluster destination for the root application (on the management cluster)
 	// if it's not already there.
-	if destName != "in-cluster" {
-		destinations = append(destinations, map[string]interface{}{
+	if destName != inClusterDestination {
+		destinations = append(destinations, map[string]any{
 			"namespace": r.OperatorNamespace,
-			"name":      "in-cluster",
+			"name":      inClusterDestination,
 		})
 	}
 
-	spec := map[string]interface{}{
+	spec := map[string]any{
 		"description":  "Project for cluster " + cluster.Name,
-		"sourceRepos":  []interface{}{"*"},
+		"sourceRepos":  []any{"*"},
 		"destinations": destinations,
-		"clusterResourceWhitelist": []interface{}{
-			map[string]interface{}{
+		"clusterResourceWhitelist": []any{
+			map[string]any{
 				"group": "*",
 				"kind":  "*",
 			},
 		},
-		"namespaceResourceWhitelist": []interface{}{
-			map[string]interface{}{
+		"namespaceResourceWhitelist": []any{
+			map[string]any{
 				"group": "*",
 				"kind":  "*",
 			},
@@ -102,15 +103,15 @@ func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[
 	}
 
 	if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Pause {
-		spec["syncWindows"] = []interface{}{
-			map[string]interface{}{
+		spec["syncWindows"] = []any{
+			map[string]any{
 				"kind":         "deny",
 				"schedule":     "0 0 * * *", // We use a dummy schedule as we want it to be always active
 				"duration":     "24h",       // Cover the whole day
 				"manualSync":   false,
-				"applications": []interface{}{"*"},
-				"clusters":     []interface{}{destName, "in-cluster"},
-				"namespaces":   []interface{}{"*"},
+				"applications": []any{"*"},
+				"clusters":     []any{destName, inClusterDestination},
+				"namespaces":   []any{"*"},
 			},
 		}
 	}

@@ -30,7 +30,7 @@ type connectionData struct {
 	serverName      string
 	insecureDenied  bool // the Secret asked for insecure=true but the operator does not allow it
 	hasAuth         bool
-	tlsClientConfig map[string]interface{}
+	tlsClientConfig map[string]any
 }
 
 // reconcileArgoCDSecret ensures the secret used by ArgoCD to connect to the clusters is up to date
@@ -99,7 +99,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 		}
 
 		// Build ArgoCD cluster config
-		config := map[string]interface{}{}
+		config := map[string]any{}
 		if connData.bearerToken != "" {
 			config["bearerToken"] = connData.bearerToken
 		}
@@ -139,7 +139,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 
 func (r *Reconciler) extractConnectionData(secret *corev1.Secret) *connectionData {
 	data := &connectionData{
-		tlsClientConfig: make(map[string]interface{}),
+		tlsClientConfig: make(map[string]any),
 	}
 
 	// Helper to get data from either Data or StringData

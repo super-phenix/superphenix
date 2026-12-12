@@ -3,6 +3,7 @@ package version
 import (
 	"context"
 	"fmt"
+
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"github.com/Masterminds/semver/v3"
@@ -30,6 +31,9 @@ var (
 	RootApplicationLabel = "operator.superphenix.net/root"
 )
 
+// DevVersion is the version of development builds. It is never subject to version checks.
+const DevVersion = "0.0.0"
+
 var (
 	// MinOperatorVersion is the minimum version the operator must be in before upgrade.
 	MinOperatorVersion = "0.0.0"
@@ -51,7 +55,7 @@ var (
 // 2. Skip check if target version is "0.0.0" (usually representing 'latest' or 'dev').
 // 3. Verify that the current version satisfies the minimum version requirement (MinOperatorVersion).
 func IsOperatorUpgradeSupported(current, target string) error {
-	if current == "" || current == "0.0.0" || target == "0.0.0" {
+	if current == "" || current == DevVersion || target == DevVersion {
 		return nil
 	}
 
@@ -78,7 +82,7 @@ func IsClusterUpgradeSupported(current, target string) error {
 		return nil
 	}
 
-	if current == "0.0.0" || target == "0.0.0" {
+	if current == DevVersion || target == DevVersion {
 		return nil
 	}
 
@@ -115,7 +119,7 @@ func IsDowngrade(current, target string) (bool, error) {
 	if current == "" || target == "" || current == target {
 		return false, nil
 	}
-	if current == "0.0.0" || target == "0.0.0" {
+	if current == DevVersion || target == DevVersion {
 		return false, nil
 	}
 
@@ -137,7 +141,7 @@ func IsDowngrade(current, target string) (bool, error) {
 // 2. Skip check if management version/cluster version is "0.0.0".
 // 3. Verify that the cluster version is within the supported range [MinClusterVersion, MaxClusterVersion[.
 func IsClusterCompatibleWithOperator(clusterVersion, managementVersion string) error {
-	if managementVersion == "" || managementVersion == "0.0.0" || clusterVersion == "" || clusterVersion == "0.0.0" {
+	if managementVersion == "" || managementVersion == DevVersion || clusterVersion == "" || clusterVersion == DevVersion {
 		return nil
 	}
 

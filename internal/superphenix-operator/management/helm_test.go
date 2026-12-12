@@ -81,18 +81,18 @@ var _ = Describe("Management Controller Helm installation", func() {
 	}
 
 	createArgoCDApplication := func(namespace string) {
-		app := &unstructured.Unstructured{Object: map[string]interface{}{
+		app := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "argoproj.io/v1alpha1",
 			"kind":       "Application",
-			"metadata":   map[string]interface{}{"name": ArgoCDApp, "namespace": namespace},
-			"spec": map[string]interface{}{
+			"metadata":   map[string]any{"name": ArgoCDApp, "namespace": namespace},
+			"spec": map[string]any{
 				"project": "default",
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"repoURL":        "https://argoproj.github.io/argo-helm",
 					"targetRevision": "7.7.12",
 					"chart":          "argo-cd",
 				},
-				"destination": map[string]interface{}{"name": "in-cluster", "namespace": namespace},
+				"destination": map[string]any{"name": "in-cluster", "namespace": namespace},
 			},
 		}}
 		Expect(k8sClient.Create(ctx, app)).To(Succeed())
@@ -227,8 +227,8 @@ var _ = Describe("Management Controller Helm installation", func() {
 		want, err := r.mergeArgoCDValues(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.Values).To(Equal(want))
-		Expect(req.Values).To(HaveKeyWithValue("server", map[string]interface{}{
-			"service":  map[string]interface{}{"type": "LoadBalancer"},
+		Expect(req.Values).To(HaveKeyWithValue("server", map[string]any{
+			"service":  map[string]any{"type": "LoadBalancer"},
 			"replicas": float64(1),
 		}))
 	})

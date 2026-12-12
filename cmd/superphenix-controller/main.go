@@ -43,7 +43,7 @@ func loadConfig() {
 		if errors.Is(err, config.FileNotFound) {
 			l.Print("Config file not found, falling back to environment variables and defaults")
 		} else {
-			l.Fatalf("An error occured while loading config file: %v", err)
+			l.Fatalf("An error occurred while loading config file: %v", err)
 		}
 	}
 }
@@ -51,7 +51,8 @@ func loadConfig() {
 func startLogging() {
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
 	if config.Global.Logging.Pretty {
-		log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339}).With().Timestamp().Caller().Logger()
+		console := zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339}
+		log.Logger = zerolog.New(console).With().Timestamp().Caller().Logger()
 	} else {
 		log.Logger = log.Logger.With().Timestamp().Caller().Logger()
 	}

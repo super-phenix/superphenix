@@ -86,12 +86,7 @@ func main() {
 	var telemetryEndpoint string
 	var disableVersionValidation bool
 	var installWithoutCNI bool
-	var databaseHost string
-	var databasePort string
-	var databaseUser string
-	var databasePassword string
-	var databaseName string
-	var autoDatabaseConnect bool
+	var dbCfg databaseConfig
 	var toolboxEnabled bool
 	var gitopsRepoURL string
 	var gitopsPath string
@@ -104,7 +99,8 @@ func main() {
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", true,
 		"Enable leader election for controller manager. "+
-			"Enabling this will ensure there is only one active controller manager. Use --leader-elect=false to disable it (single replica only).")
+			"Enabling this will ensure there is only one active controller manager. "+
+			"Use --leader-elect=false to disable it (single replica only).")
 	flag.BoolVar(&secureMetrics, "metrics-secure", true,
 		"If set, the metrics endpoint is served securely via HTTPS. Use --metrics-secure=false to use HTTP instead.")
 	flag.StringVar(&webhookCertPath, "webhook-cert-path", "", "The directory that contains the webhook certificate.")
@@ -116,38 +112,70 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
-	flag.StringVar(&argocdChartURL, "argocd-chart-url", "https://argoproj.github.io/argo-helm", "The URL of the ArgoCD chart repository")
+	flag.StringVar(&argocdChartURL, "argocd-chart-url", "https://argoproj.github.io/argo-helm",
+		"The URL of the ArgoCD chart repository")
 	flag.StringVar(&argocdChartVersion, "argocd-chart-version", "10.18.0", "The version of the ArgoCD chart")
-	flag.StringVar(&valuesConfigMapName, "values-configmap-name", "superphenix-mgmt-values", "The name of the general management ConfigMap holding Helm values for each component under dedicated sub-keys")
-	flag.StringVar(&clustersConfigMapName, "clusters-configmap-name", "superphenix-clusters-config", "The name of the ConfigMap where all clusters will append their configuration")
-	flag.StringVar(&argocdDefaultConfig, "argocd-default-config", "/etc/superphenix/argocd/default/values.yaml", "Path to the default ArgoCD configuration file")
-	flag.StringVar(&argocdHAConfig, "argocd-ha-config", "/etc/superphenix/argocd/ha/values.yaml", "Path to the HA ArgoCD configuration file")
+	flag.StringVar(&valuesConfigMapName, "values-configmap-name", "superphenix-mgmt-values",
+		"The name of the general management ConfigMap holding Helm values for each component under "+
+			"dedicated sub-keys")
+	flag.StringVar(&clustersConfigMapName, "clusters-configmap-name", "superphenix-clusters-config",
+		"The name of the ConfigMap where all clusters will append their configuration")
+	flag.StringVar(&argocdDefaultConfig, "argocd-default-config", "/etc/superphenix/argocd/default/values.yaml",
+		"Path to the default ArgoCD configuration file")
+	flag.StringVar(&argocdHAConfig, "argocd-ha-config", "/etc/superphenix/argocd/ha/values.yaml",
+		"Path to the HA ArgoCD configuration file")
 	flag.BoolVar(&haEnabled, "ha-enabled", false, "Whether to enable HA for ArgoCD")
-	flag.StringVar(&systemChartURL, "system-chart-url", "oci://ghcr.io/super-phenix/charts", "The URL of the Superphenix system chart repository")
-	flag.StringVar(&systemChartName, "system-chart-name", "superphenix-system", "The name of the Superphenix system chart")
+	flag.StringVar(&systemChartURL, "system-chart-url", "oci://ghcr.io/super-phenix/charts",
+		"The URL of the Superphenix system chart repository")
+	flag.StringVar(&systemChartName, "system-chart-name", "superphenix-system",
+		"The name of the Superphenix system chart")
 	flag.StringVar(&systemChartVersion, "system-chart-version", "0.0.0", "The version of the Superphenix system chart")
-	flag.DurationVar(&syncPeriod, "sync-period", 5*time.Minute, "The interval at which to periodically resync sub-applications")
-	flag.DurationVar(&syncTimeout, "sync-timeout", 15*time.Minute, "The duration after which an in-progress sub-application sync is considered stuck, aborted, and restarted")
-	flag.StringVar(&talosManagerChartURL, "talos-manager-chart-url", "ghcr.io/super-phenix/charts", "The repository URL for the talos-manager chart")
-	flag.StringVar(&talosManagerChartVersion, "talos-manager-chart-version", "0.1.0", "The version for the talos-manager chart")
-	flag.StringVar(&operatorNamespace, "operator-namespace", defaultOperatorNamespace(), "The namespace where the operator is deployed (defaults to $OPERATOR_NAMESPACE, then \"superphenix-system\")")
-	flag.BoolVar(&disableTelemetry, "disable-telemetry", false, "Disable sending anonymous telemetry to the Superphenix open-source project")
-	flag.StringVar(&telemetryEndpoint, "telemetry-endpoint", telemetry.DefaultEndpoint, "URL of the telemetry ingest endpoint")
-	flag.BoolVar(&disableVersionValidation, "disable-version-validation", false, "Disable validation of versions entirely")
-	flag.BoolVar(&installWithoutCNI, "install-without-cni", false, "Whether to install components without a CNI. Necessary when deploying the operator on a cluster without a CNI.")
-	flag.StringVar(&databaseHost, "database-host", os.Getenv("DATABASE_HOST"), "The host of the Superphenix Database")
-	flag.StringVar(&databasePort, "database-port", os.Getenv("DATABASE_PORT"), "The port of the Superphenix Database")
-	flag.StringVar(&databaseUser, "database-user", os.Getenv("DATABASE_USER"), "The user of the Superphenix Database")
-	flag.StringVar(&databasePassword, "database-password", os.Getenv("DATABASE_PASSWORD"), "The password of the Superphenix Database")
-	flag.StringVar(&databaseName, "database-name", os.Getenv("DATABASE_NAME"), "The name of the Superphenix Database")
-	flag.BoolVar(&autoDatabaseConnect, "auto-database-connect", false, "Whether to automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret")
-	flag.BoolVar(&toolboxEnabled, "toolbox-enabled", false, "Enable the toolbox deployment and reconcile kubeconfig secrets for all managed clusters")
-	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"), "Default repository URL for project GitOps applications")
-	flag.StringVar(&gitopsPath, "gitops-path", cmp.Or(os.Getenv("GITOPS_PATH"), "."), "Default path for project GitOps applications")
-	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "HEAD"), "Default target revision for project GitOps applications")
-	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false, "Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the remote cluster. Not recommended.")
-	flag.BoolVar(&redfishInsecureSkipVerify, "redfish-insecure-skip-verify", false, "Skip TLS verification of Redfish (BMC) endpoints during PXE setup. Not recommended.")
-	flag.BoolVar(&enableWebhooks, "enable-webhooks", false, "Serve the validating admission webhooks for Clusters and Projects. Requires --webhook-cert-path and a ValidatingWebhookConfiguration pointing at the operator.")
+	flag.DurationVar(&syncPeriod, "sync-period", 5*time.Minute,
+		"The interval at which to periodically resync sub-applications")
+	flag.DurationVar(&syncTimeout, "sync-timeout", 15*time.Minute,
+		"The duration after which an in-progress sub-application sync is considered stuck, aborted, and "+
+			"restarted")
+	flag.StringVar(&talosManagerChartURL, "talos-manager-chart-url", "ghcr.io/super-phenix/charts",
+		"The repository URL for the talos-manager chart")
+	flag.StringVar(&talosManagerChartVersion, "talos-manager-chart-version", "0.1.0",
+		"The version for the talos-manager chart")
+	flag.StringVar(&operatorNamespace, "operator-namespace", defaultOperatorNamespace(),
+		"The namespace where the operator is deployed (defaults to $OPERATOR_NAMESPACE, then "+
+			"\"superphenix-system\")")
+	flag.BoolVar(&disableTelemetry, "disable-telemetry", false,
+		"Disable sending anonymous telemetry to the Superphenix open-source project")
+	flag.StringVar(&telemetryEndpoint, "telemetry-endpoint", telemetry.DefaultEndpoint,
+		"URL of the telemetry ingest endpoint")
+	flag.BoolVar(&disableVersionValidation, "disable-version-validation", false,
+		"Disable validation of versions entirely")
+	flag.BoolVar(&installWithoutCNI, "install-without-cni", false,
+		"Whether to install components without a CNI. Necessary when deploying the operator on a cluster "+
+			"without a CNI.")
+	flag.StringVar(&dbCfg.Host, "database-host", os.Getenv("DATABASE_HOST"), "The host of the Superphenix Database")
+	flag.StringVar(&dbCfg.Port, "database-port", os.Getenv("DATABASE_PORT"), "The port of the Superphenix Database")
+	flag.StringVar(&dbCfg.User, "database-user", os.Getenv("DATABASE_USER"), "The user of the Superphenix Database")
+	flag.StringVar(&dbCfg.Password, "database-password", os.Getenv("DATABASE_PASSWORD"),
+		"The password of the Superphenix Database")
+	flag.StringVar(&dbCfg.Name, "database-name", os.Getenv("DATABASE_NAME"), "The name of the Superphenix Database")
+	flag.BoolVar(&dbCfg.AutoConnect, "auto-database-connect", false,
+		"Whether to automatically connect to the default deployed PostgreSQL by probing the 'postgres' "+
+			"secret")
+	flag.BoolVar(&toolboxEnabled, "toolbox-enabled", false,
+		"Enable the toolbox deployment and reconcile kubeconfig secrets for all managed clusters")
+	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"),
+		"Default repository URL for project GitOps applications")
+	flag.StringVar(&gitopsPath, "gitops-path", cmp.Or(os.Getenv("GITOPS_PATH"), "."),
+		"Default path for project GitOps applications")
+	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "HEAD"),
+		"Default target revision for project GitOps applications")
+	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false,
+		"Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the "+
+			"remote cluster. Not recommended.")
+	flag.BoolVar(&redfishInsecureSkipVerify, "redfish-insecure-skip-verify", false,
+		"Skip TLS verification of Redfish (BMC) endpoints during PXE setup. Not recommended.")
+	flag.BoolVar(&enableWebhooks, "enable-webhooks", false,
+		"Serve the validating admission webhooks for Clusters and Projects. Requires --webhook-cert-path "+
+			"and a ValidatingWebhookConfiguration pointing at the operator.")
 	// Production defaults: JSON logs, info level, stack traces on errors only.
 	// Use --zap-devel to switch to development mode.
 	opts := zap.Options{
@@ -166,8 +194,9 @@ func main() {
 	// Initialize Database connection. The controllers share the client, which reports itself
 	// as not connected until the background connection succeeds.
 	dbClient := &db.Client{}
-	initDatabase(ctx, cfg, dbClient, autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
-	if databaseHost != "" || autoDatabaseConnect {
+	dbCfg.Namespace = operatorNamespace
+	initDatabase(ctx, cfg, dbClient, dbCfg)
+	if dbCfg.enabled() {
 		if err := metrics.RegisterDatabaseConnected(dbClient.Connected); err != nil {
 			setupLog.Error(err, "Failed to register database metrics")
 			os.Exit(1)
@@ -239,7 +268,8 @@ func main() {
 	// process when they appear so Kubernetes restarts us with the filter applied.
 	argoCDCRDs := argoCDCRDsPresent(cfg)
 	if !argoCDCRDs {
-		setupLog.Info("ArgoCD CRDs not yet installed; starting without the ArgoCD Application cache filter. The operator will restart once the CRDs are available.")
+		setupLog.Info("ArgoCD CRDs not yet installed; starting without the ArgoCD Application cache filter. " +
+			"The operator will restart once the CRDs are available.")
 		go waitForArgoCDCRDsThenExit(ctx, cfg)
 	}
 	cacheOpts, err := cacheOptions(operatorNamespace, argoCDCRDs)
@@ -333,7 +363,8 @@ func main() {
 	// +kubebuilder:scaffold:builder
 
 	if enableWebhooks {
-		if err := webhooks.SetupWithManager(mgr, webhooks.Options{DisableVersionValidation: disableVersionValidation}); err != nil {
+		webhookOpts := webhooks.Options{DisableVersionValidation: disableVersionValidation}
+		if err := webhooks.SetupWithManager(mgr, webhookOpts); err != nil {
 			setupLog.Error(err, "Failed to set up webhooks")
 			os.Exit(1)
 		}
@@ -436,32 +467,47 @@ func argoCDCRDsPresent(cfg *rest.Config) bool {
 	return argocd.CheckCRDs(context.Background(), mapper) == nil
 }
 
+// databaseConfig holds the Superphenix Database connection flags.
+type databaseConfig struct {
+	Host, Port, User, Password, Name string
+	// AutoConnect reads the connection parameters from the 'postgres' Secret in Namespace.
+	AutoConnect bool
+	Namespace   string
+}
+
+// enabled reports whether a database connection was configured at all.
+func (c databaseConfig) enabled() bool {
+	return c.Host != "" || c.AutoConnect
+}
+
 // initDatabase connects to the Superphenix Database in the background, retrying every 30 seconds
 // until it succeeds or ctx is cancelled.
-func initDatabase(ctx context.Context, cfg *rest.Config, dbClient *db.Client, autoDatabaseConnect bool, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName string) {
-	if databaseHost == "" && !autoDatabaseConnect {
+func initDatabase(ctx context.Context, cfg *rest.Config, dbClient *db.Client, dbCfg databaseConfig) {
+	if !dbCfg.enabled() {
 		setupLog.Info("Superphenix Database connection parameters not provided; database-related features will be disabled")
 		return
 	}
 
-	setupLog.Info("Initializing Superphenix Database connection", "host", databaseHost, "port", databasePort, "database", databaseName, "autoConnect", autoDatabaseConnect)
+	setupLog.Info("Initializing Superphenix Database connection",
+		"host", dbCfg.Host, "port", dbCfg.Port, "database", dbCfg.Name, "autoConnect", dbCfg.AutoConnect)
 	const retryInterval = 30 * time.Second
 
 	go func() {
 		var k8sClient client.Client
 		for {
-			host, user, password, name, port := databaseHost, databaseUser, databasePassword, databaseName, databasePort
-			if autoDatabaseConnect {
+			host, user, password, name, port := dbCfg.Host, dbCfg.User, dbCfg.Password, dbCfg.Name, dbCfg.Port
+			if dbCfg.AutoConnect {
 				var err error
 				if k8sClient == nil {
 					k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 				}
 				var secret corev1.Secret
 				if err == nil {
-					err = k8sClient.Get(ctx, types.NamespacedName{Name: "postgres", Namespace: operatorNamespace}, &secret)
+					err = k8sClient.Get(ctx, types.NamespacedName{Name: "postgres", Namespace: dbCfg.Namespace}, &secret)
 				}
 				if err != nil {
-					setupLog.Error(err, "Failed to read the 'postgres' secret for Database auto-connect, retrying", "namespace", operatorNamespace, "retryIn", retryInterval)
+					setupLog.Error(err, "Failed to read the 'postgres' secret for Database auto-connect, retrying",
+						"namespace", dbCfg.Namespace, "retryIn", retryInterval)
 					if !sleep(ctx, retryInterval) {
 						return
 					}

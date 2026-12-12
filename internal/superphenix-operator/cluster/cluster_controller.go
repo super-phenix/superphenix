@@ -176,7 +176,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Examine DeletionTimestamp to determine if the cluster is under deletion
-	if !cluster.ObjectMeta.DeletionTimestamp.IsZero() {
+	if !cluster.DeletionTimestamp.IsZero() {
 		// The cluster is being deleted and the finalizer is present, so clean it up
 		if controllerutil.ContainsFinalizer(cluster, FinalizerName) {
 			if err := r.cleanupCluster(ctx, cluster); err != nil {

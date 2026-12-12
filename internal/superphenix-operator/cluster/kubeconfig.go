@@ -114,27 +114,27 @@ func mergeLocalClusterIntoConfig(cfg *clientcmdapi.Config, clusterName string) e
 		return fmt.Errorf("failed to get in-cluster REST config: %w", err)
 	}
 
-	caData := restConfig.TLSClientConfig.CAData
-	if len(caData) == 0 && restConfig.TLSClientConfig.CAFile != "" {
-		caData, err = os.ReadFile(restConfig.TLSClientConfig.CAFile)
+	caData := restConfig.CAData
+	if len(caData) == 0 && restConfig.CAFile != "" {
+		caData, err = os.ReadFile(restConfig.CAFile)
 		if err != nil {
-			return fmt.Errorf("failed to read CA file %s: %w", restConfig.TLSClientConfig.CAFile, err)
+			return fmt.Errorf("failed to read CA file %s: %w", restConfig.CAFile, err)
 		}
 	}
 
-	certData := restConfig.TLSClientConfig.CertData
-	if len(certData) == 0 && restConfig.TLSClientConfig.CertFile != "" {
-		certData, err = os.ReadFile(restConfig.TLSClientConfig.CertFile)
+	certData := restConfig.CertData
+	if len(certData) == 0 && restConfig.CertFile != "" {
+		certData, err = os.ReadFile(restConfig.CertFile)
 		if err != nil {
-			return fmt.Errorf("failed to read cert file %s: %w", restConfig.TLSClientConfig.CertFile, err)
+			return fmt.Errorf("failed to read cert file %s: %w", restConfig.CertFile, err)
 		}
 	}
 
-	keyData := restConfig.TLSClientConfig.KeyData
-	if len(keyData) == 0 && restConfig.TLSClientConfig.KeyFile != "" {
-		keyData, err = os.ReadFile(restConfig.TLSClientConfig.KeyFile)
+	keyData := restConfig.KeyData
+	if len(keyData) == 0 && restConfig.KeyFile != "" {
+		keyData, err = os.ReadFile(restConfig.KeyFile)
 		if err != nil {
-			return fmt.Errorf("failed to read key file %s: %w", restConfig.TLSClientConfig.KeyFile, err)
+			return fmt.Errorf("failed to read key file %s: %w", restConfig.KeyFile, err)
 		}
 	}
 
@@ -152,8 +152,8 @@ func mergeLocalClusterIntoConfig(cfg *clientcmdapi.Config, clusterName string) e
 		caData:      caData,
 		certData:    certData,
 		keyData:     keyData,
-		insecure:    restConfig.TLSClientConfig.Insecure,
-		serverName:  restConfig.TLSClientConfig.ServerName,
+		insecure:    restConfig.Insecure,
+		serverName:  restConfig.ServerName,
 		username:    restConfig.Username,
 		password:    restConfig.Password,
 	}

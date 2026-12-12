@@ -3,8 +3,9 @@ package cluster
 import (
 	"context"
 	"fmt"
-	"github.com/super-phenix/superphenix/pkg/argocd"
 	"maps"
+
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kjson "k8s.io/apimachinery/pkg/util/json"
@@ -88,7 +89,7 @@ func (r *Reconciler) setApplicationOwnership(cluster *operatorv1alpha1.Cluster, 
 }
 
 // buildApplicationSpec creates the specs of the cluster application.
-func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (map[string]interface{}, error) {
+func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (map[string]any, error) {
 	repoURL := r.SystemChartURL
 	if cluster.Spec.SystemLocation != nil && cluster.Spec.SystemLocation.RepoURL != "" {
 		repoURL = cluster.Spec.SystemLocation.RepoURL
@@ -109,21 +110,21 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 		enabled = !cluster.Spec.Lifecycle.Pause && !cluster.Spec.Lifecycle.Manual
 	}
 
-	syncPolicy := map[string]interface{}{
-		"automated": map[string]interface{}{
+	syncPolicy := map[string]any{
+		"automated": map[string]any{
 			"enabled":  enabled,
 			"prune":    true,
 			"selfHeal": true,
 		},
-		"syncOptions": []interface{}{
+		"syncOptions": []any{
 			"CreateNamespace=true",
 			"PrunePropagationPolicy=foreground",
 			"PruneLast=true",
 			"SkipDryRunOnMissingResource=true",
 		},
-		"retry": map[string]interface{}{
+		"retry": map[string]any{
 			"limit": int64(5),
-			"backoff": map[string]interface{}{
+			"backoff": map[string]any{
 				"duration":    "30s",
 				"factor":      int64(2),
 				"maxDuration": "3m",
@@ -136,18 +137,18 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 		return nil, err
 	}
 
-	return map[string]interface{}{
+	return map[string]any{
 		"project": cluster.Name,
-		"source": map[string]interface{}{
+		"source": map[string]any{
 			"repoURL":        repoURL,
 			"chart":          chartName,
 			"targetRevision": targetRevision,
-			"helm": map[string]interface{}{
+			"helm": map[string]any{
 				"valuesObject": values,
 			},
 		},
-		"destination": map[string]interface{}{
-			"name":      "in-cluster",
+		"destination": map[string]any{
+			"name":      inClusterDestination,
 			"namespace": r.OperatorNamespace,
 		},
 		"syncPolicy": syncPolicy,
@@ -155,31 +156,31 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 }
 
 // generateApplicationValues generates the values for the cluster application Helm chart.
-func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster) (map[string]interface{}, error) {
-	values := map[string]interface{}{}
+func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster) (map[string]any, error) {
+	values := map[string]any{}
 
 	// User-provided system configuration goes first so that it can never override the
 	// operator-owned keys set below.
 	if cluster.Spec.SystemConfiguration != nil {
-		var systemConfig map[string]interface{}
+		var systemConfig map[string]any
 		if err := kjson.Unmarshal(cluster.Spec.SystemConfiguration.Raw, &systemConfig); err != nil {
 			return nil, fmt.Errorf("invalid systemConfiguration: %w", err)
 		}
 		maps.Copy(values, systemConfig)
 	}
 
-	version := r.SystemChartVersion
+	chartVersion := r.SystemChartVersion
 	if cluster.Spec.Version != "" {
-		version = cluster.Spec.Version
+		chartVersion = cluster.Spec.Version
 	}
 
-	clusterValues := map[string]interface{}{
+	clusterValues := map[string]any{
 		"name":               cluster.Name,
 		"local":              cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal,
 		"region":             cluster.Spec.Region,
 		"availabilityZone":   cluster.Spec.AvailabilityZone,
 		"deploymentTopology": string(cluster.Spec.DeploymentTopology),
-		"version":            version,
+		"chartVersion":       chartVersion,
 	}
 	if cluster.Spec.Type != nil {
 		clusterValues["type"] = string(*cluster.Spec.Type)
@@ -188,7 +189,7 @@ func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster
 	// Operator-owned values. A user-provided "cluster" or "argocd" map is merged key by key so
 	// additional user keys are kept but operator keys always win.
 	values["cluster"] = mergeOwned(values["cluster"], clusterValues)
-	values["argocd"] = mergeOwned(values["argocd"], map[string]interface{}{
+	values["argocd"] = mergeOwned(values["argocd"], map[string]any{
 		"namespace": r.OperatorNamespace,
 		"project":   cluster.Name,
 	})
@@ -199,9 +200,9 @@ func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster
 }
 
 // mergeOwned returns user's map (if it is one) overlaid with the operator-owned keys.
-func mergeOwned(user interface{}, owned map[string]interface{}) map[string]interface{} {
-	merged := map[string]interface{}{}
-	if m, ok := user.(map[string]interface{}); ok {
+func mergeOwned(user any, owned map[string]any) map[string]any {
+	merged := map[string]any{}
+	if m, ok := user.(map[string]any); ok {
 		maps.Copy(merged, m)
 	}
 	maps.Copy(merged, owned)

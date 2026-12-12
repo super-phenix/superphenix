@@ -31,7 +31,7 @@ type HelmRelease struct {
 	// Version is the chart version.
 	Version string
 	// Values are the Helm values for the release.
-	Values map[string]interface{}
+	Values map[string]any
 	// MaxHistory is the number of release revisions kept on upgrade (0 keeps all of them).
 	MaxHistory int
 }
@@ -125,7 +125,7 @@ func initHelmActionConfig(ctx context.Context, helmSettings *cli.EnvSettings, na
 	log := logf.FromContext(ctx)
 
 	actionConfig := new(action.Configuration)
-	if err := actionConfig.Init(helmSettings.RESTClientGetter(), namespace, "secret", func(format string, v ...interface{}) {
+	if err := actionConfig.Init(helmSettings.RESTClientGetter(), namespace, "secret", func(format string, v ...any) {
 		log.Info(fmt.Sprintf(format, v...))
 	}); err != nil {
 		return nil, fmt.Errorf("failed to initialize Helm action configuration: %w", err)

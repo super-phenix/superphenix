@@ -114,11 +114,11 @@ var _ = Describe("Cluster Controller", func() {
 				return k8sClient.Get(ctx, types.NamespacedName{Name: resourceName, Namespace: "default"}, argoCDApp)
 			}, 20, 1.0).Should(Succeed())
 
-			status := map[string]interface{}{
-				"sync": map[string]interface{}{
+			status := map[string]any{
+				"sync": map[string]any{
 					"status": "Synced",
 				},
-				"health": map[string]interface{}{
+				"health": map[string]any{
 					"status": "Healthy",
 				},
 			}
@@ -212,7 +212,7 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
 			Expect(destinations).To(HaveLen(1))
-			dest := destinations[0].(map[string]interface{})
+			dest := destinations[0].(map[string]any)
 			Expect(dest["name"]).To(Equal("in-cluster"))
 			Expect(dest["namespace"]).To(Equal("*"))
 
@@ -258,7 +258,7 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(argoCDSecret.Data["server"])).To(Equal("https://new-url:6443"))
-			var config map[string]interface{}
+			var config map[string]any
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
 			Expect(config["bearerToken"]).To(Equal("some-token"))
 
@@ -276,10 +276,10 @@ var _ = Describe("Cluster Controller", func() {
 			destinations, _, _ = unstructured.NestedSlice(projectSpec, "destinations")
 			Expect(destinations).To(HaveLen(2))
 
-			dest0 := destinations[0].(map[string]interface{})
+			dest0 := destinations[0].(map[string]any)
 			Expect(dest0["name"]).To(Equal(resourceName))
 
-			dest1 := destinations[1].(map[string]interface{})
+			dest1 := destinations[1].(map[string]any)
 			Expect(dest1["name"]).To(Equal("in-cluster"))
 			Expect(dest1["namespace"]).To(Equal("default"))
 
@@ -312,15 +312,14 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
-			tlsConfig, ok := config["tlsClientConfig"].(map[string]interface{})
+			tlsConfig, ok := config["tlsClientConfig"].(map[string]any)
 			Expect(ok).To(BeTrue())
 			Expect(tlsConfig["certData"]).To(Equal("Y2xpZW50LWNlcnQ="))
 			Expect(tlsConfig["keyData"]).To(Equal("Y2xpZW50LWtleQ=="))
 
 			By("Reconciling with insecure flag set to true while it is not allowed")
-			denied := &connectionData{}
 			deniedSecret := &corev1.Secret{Data: map[string][]byte{"bearerToken": []byte("t"), "insecure": []byte("true")}}
-			denied = (&Reconciler{}).extractConnectionData(deniedSecret)
+			denied := (&Reconciler{}).extractConnectionData(deniedSecret)
 			Expect(denied.insecureDenied).To(BeTrue())
 			Expect(denied.insecure).To(BeFalse())
 
@@ -352,9 +351,9 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
-			tlsConfig, ok = config["tlsClientConfig"].(map[string]interface{})
+			tlsConfig, ok = config["tlsClientConfig"].(map[string]any)
 			Expect(ok).To(BeTrue())
-			Expect(tlsConfig["insecure"]).To(Equal(true))
+			Expect(tlsConfig["insecure"]).To(BeTrue())
 
 			By("Revoking the insecure registration once insecure connections are no longer allowed")
 			controllerReconciler.AllowInsecureClusterConnections = false
@@ -687,7 +686,7 @@ var _ = Describe("Cluster Controller", func() {
 
 			argoSecret := &corev1.Secret{}
 			Expect(k8sClient.Get(ctx, argoSecretKey, argoSecret)).To(Succeed())
-			var config map[string]interface{}
+			var config map[string]any
 			Expect(json.Unmarshal(argoSecret.Data["config"], &config)).To(Succeed())
 			Expect(config).To(HaveKeyWithValue("tlsClientConfig", HaveKeyWithValue("insecure", true)))
 			Expect(toolboxHasCluster()).To(BeTrue())
@@ -981,7 +980,7 @@ var _ = Describe("Cluster Controller", func() {
 			argoCDSecret := &corev1.Secret{}
 			argoCDSecretName := "argocd-secret-" + triggerClusterName
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: argoCDSecretName, Namespace: "default"}, argoCDSecret)).To(Succeed())
-			var config map[string]interface{}
+			var config map[string]any
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
 			Expect(config["bearerToken"]).To(Equal("initial-token"))
 
@@ -1005,7 +1004,7 @@ var _ = Describe("Cluster Controller", func() {
 				if err := k8sClient.Get(ctx, types.NamespacedName{Name: argoCDSecretName, Namespace: "default"}, secret); err != nil {
 					return ""
 				}
-				var cfg map[string]interface{}
+				var cfg map[string]any
 				if err := json.Unmarshal(secret.Data["config"], &cfg); err != nil {
 					return ""
 				}
@@ -1179,10 +1178,10 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: "default"}, project)).To(Succeed())
 			windows, found, _ := unstructured.NestedSlice(project.Object, "spec", "syncWindows")
 			Expect(found).To(BeTrue())
-			Expect(len(windows)).To(Equal(1))
+			Expect(windows).To(HaveLen(1))
 
 			// Verify sync window clusters include "in-cluster"
-			window := windows[0].(map[string]interface{})
+			window := windows[0].(map[string]any)
 			clusters, found, _ := unstructured.NestedSlice(window, "clusters")
 			Expect(found).To(BeTrue())
 			Expect(clusters).To(ContainElement("in-cluster"))
@@ -1349,7 +1348,7 @@ var _ = Describe("Cluster Controller", func() {
 			}
 			values, err := r.generateApplicationValues(localCluster)
 			Expect(err).NotTo(HaveOccurred())
-			clusterValues := values["cluster"].(map[string]interface{})
+			clusterValues := values["cluster"].(map[string]any)
 			Expect(clusterValues["local"]).To(BeTrue())
 
 			remoteCluster := &operatorv1alpha1.Cluster{
@@ -1362,7 +1361,7 @@ var _ = Describe("Cluster Controller", func() {
 			}
 			values, err = r.generateApplicationValues(remoteCluster)
 			Expect(err).NotTo(HaveOccurred())
-			clusterValues = values["cluster"].(map[string]interface{})
+			clusterValues = values["cluster"].(map[string]any)
 			Expect(clusterValues["local"]).To(BeFalse())
 		})
 	})

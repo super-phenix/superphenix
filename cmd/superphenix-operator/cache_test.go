@@ -51,7 +51,8 @@ func TestCacheOptions(t *testing.T) {
 	if apps.Namespaces != nil {
 		t.Errorf("application cache namespaces = %v, want all namespaces", apps.Namespaces)
 	}
-	if apps.Label == nil || !apps.Label.Matches(labels.Set{version.ManagedLabel: "true"}) || apps.Label.Matches(labels.Set{}) {
+	managed := labels.Set{version.ManagedLabel: "true"}
+	if apps.Label == nil || !apps.Label.Matches(managed) || apps.Label.Matches(labels.Set{}) {
 		t.Errorf("application cache label = %v, want managed Applications only", apps.Label)
 	}
 }

@@ -30,10 +30,10 @@ func testApplication(name, phase string, startedAt time.Time) client.Object {
 	if name != "c1" { // the root Application is fetched by name, children by label
 		app.SetLabels(map[string]string{version.ClusterLabel: "c1"})
 	}
-	status := map[string]interface{}{"health": map[string]interface{}{"status": "Progressing"}}
+	status := map[string]any{"health": map[string]any{"status": "Progressing"}}
 	if phase != "" {
-		app.Object["operation"] = map[string]interface{}{"sync": map[string]interface{}{"revision": "old"}}
-		status["operationState"] = map[string]interface{}{
+		app.Object["operation"] = map[string]any{"sync": map[string]any{"revision": "old"}}
+		status["operationState"] = map[string]any{
 			"phase":     phase,
 			"startedAt": startedAt.UTC().Format(time.RFC3339),
 		}
@@ -44,7 +44,7 @@ func testApplication(name, phase string, startedAt time.Time) client.Object {
 
 type appState struct {
 	phase     string
-	operation map[string]interface{}
+	operation map[string]any
 }
 
 func runPeriodicSyncOn(t *testing.T, objs ...client.Object) (bool, map[string]appState) {

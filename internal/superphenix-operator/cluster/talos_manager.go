@@ -270,7 +270,7 @@ func (r *Reconciler) buildTalosManagerAppSpec(vals map[string]any) map[string]an
 			},
 		},
 		"destination": map[string]any{
-			"name":      "in-cluster",
+			"name":      inClusterDestination,
 			"namespace": r.OperatorNamespace,
 		},
 		"syncPolicy": map[string]any{
@@ -507,14 +507,14 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 	err := r.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("%s-kubeconfig", cluster.Name), Namespace: cluster.Namespace}, kubeconfigSecret)
 	if err == nil {
 		// Parse kubeconfig from secret data:
-		var kubeconfig kubeconfig.KubectlConfig
-		if err := kyaml.Unmarshal(kubeconfigSecret.Data["kubeconfig"], &kubeconfig); err != nil {
+		var kcfg kubeconfig.KubectlConfig
+		if err := kyaml.Unmarshal(kubeconfigSecret.Data["kubeconfig"], &kcfg); err != nil {
 			return err
 		}
-		if len(kubeconfig.Clusters) == 0 || len(kubeconfig.Users) == 0 {
+		if len(kcfg.Clusters) == 0 || len(kcfg.Users) == 0 {
 			return fmt.Errorf("kubeconfig secret %s/%s must contain at least one cluster and one user", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
 		}
-		if len(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData) == 0 {
+		if len(kcfg.Clusters[0].Cluster.CertificateAuthorityData) == 0 {
 			return fmt.Errorf("kubeconfig secret %s/%s has no certificate authority data", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
 		}
 
@@ -538,9 +538,9 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, connSecret, func() error {
 			// Prepare secret data:
 			data := make(map[string]string)
-			data["caData"] = string(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData)
-			data["certData"] = string(kubeconfig.Users[0].User.ClientCertificateData)
-			data["keyData"] = string(kubeconfig.Users[0].User.ClientKeyData)
+			data["caData"] = string(kcfg.Clusters[0].Cluster.CertificateAuthorityData)
+			data["certData"] = string(kcfg.Users[0].User.ClientCertificateData)
+			data["keyData"] = string(kcfg.Users[0].User.ClientKeyData)
 			// Never carry over a previously generated insecure flag: TLS is verified against the CA.
 			delete(connSecret.Data, "insecure")
 			connSecret.StringData = data

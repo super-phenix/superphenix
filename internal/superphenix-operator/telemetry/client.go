@@ -62,7 +62,7 @@ func (c *Client) Push(ctx context.Context, report Report) error {
 	if err != nil {
 		return fmt.Errorf("post telemetry: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	// Drain a bounded amount of the body so the connection can be reused.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 

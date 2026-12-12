@@ -18,6 +18,35 @@ jobs:
       - name: Check DCO sign-offs
         uses: KineticCafe/actions-dco@e4595310c8e9871bea33cdf1c9ef9b2cdb9cb3d6 # v4.0.1
 
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            go.work.sum
+            **/go.sum
+
+      - name: Run golangci-lint
+        # The golangci-lint version is pinned in the Makefile. It may need a newer Go toolchain
+        # to build than go.mod declares; let the go command download it.
+        env:
+          GOTOOLCHAIN: auto
+        run: make lint
+
   tests:
     name: Go tests
     runs-on: ubuntu-latest

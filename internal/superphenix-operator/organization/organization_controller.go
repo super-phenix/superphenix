@@ -166,7 +166,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 func (r *Reconciler) reconcileFinalizers(ctx context.Context, org *operatorv1alpha1.Organization) (bool, ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if !org.ObjectMeta.DeletionTimestamp.IsZero() {
+	if !org.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(org, FinalizerName) {
 			// Check if any Project references this Organization
 			projectList := &operatorv1alpha1.ProjectList{}
