@@ -9,9 +9,11 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
@@ -648,6 +650,109 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(reachableCondition).NotTo(BeNil())
 			Expect(reachableCondition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(reachableCondition.Reason).To(Equal(operatorv1alpha1.ReasonInvalidSecret))
+		})
+
+		It("should revoke an insecure cluster through a full reconcile once insecure connections are denied", func() {
+			const (
+				resourceName = "insecure-transition-cluster"
+				secretName   = "insecure-transition-secret"
+			)
+			key := types.NamespacedName{Name: resourceName, Namespace: "default"}
+			argoSecretKey := types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}
+
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "default"},
+				Data: map[string][]byte{
+					"bearerToken": []byte("some-token"),
+					"insecure":    []byte("true"),
+				},
+			}
+			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+			defer func() { _ = k8sClient.Delete(ctx, secret) }()
+
+			cluster := &operatorv1alpha1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"},
+				Spec: operatorv1alpha1.ClusterSpec{
+					DeploymentTopology: operatorv1alpha1.DeploymentTopologyHyperconverged,
+					Region:             "us-east-1",
+					AvailabilityZone:   "us-east-1a",
+					Version:            "1.0.0",
+					Connection: &operatorv1alpha1.ClusterConnectionSpec{
+						Mode: operatorv1alpha1.ConnectionModeRemote,
+						// Nothing listens there: the health check fails fast in both states.
+						URL:       "https://127.0.0.1:1",
+						SecretRef: &operatorv1alpha1.SecretReference{Name: secretName, Namespace: "default"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+			defer func() {
+				latest := &operatorv1alpha1.Cluster{}
+				if k8sClient.Get(ctx, key, latest) == nil {
+					latest.Finalizers = nil
+					_ = k8sClient.Update(ctx, latest)
+					_ = k8sClient.Delete(ctx, latest)
+				}
+			}()
+
+			controllerReconciler := &Reconciler{
+				Client:                          k8sClient,
+				Scheme:                          k8sClient.Scheme(),
+				OperatorNamespace:               "default",
+				SystemChartURL:                  "git@github.com:super-phenix/superphenix.git",
+				SystemChartName:                 "superphenix-system",
+				SystemChartVersion:              "1.0.0",
+				SyncPeriod:                      5 * time.Minute,
+				SyncTimeout:                     15 * time.Minute,
+				ToolboxEnabled:                  true,
+				AllowInsecureClusterConnections: true,
+			}
+
+			toolboxHasCluster := func() bool {
+				tb := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ToolboxKubeconfigSecretName, Namespace: "default"}, tb)).To(Succeed())
+				cfg, err := clientcmd.Load(tb.Data["kubeconfig"])
+				Expect(err).NotTo(HaveOccurred())
+				_, ok := cfg.Clusters[resourceName]
+				return ok
+			}
+
+			By("Reconciling while insecure connections are allowed")
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			argoSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, argoSecretKey, argoSecret)).To(Succeed())
+			var config map[string]interface{}
+			Expect(json.Unmarshal(argoSecret.Data["config"], &config)).To(Succeed())
+			Expect(config).To(HaveKeyWithValue("tlsClientConfig", HaveKeyWithValue("insecure", true)))
+			Expect(toolboxHasCluster()).To(BeTrue())
+
+			By("Reconciling again after insecure connections are denied")
+			controllerReconciler.AllowInsecureClusterConnections = false
+			res, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.RequeueAfter).To(Equal(time.Minute))
+
+			By("Verifying the ArgoCD registration and toolbox entry were revoked")
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, argoSecretKey, &corev1.Secret{}))).To(BeTrue())
+			Expect(toolboxHasCluster()).To(BeFalse())
+
+			By("Verifying the status reports the denied secret")
+			updated := &operatorv1alpha1.Cluster{}
+			Expect(k8sClient.Get(ctx, key, updated)).To(Succeed())
+			Expect(updated.Status.Phase).To(Equal("Error"))
+			reachable := meta.FindStatusCondition(updated.Status.Conditions, operatorv1alpha1.ConditionTypeReachable)
+			Expect(reachable).NotTo(BeNil())
+			Expect(reachable.Status).To(Equal(metav1.ConditionFalse))
+			Expect(reachable.Reason).To(Equal(operatorv1alpha1.ReasonInvalidSecret))
+			Expect(reachable.Message).To(ContainSubstring("insecure=true is not allowed"))
+			Expect(meta.IsStatusConditionFalse(updated.Status.Conditions, operatorv1alpha1.ConditionTypeReady)).To(BeTrue())
+
+			By("Verifying the root Application was not created for the denied cluster")
+			app := &unstructured.Unstructured{}
+			app.SetGroupVersionKind(schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"})
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, key, app))).To(BeTrue())
 		})
 
 		It("should add a finalizer to the Cluster", func() {
