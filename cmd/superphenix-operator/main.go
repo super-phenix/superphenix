@@ -35,6 +35,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/cluster"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/management"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/organization"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/project"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/telemetry"
@@ -166,6 +167,12 @@ func main() {
 	// as not connected until the background connection succeeds.
 	dbClient := &db.Client{}
 	initDatabase(ctx, cfg, dbClient, autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
+	if databaseHost != "" || autoDatabaseConnect {
+		if err := metrics.RegisterDatabaseConnected(dbClient.Connected); err != nil {
+			setupLog.Error(err, "Failed to register database metrics")
+			os.Exit(1)
+		}
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will

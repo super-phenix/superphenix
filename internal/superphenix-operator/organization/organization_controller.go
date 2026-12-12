@@ -20,6 +20,7 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
 )
 
 const (
@@ -109,6 +110,13 @@ func (r *Reconciler) findOrganizationsForProject(ctx context.Context, obj client
 
 // Reconcile reconciles the state of an Organization resource.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	start := time.Now()
+	res, err := r.reconcile(ctx, req)
+	metrics.ObserveReconcile("organization", start, res, err, 0)
+	return res, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	if r.OperatorNamespace != "" && req.Namespace != r.OperatorNamespace {

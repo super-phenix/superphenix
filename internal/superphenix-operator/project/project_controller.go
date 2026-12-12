@@ -28,6 +28,7 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
 
@@ -113,6 +114,13 @@ func (r *Reconciler) findProjectsForSecret(ctx context.Context, obj client.Objec
 
 // Reconcile reconciles the state of a Project resource.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	start := time.Now()
+	res, err := r.reconcile(ctx, req)
+	metrics.ObserveReconcile("project", start, res, err, 0)
+	return res, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	if r.OperatorNamespace != "" && req.Namespace != r.OperatorNamespace {
