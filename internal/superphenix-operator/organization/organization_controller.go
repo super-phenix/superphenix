@@ -128,7 +128,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Reconcile Database Binding
-	if err := r.reconcileDatabaseBinding(ctx, org); err != nil {
+	connected, err := r.reconcileDatabaseBinding(ctx, org)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -139,6 +140,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	if err := r.Status().Update(ctx, org); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	// The database connects in the background: poll until it is available so the binding
+	// gets evaluated without waiting for an unrelated event.
+	if !connected {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
 	return ctrl.Result{}, nil
@@ -188,15 +195,16 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, org *operatorv1alp
 	return false, ctrl.Result{}, nil
 }
 
-func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, org *operatorv1alpha1.Organization) error {
+func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, org *operatorv1alpha1.Organization) (connected bool, err error) {
 	status := metav1.ConditionFalse
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Organization not found in Superphenix Database"
 
-	if db.Connected() {
+	connected = db.Connected()
+	if connected {
 		found, err := db.OrganizationExists(org.Spec.OrganizationID)
 		if err != nil {
-			return err
+			return true, err
 		}
 		if found {
 			status = metav1.ConditionTrue
@@ -214,5 +222,5 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, org *operator
 		Message:            message,
 		ObservedGeneration: org.Generation,
 	})
-	return nil
+	return connected, nil
 }

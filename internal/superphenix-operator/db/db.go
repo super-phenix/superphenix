@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -56,11 +57,20 @@ func dsn(host, user, password, dbname, port string) string {
 	u := url.URL{
 		Scheme: "postgres",
 		User:   url.UserPassword(user, password),
-		Host:   host,
 		Path:   "/" + dbname,
 	}
-	if port != "" {
+	switch {
+	case strings.HasPrefix(host, "/"):
+		// Unix socket directory: it cannot live in the URL authority, so pass it as a parameter.
+		q := url.Values{"host": {host}}
+		if port != "" {
+			q.Set("port", port)
+		}
+		u.RawQuery = q.Encode()
+	case port != "":
 		u.Host = net.JoinHostPort(host, port)
+	default:
+		u.Host = host
 	}
 	return u.String()
 }

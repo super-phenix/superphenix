@@ -127,7 +127,7 @@ func main() {
 	flag.DurationVar(&syncTimeout, "sync-timeout", 15*time.Minute, "The duration after which an in-progress sub-application sync is considered stuck, aborted, and restarted")
 	flag.StringVar(&talosManagerChartURL, "talos-manager-chart-url", "ghcr.io/super-phenix/charts", "The repository URL for the talos-manager chart")
 	flag.StringVar(&talosManagerChartVersion, "talos-manager-chart-version", "0.1.0", "The version for the talos-manager chart")
-	flag.StringVar(&operatorNamespace, "operator-namespace", os.Getenv("OPERATOR_NAMESPACE"), "The namespace where the operator is deployed")
+	flag.StringVar(&operatorNamespace, "operator-namespace", defaultOperatorNamespace(), "The namespace where the operator is deployed (defaults to $OPERATOR_NAMESPACE, then \"superphenix-system\")")
 	flag.BoolVar(&disableTelemetry, "disable-telemetry", false, "Disable sending anonymous telemetry to the Superphenix open-source project")
 	flag.StringVar(&telemetryEndpoint, "telemetry-endpoint", telemetry.DefaultEndpoint, "URL of the telemetry ingest endpoint")
 	flag.BoolVar(&disableVersionValidation, "disable-version-validation", false, "Disable validation of versions entirely")
@@ -243,6 +243,7 @@ func main() {
 		HealthProbeBindAddress:        probeAddr,
 		LeaderElection:                enableLeaderElection,
 		LeaderElectionID:              "d19ca498.superphenix.net",
+		LeaderElectionNamespace:       operatorNamespace,
 		Cache:                         cacheOpts,
 		Client:                        managerClientOptions(),
 		LeaderElectionReleaseOnCancel: true,
@@ -501,4 +502,12 @@ func newRESTMapper(cfg *rest.Config) (meta.RESTMapper, error) {
 		return nil, err
 	}
 	return apiutil.NewDynamicRESTMapper(cfg, httpClient)
+}
+
+// defaultOperatorNamespace returns $OPERATOR_NAMESPACE, or superphenix-system when unset (e.g. host runs).
+func defaultOperatorNamespace() string {
+	if ns := os.Getenv("OPERATOR_NAMESPACE"); ns != "" {
+		return ns
+	}
+	return "superphenix-system"
 }

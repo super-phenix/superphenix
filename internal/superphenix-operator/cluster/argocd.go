@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -53,6 +55,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 	}
 
 	// Create or update the secret
+	denied := false
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
 		if secret.Labels == nil {
 			secret.Labels = make(map[string]string)
@@ -88,6 +91,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 
 		connData := r.extractConnectionData(connSecret)
 		if connData.insecureDenied {
+			denied = true
 			return fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
 		}
 		if connData.bearerToken == "" && connData.username == "" && connData.password == "" && (len(connData.certData) == 0 || len(connData.keyData) == 0) {
@@ -118,6 +122,14 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 	})
 
 	if err != nil {
+		// An earlier reconcile may have registered this cluster with TLS verification disabled.
+		// Remove the operator-owned registration so ArgoCD stops using it.
+		if denied && metav1.IsControlledBy(secret, cluster) {
+			if delErr := r.Delete(ctx, secret); delErr != nil && !apierrors.IsNotFound(delErr) {
+				return errors.Join(err, delErr)
+			}
+			log.Info("Removed ArgoCD connection secret because insecure connections are not allowed", "Secret.Name", secretName)
+		}
 		return err
 	}
 

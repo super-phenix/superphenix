@@ -354,6 +354,14 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(ok).To(BeTrue())
 			Expect(tlsConfig["insecure"]).To(Equal(true))
 
+			By("Revoking the insecure registration once insecure connections are no longer allowed")
+			controllerReconciler.AllowInsecureClusterConnections = false
+			Expect(k8sClient.Get(ctx, typeNamespacedName, latestCluster)).To(Succeed())
+			Expect(controllerReconciler.reconcileArgoCDSecret(ctx, latestCluster)).To(MatchError(errInvalidSecret))
+			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
+			Expect(errors.IsNotFound(err)).To(BeTrue())
+			controllerReconciler.AllowInsecureClusterConnections = true
+
 			By("Verifying that multiple reconciles do not update the status if nothing changed")
 			err = k8sClient.Get(ctx, typeNamespacedName, latestCluster)
 			Expect(err).NotTo(HaveOccurred())
