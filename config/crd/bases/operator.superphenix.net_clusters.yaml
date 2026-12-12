@@ -92,6 +92,7 @@ spec:
                     properties:
                       name:
                         description: Name of the secret
+                        minLength: 1
                         type: string
                       namespace:
                         description: Namespace of the secret. If empty, the namespace
@@ -108,6 +109,12 @@ spec:
                 required:
                 - mode
                 type: object
+                x-kubernetes-validations:
+                - message: url is required when mode is Remote
+                  rule: '!has(self.mode) || self.mode != ''Remote'' || (has(self.url)
+                    && size(self.url) > 0)'
+                - message: secretRef is required when mode is Remote
+                  rule: '!has(self.mode) || self.mode != ''Remote'' || has(self.secretRef)'
               deploymentTopology:
                 allOf:
                 - enum:
@@ -149,8 +156,10 @@ spec:
                 minLength: 1
                 type: string
               systemConfiguration:
-                description: SystemConfiguration is a YAML dict of unknown values
-                  that will be passed to the system configuration chart.
+                description: |-
+                  SystemConfiguration is a YAML dict of unknown values that will be passed to the system configuration chart.
+                  It must be an object (map); scalars and lists are rejected.
+                type: object
                 x-kubernetes-preserve-unknown-fields: true
               systemLocation:
                 description: SystemLocation specifies the location of the Superphenix
@@ -182,8 +191,10 @@ spec:
                   should be managed.
                 type: string
               talosManagerConfiguration:
-                description: TalosManagerConfiguration is a YAML dict of unknown values
-                  that will be passed to the talos-manager chart.
+                description: |-
+                  TalosManagerConfiguration is a YAML dict of unknown values that will be passed to the talos-manager chart.
+                  It must be an object (map); scalars and lists are rejected.
+                type: object
                 x-kubernetes-preserve-unknown-fields: true
               type:
                 description: Type specifies the cluster type (Storage, Workload, Management).

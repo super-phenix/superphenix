@@ -1,0 +1,131 @@
+{{- if .Values.webhook.enabled }}
+{{- $fullname := include "superphenix-operator.fullname" . }}
+{{- $service := include "superphenix-operator.webhookServiceName" . }}
+{{- $secretName := include "superphenix-operator.webhookSecretName" . }}
+{{- $ns := .Release.Namespace }}
+{{- $dnsNames := list $service (printf "%s.%s" $service $ns) (printf "%s.%s.svc" $service $ns) (printf "%s.%s.svc.cluster.local" $service $ns) }}
+{{- $caBundle := "" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $service }}
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: webhook
+      port: 443
+      protocol: TCP
+      targetPort: webhook-server
+  selector:
+    {{- include "superphenix-operator.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+---
+{{- if .Values.webhook.certManager.enabled }}
+{{- if not .Values.webhook.certManager.issuerRef }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-webhook-selfsigned
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+{{- end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-webhook
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $secretName }}
+  dnsNames:
+    {{- toYaml $dnsNames | nindent 4 }}
+  issuerRef:
+    {{- if .Values.webhook.certManager.issuerRef }}
+    {{- toYaml .Values.webhook.certManager.issuerRef | nindent 4 }}
+    {{- else }}
+    kind: Issuer
+    name: {{ $fullname }}-webhook-selfsigned
+    {{- end }}
+---
+{{- else }}
+{{- /* Reuse the existing certificate on upgrade so it is not rotated on every release. */}}
+{{- $existing := lookup "v1" "Secret" $ns $secretName }}
+{{- $crt := "" }}
+{{- $key := "" }}
+{{- if and $existing $existing.data (index $existing.data "ca.crt") (index $existing.data "tls.crt") (index $existing.data "tls.key") }}
+{{- $caBundle = index $existing.data "ca.crt" }}
+{{- $crt = index $existing.data "tls.crt" }}
+{{- $key = index $existing.data "tls.key" }}
+{{- else }}
+{{- $ca := genCA (printf "%s-webhook-ca" $fullname) 3650 }}
+{{- $cert := genSignedCert (printf "%s.%s.svc" $service $ns) nil $dnsNames 3650 $ca }}
+{{- $caBundle = $ca.Cert | b64enc }}
+{{- $crt = $cert.Cert | b64enc }}
+{{- $key = $cert.Key | b64enc }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $caBundle }}
+  tls.crt: {{ $crt }}
+  tls.key: {{ $key }}
+---
+{{- end }}
+{{- /* Rules mirror config/webhook/manifests.yaml (generated from the +kubebuilder:webhook markers). */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+  {{- if .Values.webhook.certManager.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ printf "%s/%s-webhook" $ns $fullname }}
+  {{- end }}
+webhooks:
+  - name: vcluster-v1alpha1.operator.superphenix.net
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: {{ .Values.webhook.failurePolicy }}
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ $service }}
+        namespace: {{ $ns }}
+        path: /validate-operator-superphenix-net-v1alpha1-cluster
+      {{- if $caBundle }}
+      caBundle: {{ $caBundle }}
+      {{- end }}
+    rules:
+      - apiGroups: ["operator.superphenix.net"]
+        apiVersions: ["v1alpha1"]
+        operations: ["UPDATE"]
+        resources: ["clusters"]
+  - name: vproject-v1alpha1.operator.superphenix.net
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: {{ .Values.webhook.failurePolicy }}
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ $service }}
+        namespace: {{ $ns }}
+        path: /validate-operator-superphenix-net-v1alpha1-project
+      {{- if $caBundle }}
+      caBundle: {{ $caBundle }}
+      {{- end }}
+    rules:
+      - apiGroups: ["operator.superphenix.net"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["projects"]
+{{- end }}

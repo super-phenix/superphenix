@@ -30,6 +30,12 @@ spec:
     - port: {{ include "superphenix-operator.metricsPort" . | int }}
       protocol: TCP
   {{- end }}
+  {{- if .Values.webhook.enabled }}
+  # The API server calls the admission webhooks from outside the release namespace.
+  - ports:
+    - port: webhook-server
+      protocol: TCP
+  {{- end }}
   egress:
   - to:
     - namespaceSelector:

@@ -9,8 +9,9 @@ import (
 // in the Superphenix console.
 type OrganizationSpec struct {
 	// OrganizationID is the Superphenix organization UUID.
-	// It must be a valid UUIDv4.
+	// It must be a valid UUIDv4 and is immutable once set.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="organizationID is immutable"
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	OrganizationID string `json:"organizationID"`
 

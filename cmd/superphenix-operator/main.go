@@ -39,6 +39,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/project"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/telemetry"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/webhooks"
 	"github.com/super-phenix/superphenix/pkg/argocd"
 	// +kubebuilder:scaffold:imports
 )
@@ -96,6 +97,7 @@ func main() {
 	var gitopsTargetRevision string
 	var allowInsecureClusterConnections bool
 	var redfishInsecureSkipVerify bool
+	var enableWebhooks bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -144,6 +146,7 @@ func main() {
 	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "HEAD"), "Default target revision for project GitOps applications")
 	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false, "Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the remote cluster. Not recommended.")
 	flag.BoolVar(&redfishInsecureSkipVerify, "redfish-insecure-skip-verify", false, "Skip TLS verification of Redfish (BMC) endpoints during PXE setup. Not recommended.")
+	flag.BoolVar(&enableWebhooks, "enable-webhooks", false, "Serve the validating admission webhooks for Clusters and Projects. Requires --webhook-cert-path and a ValidatingWebhookConfiguration pointing at the operator.")
 	// Production defaults: JSON logs, info level, stack traces on errors only.
 	// Use --zap-devel to switch to development mode.
 	opts := zap.Options{
@@ -316,6 +319,13 @@ func main() {
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
+
+	if enableWebhooks {
+		if err := webhooks.SetupWithManager(mgr, webhooks.Options{DisableVersionValidation: disableVersionValidation}); err != nil {
+			setupLog.Error(err, "Failed to set up webhooks")
+			os.Exit(1)
+		}
+	}
 
 	if !disableTelemetry {
 		if err := telemetry.ValidateEndpoint(telemetryEndpoint); err != nil {
