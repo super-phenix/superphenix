@@ -15,7 +15,6 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
 /*
@@ -73,23 +72,36 @@ func (r *Reconciler) isSynced(cluster *operatorv1alpha1.Cluster) bool {
 	return false
 }
 
+// statusUpdate carries the outcome of the reconciliation phases into syncStatus.
+type statusUpdate struct {
+	// App is the cluster's root ArgoCD Application, if it was reconciled.
+	App *unstructured.Unstructured
+	// Health is what the connection phase observed. Zero values leave the status untouched.
+	Health clusterHealth
+	// Err is the first error of the connection and argo phases.
+	Err error
+	// LastSync, when set, replaces Status.LastSync.
+	LastSync *metav1.Time
+}
+
 // syncStatus centralizes the cluster status and phase management.
 // It determines the final status based on the connectivity, ArgoCD application status, and spec.
 // It also updates versions, conditions, phase, and handles the status patch to the Kubernetes API.
-func (r *Reconciler) syncStatus(ctx context.Context, cluster *operatorv1alpha1.Cluster, app *unstructured.Unstructured, k8sVersion string, nodeCount int, cephClusters map[string]apiextensionsv1.JSON, reconcileErr error, lastSync *metav1.Time) (ctrl.Result, error) {
+func (r *Reconciler) syncStatus(ctx context.Context, cluster *operatorv1alpha1.Cluster, update statusUpdate) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+	app, reconcileErr, lastSync := update.App, update.Err, update.LastSync
 	oldStatus := cluster.Status.DeepCopy()
 	patch := client.MergeFrom(cluster.DeepCopy())
 
 	// 1. Update Versions
-	if k8sVersion != "" {
-		cluster.Status.KubernetesVersion = k8sVersion
+	if update.Health.KubernetesVersion != "" {
+		cluster.Status.KubernetesVersion = update.Health.KubernetesVersion
 	}
-	if nodeCount > 0 {
-		cluster.Status.NodeCount = nodeCount
+	if update.Health.NodeCount > 0 {
+		cluster.Status.NodeCount = update.Health.NodeCount
 	}
-	if cephClusters != nil {
-		cluster.Status.CephClusters = cephClusters
+	if update.Health.CephClusters != nil {
+		cluster.Status.CephClusters = update.Health.CephClusters
 	}
 
 	// Update SuperphenixVersion based on the currently deployed superphenix-system chart

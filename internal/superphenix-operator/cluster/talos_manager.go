@@ -191,7 +191,7 @@ func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operato
 			}
 
 			// Set up PXE boot on nodes and reboot to PXE:
-			if err := r.pxeSetup(ctx, config, cluster); err != nil {
+			if err := r.runPXEPhase(ctx, config, cluster); err != nil {
 				return err
 			}
 		}

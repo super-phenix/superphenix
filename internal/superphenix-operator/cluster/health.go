@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,42 +16,35 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-// reconcileHealth checks the connectivity of the cluster (local or remote).
-func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alpha1.Cluster) (string, int, map[string]apiextensionsv1.JSON, ctrl.Result, error) {
+// reconcileHealth checks the connectivity of the cluster (local or remote) and gathers what it
+// reports in the status. Failing to count nodes or read Ceph clusters is logged but not fatal.
+func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alpha1.Cluster) (clusterHealth, error) {
 	log := logf.FromContext(ctx)
 
-	var config *rest.Config
-	var err error
-
-	config, err = r.getRESTConfigForCluster(ctx, cluster)
+	config, err := r.getRESTConfigForCluster(ctx, cluster)
 	if err != nil {
 		log.Error(err, "Failed to build REST config for cluster")
-		return "", 0, nil, ctrl.Result{RequeueAfter: time.Minute}, err
+		return clusterHealth{}, err
 	}
 
 	version, err := r.checkReachability(config)
 	if err != nil {
 		log.Error(err, "Cluster unreachable")
-		return "", 0, nil, ctrl.Result{RequeueAfter: time.Minute}, err
+		return clusterHealth{}, err
 	}
 
-	nodeCount, err := r.getNodeCount(ctx, config)
-	if err != nil {
+	health := clusterHealth{KubernetesVersion: version}
+
+	if health.NodeCount, err = r.getNodeCount(ctx, config); err != nil {
 		log.Error(err, "Failed to get node count")
-		// We don't fail the health check if node count fails, but we log it
 	}
-
-	var cephClusters map[string]apiextensionsv1.JSON
-	cephClusters, err = r.reconcileCephClusters(ctx, config)
-	if err != nil {
+	if health.CephClusters, err = r.reconcileCephClusters(ctx, config); err != nil {
 		log.Error(err, "Failed to reconcile Ceph clusters")
-		// We don't fail the health check if Ceph clusters reconciliation fails, but we log it
 	}
 
-	log.Info("Cluster is reachable", "version", version, "nodeCount", nodeCount)
+	log.Info("Cluster is reachable", "version", version, "nodeCount", health.NodeCount)
 
 	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
 		Type:               operatorv1alpha1.ConditionTypeReachable,
@@ -62,7 +54,7 @@ func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alp
 		ObservedGeneration: cluster.Generation,
 	})
 
-	return version, nodeCount, cephClusters, ctrl.Result{}, nil
+	return health, nil
 }
 
 // getRESTConfigForCluster generates the configuration to connect to a Kubernetes cluster
