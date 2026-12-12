@@ -159,8 +159,10 @@ func main() {
 
 	cfg := ctrl.GetConfigOrDie()
 
-	// Initialize Database connection
-	initDatabase(ctx, cfg, autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
+	// Initialize Database connection. The controllers share the client, which reports itself
+	// as not connected until the background connection succeeds.
+	dbClient := &db.Client{}
+	initDatabase(ctx, cfg, dbClient, autoDatabaseConnect, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName)
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -279,6 +281,7 @@ func main() {
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
 		OperatorNamespace: operatorNamespace,
+		DB:                dbClient,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Organization")
 		os.Exit(1)
@@ -293,6 +296,7 @@ func main() {
 			Path:           gitopsPath,
 			TargetRevision: gitopsTargetRevision,
 		},
+		DB: dbClient,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Project")
 		os.Exit(1)
@@ -311,6 +315,7 @@ func main() {
 		ArgoCDDefaultConfig: argocdDefaultConfig,
 		ArgoCDHAConfig:      argocdHAConfig,
 		InstallWithoutCNI:   installWithoutCNI,
+		Helm:                management.SDKHelmInstaller{},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create management controller")
 		os.Exit(1)
@@ -416,7 +421,7 @@ func argoCDCRDsPresent(cfg *rest.Config) bool {
 
 // initDatabase connects to the Superphenix Database in the background, retrying every 30 seconds
 // until it succeeds or ctx is cancelled.
-func initDatabase(ctx context.Context, cfg *rest.Config, autoDatabaseConnect bool, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName string) {
+func initDatabase(ctx context.Context, cfg *rest.Config, dbClient *db.Client, autoDatabaseConnect bool, operatorNamespace, databaseHost, databasePort, databaseUser, databasePassword, databaseName string) {
 	if databaseHost == "" && !autoDatabaseConnect {
 		setupLog.Info("Superphenix Database connection parameters not provided; database-related features will be disabled")
 		return
@@ -453,7 +458,7 @@ func initDatabase(ctx context.Context, cfg *rest.Config, autoDatabaseConnect boo
 				user = string(secret.Data["username"])
 			}
 
-			if err := db.InitDatabase(host, user, password, name, port); err != nil {
+			if err := dbClient.Connect(host, user, password, name, port); err != nil {
 				setupLog.Error(err, "Failed to initialize database connection, retrying", "retryIn", retryInterval)
 				if !sleep(ctx, retryInterval) {
 					return

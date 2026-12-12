@@ -24,13 +24,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/db/dbtest"
 	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
-const testProjectID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+const (
+	testProjectID     = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+	msgDBNotConnected = "Superphenix Database connection not initialized"
+)
 
 func newTestReconciler(t *testing.T, objects ...client.Object) *Reconciler {
 	t.Helper()
@@ -830,5 +836,117 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 	}
 	if applicationCount != 1 {
 		t.Errorf("rendered %d Applications, want exactly one", applicationCount)
+	}
+}
+
+func TestReconcileDatabaseBinding(t *testing.T) {
+	storeErr := errors.New("db down")
+	tests := []struct {
+		name        string
+		store       func() db.Store
+		wantStatus  metav1.ConditionStatus
+		wantReason  string
+		wantMessage string
+		wantErr     error
+	}{
+		{
+			name: "found",
+			store: func() db.Store {
+				f := dbtest.NewConnected()
+				f.AddProject(testProjectID)
+				return f
+			},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  operatorv1alpha1.ReasonBoundFound,
+			wantMessage: "Project is bound to the Superphenix Database",
+		},
+		{
+			name:        "not found",
+			store:       func() db.Store { return dbtest.NewConnected() },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: "Project not found in Superphenix Database",
+		},
+		{
+			name:        "not connected",
+			store:       func() db.Store { return &dbtest.Fake{} },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: msgDBNotConnected,
+		},
+		{
+			name:        "nil store",
+			store:       func() db.Store { return nil },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: msgDBNotConnected,
+		},
+		{
+			name: "store error",
+			store: func() db.Store {
+				f := dbtest.NewConnected()
+				f.SetError(storeErr)
+				return f
+			},
+			wantErr: storeErr,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestReconciler(t)
+			r.DB = tt.store()
+			proj := newTestProject()
+
+			err := r.reconcileDatabaseBinding(context.Background(), proj)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cond := meta.FindStatusCondition(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
+			if cond == nil {
+				t.Fatal("Bound condition not set")
+			}
+			if cond.Status != tt.wantStatus || cond.Reason != tt.wantReason || cond.Message != tt.wantMessage {
+				t.Errorf("Bound = %s/%s/%q, want %s/%s/%q", cond.Status, cond.Reason, cond.Message, tt.wantStatus, tt.wantReason, tt.wantMessage)
+			}
+		})
+	}
+}
+
+func TestReconcileRequeuesWhileDatabaseNotConnected(t *testing.T) {
+	org := &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: "spx"},
+		Status: operatorv1alpha1.OrganizationStatus{Conditions: []metav1.Condition{{
+			Type:               operatorv1alpha1.ConditionTypeBound,
+			Status:             metav1.ConditionTrue,
+			Reason:             operatorv1alpha1.ReasonBoundFound,
+			Message:            "bound",
+			LastTransitionTime: metav1.Now(),
+		}}},
+	}
+	project := newTestProject()
+	project.Spec.OrganizationRef.Name = org.Name
+	r := newTestReconciler(t, org, project)
+	r.DB = &dbtest.Fake{}
+
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(project)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != 30*time.Second {
+		t.Fatalf("RequeueAfter = %v, want 30s", res.RequeueAfter)
+	}
+	cond := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeBound)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Message != msgDBNotConnected {
+		t.Fatalf("Bound condition = %+v, want False with the not-initialized message", cond)
+	}
+	gitOps := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeGitOpsReady)
+	if gitOps == nil || gitOps.Reason != operatorv1alpha1.ReasonGitOpsProjectNotBound {
+		t.Fatalf("GitOpsReady condition = %+v, want reason %s", gitOps, operatorv1alpha1.ReasonGitOpsProjectNotBound)
 	}
 }

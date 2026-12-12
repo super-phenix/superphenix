@@ -58,6 +58,10 @@ type Reconciler struct {
 
 	// GitOpsConfig is the default GitOps configuration for projects.
 	GitOpsConfig GitOpsConfig
+
+	// DB checks that Projects exist in the Superphenix database. A nil DB is treated as not
+	// connected.
+	DB db.Store
 }
 
 // GitOpsConfig defines the default GitOps configuration for projects.
@@ -431,8 +435,8 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, proj *operato
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Project not found in Superphenix Database"
 
-	if db.Connected() {
-		found, err := db.ProjectExists(proj.Spec.ProjectID)
+	if r.DB != nil && r.DB.Connected() {
+		found, err := r.DB.ProjectExists(ctx, proj.Spec.ProjectID)
 		if err != nil {
 			return err
 		}

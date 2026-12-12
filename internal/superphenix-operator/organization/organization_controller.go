@@ -40,6 +40,10 @@ type Reconciler struct {
 	// OperatorNamespace is the namespace the operator watches. When empty, all
 	// namespaces are reconciled.
 	OperatorNamespace string
+
+	// DB checks that Organizations exist in the Superphenix database. A nil DB is treated as
+	// not connected.
+	DB db.Store
 }
 
 // SetupWithManager registers the controller with the Manager.
@@ -200,9 +204,9 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, org *operator
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Organization not found in Superphenix Database"
 
-	connected = db.Connected()
+	connected = r.DB != nil && r.DB.Connected()
 	if connected {
-		found, err := db.OrganizationExists(org.Spec.OrganizationID)
+		found, err := r.DB.OrganizationExists(ctx, org.Spec.OrganizationID)
 		if err != nil {
 			return true, err
 		}
