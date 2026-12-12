@@ -17,6 +17,19 @@ spec:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+  {{- if and (include "superphenix-operator.metricsEnabled" .) .Values.networkPolicy.metrics.enabled }}
+  # Allow metrics scrapers to reach the operator metrics port
+  - from:
+    - namespaceSelector:
+        {{- toYaml .Values.networkPolicy.metrics.namespaceSelector | nindent 8 }}
+      {{- with .Values.networkPolicy.metrics.podSelector }}
+      podSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    ports:
+    - port: {{ include "superphenix-operator.metricsPort" . | int }}
+      protocol: TCP
+  {{- end }}
   egress:
   - to:
     - namespaceSelector:

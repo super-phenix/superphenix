@@ -13,6 +13,27 @@
 # and a CNI is available and functional.
 installOnClusterWithoutCNI: false
 
+# -- Release namespace configuration.
+namespace:
+  # -- Create the release Namespace from the chart. Kept true by default for backward compatibility.
+  # The Namespace carries the `helm.sh/resource-policy: keep` annotation, so Helm never deletes it
+  # (nor everything deployed inside it) on uninstall or when this is switched to false.
+  # IMPORTANT: when upgrading from a chart version that did not set this annotation, upgrade once with
+  # `create: true` first so the annotation lands on the live Namespace, then switch to false.
+  # Otherwise Helm deletes the Namespace and everything in it.
+  create: true
+  podSecurity:
+    # -- Pod Security Admission level enforced on the namespace (`pod-security.kubernetes.io/enforce`).
+    # Privileged is required because the operator (and the managed ArgoCD) use `hostNetwork` when
+    # installOnClusterWithoutCNI is enabled, and because the management stack deployed into this
+    # namespace contains workloads that do not fit the baseline/restricted profiles.
+    # Set to "" to not render the label.
+    enforce: privileged
+  # -- Extra labels for the Namespace.
+  labels: {}
+  # -- Extra annotations for the Namespace.
+  annotations: {}
+
 # -- Number of replicas for the operator deployment.
 replicaCount: 1
 
@@ -21,12 +42,107 @@ leaderElection:
   # -- Enable leader election for the operator, necessary if running multiple replicas.
   enabled: true
 
+# -- PodDisruptionBudget for the operator pods.
+# The PDB is only rendered when enabled AND replicaCount > 1: with a single replica, a PDB either
+# does nothing (maxUnavailable: 1) or blocks node drains (minAvailable: 1).
+# The selector excludes the toolbox pods, which share the operator selector labels.
+podDisruptionBudget:
+  # -- Enable the PodDisruptionBudget (only rendered when replicaCount > 1).
+  enabled: true
+  # -- Minimum number of available operator pods (number or percentage).
+  # When set, it takes precedence over maxUnavailable (a PDB accepts only one of them).
+  minAvailable: null
+  # -- Maximum number of unavailable operator pods (number or percentage). Used when minAvailable is null.
+  maxUnavailable: 1
+
+# -- Topology spread constraints for the operator pods, passed through verbatim (string values support `tpl`).
+# Entries without a `labelSelector` get one matching the operator pods only (the toolbox is excluded).
+# Example:
+#   - maxSkew: 1
+#     topologyKey: kubernetes.io/hostname
+#     whenUnsatisfiable: ScheduleAnyway
+topologySpreadConstraints: []
+
 # -- Metrics configuration.
 metrics:
   # -- The address the metric endpoint binds to. Use "0" to disable.
+  # Use ":8443" for HTTPS or ":8080" for HTTP. When enabled, a metrics Service is created.
   bindAddress: "0" # Disable by default
-  # -- Whether to secure the metrics endpoint with TLS.
+  # -- Whether to secure the metrics endpoint with TLS. The secure endpoint authenticates and authorizes
+  # callers with TokenReview/SubjectAccessReview: scrapers must present a ServiceAccount token bound to the
+  # `<fullname>-metrics-reader` ClusterRole (created by the chart). The certificate is self-signed.
   secure: true
+
+  # -- Prometheus Operator ServiceMonitor.
+  serviceMonitor:
+    # -- Create a ServiceMonitor (requires the monitoring.coreos.com CRDs).
+    enabled: false
+    # -- Extra labels for the ServiceMonitor (e.g. to match the Prometheus serviceMonitorSelector).
+    labels: {}
+    # -- Annotations for the ServiceMonitor.
+    annotations: {}
+    # -- Scrape interval. Uses the Prometheus default if empty.
+    interval: 30s
+    # -- Scrape timeout. Uses the Prometheus default if empty.
+    scrapeTimeout: 10s
+    # -- Relabelings applied before scraping.
+    relabelings: []
+    # -- Relabelings applied to the scraped samples.
+    metricRelabelings: []
+    # -- TLS configuration used when metrics.secure is true. controller-runtime serves a self-signed
+    # certificate, hence insecureSkipVerify. Provide a CA and serverName if you configured a real certificate.
+    tlsConfig:
+      insecureSkipVerify: true
+    # -- Secret holding the bearer token used when metrics.secure is true. If name is empty, the Prometheus
+    # ServiceAccount token is used (bearerTokenFile). Either way, the identity must be bound to the
+    # `<fullname>-metrics-reader` ClusterRole.
+    bearerTokenSecret:
+      name: ""
+      key: token
+
+  # -- Prometheus Operator PrometheusRule with alerts on the operator metrics.
+  prometheusRule:
+    # -- Create a PrometheusRule (requires the monitoring.coreos.com CRDs).
+    enabled: false
+    # -- Extra labels for the PrometheusRule (e.g. to match the Prometheus ruleSelector).
+    additionalLabels: {}
+    # -- Annotations for the PrometheusRule.
+    annotations: {}
+    # -- PromQL label matchers scoping every alert to this operator. Defaults to
+    # `namespace="<release namespace>", job="superphenix-operator"` (the job set by the ServiceMonitor).
+    # Note: with the default honorLabels=false, the `namespace` label of the per-cluster metrics is
+    # renamed `exported_namespace` by Prometheus, and `namespace` holds the operator namespace.
+    selector: ""
+    # -- Built-in alerts. Each can be disabled or tuned individually.
+    rules:
+      # -- A cluster has not been ready for a while.
+      clusterNotReady:
+        enabled: true
+        for: 15m
+        severity: warning
+      # -- The operator cannot reach the API server of a cluster.
+      clusterUnreachable:
+        enabled: true
+        for: 10m
+        severity: critical
+      # -- The operator is disconnected from its database (only exported when a database is configured).
+      databaseDisconnected:
+        enabled: true
+        for: 10m
+        severity: critical
+      # -- The root ArgoCD Application of a cluster has not finished a sync for more than thresholdSeconds.
+      argocdSyncLag:
+        enabled: true
+        for: 15m
+        severity: warning
+        thresholdSeconds: 3600
+      # -- A controller keeps returning reconcile errors.
+      reconcileErrors:
+        enabled: true
+        for: 30m
+        severity: warning
+    # -- Additional raw Prometheus rules appended to the group.
+    additionalRules: []
 
 # -- Health check configuration.
 health:
@@ -35,7 +151,17 @@ health:
 
 # -- Network policy configuration.
 networkPolicy:
+  # -- Enable the NetworkPolicy restricting traffic to/from the operator to the release namespace.
   enabled: false
+  # -- Allow ingress to the metrics port (when metrics are enabled).
+  metrics:
+    # -- Add an ingress rule for the metrics port.
+    enabled: true
+    # -- Namespaces allowed to scrape the metrics port. `{}` selects all namespaces
+    # (the secure endpoint still requires an authorized token).
+    namespaceSelector: {}
+    # -- Optional podSelector further restricting the scrapers (e.g. Prometheus pods).
+    podSelector: {}
 
 # -- Image configuration.
 image:
@@ -80,18 +206,26 @@ securityContext:
     drop:
     - ALL
 
+# -- Security guard rails.
+security:
+  # -- By default the chart refuses to render if securityContext.readOnlyRootFilesystem is not true or if
+  # the seccomp profile (podSecurityContext or securityContext) is not RuntimeDefault/Localhost.
+  # Set to true to bypass this check (not recommended). The toolbox is not subject to this check.
+  allowInsecureOverrides: false
+
 # -- Resource limits and requests for the operator container.
+# The operator runs Helm installs and many informers, so memory usage grows with the number of
+# managed clusters. No CPU limit is set on purpose: CPU throttling slows down reconciliations and
+# leader election renewals, while the request is enough to guarantee a fair share.
 resources:
   limits:
-    # -- CPU limit for the operator.
-    cpu: 500m
     # -- Memory limit for the operator.
-    # memory: 256Mi
+    memory: 512Mi
   requests:
     # -- CPU request for the operator.
-    cpu: 10m
+    cpu: 50m
     # -- Memory request for the operator.
-    memory: 64Mi
+    memory: 128Mi
 
 # -- Node selector for pod assignment.
 nodeSelector: {}
@@ -217,9 +351,17 @@ toolbox:
   imagePullSecrets: []
 
   # -- Pod-level security context for the toolbox.
-  podSecurityContext: {}
+  # The toolbox image runs as root and writes to /root (an emptyDir), so runAsNonRoot is not forced.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
   # -- Container-level security context for the toolbox.
-  securityContext: {}
+  # readOnlyRootFilesystem is not forced as interactive tools may write outside of /root.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
 
   # -- Node selector for toolbox pod assignment.
   nodeSelector: {}

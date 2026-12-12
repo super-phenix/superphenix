@@ -1,7 +1,21 @@
+{{- if .Values.namespace.create }}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Release.Namespace }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}
-    pod-security.kubernetes.io/enforce: privileged
+    {{- with .Values.namespace.podSecurity.enforce }}
+    pod-security.kubernetes.io/enforce: {{ . }}
+    {{- end }}
+    {{- with .Values.namespace.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    # Never let Helm delete the namespace (and everything deployed in it) on uninstall
+    # or when namespace.create is switched to false.
+    helm.sh/resource-policy: keep
+    {{- with .Values.namespace.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

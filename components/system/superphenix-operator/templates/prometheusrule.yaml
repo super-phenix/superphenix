@@ -1,0 +1,87 @@
+{{- if and (include "superphenix-operator.metricsEnabled" .) .Values.metrics.prometheusRule.enabled }}
+{{- $pr := .Values.metrics.prometheusRule }}
+{{- $rules := $pr.rules }}
+{{- $sel := $pr.selector | default (printf "namespace=%q, job=%q" .Release.Namespace (include "superphenix-operator.name" .)) }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "superphenix-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "superphenix-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+    {{- with $pr.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $pr.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  groups:
+    - name: superphenix-operator
+      rules:
+        {{- with $rules.clusterNotReady }}
+        {{- if .enabled }}
+        - alert: SuperphenixClusterNotReady
+          expr: superphenix_operator_cluster_ready{ {{- $sel -}} } == 0
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: Superphenix cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} is not ready.
+            description: The Superphenix cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} has not been ready for more than {{ .for }}.
+        {{- end }}
+        {{- end }}
+        {{- with $rules.clusterUnreachable }}
+        {{- if .enabled }}
+        - alert: SuperphenixClusterUnreachable
+          expr: superphenix_operator_cluster_reachable{ {{- $sel -}} } == 0
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: Superphenix cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} is unreachable.
+            description: The Superphenix operator has not been able to reach the API server of cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} for more than {{ .for }}.
+        {{- end }}
+        {{- end }}
+        {{- with $rules.databaseDisconnected }}
+        {{- if .enabled }}
+        - alert: SuperphenixDatabaseDisconnected
+          expr: superphenix_operator_database_connected{ {{- $sel -}} } == 0
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: The Superphenix operator is disconnected from its database.
+            description: The Superphenix operator pod {{ "{{ $labels.pod }}" }} has been disconnected from the Superphenix database for more than {{ .for }}.
+        {{- end }}
+        {{- end }}
+        {{- with $rules.argocdSyncLag }}
+        {{- if .enabled }}
+        - alert: SuperphenixClusterArgoCDSyncLag
+          expr: (time() - superphenix_operator_cluster_argocd_last_sync_timestamp_seconds{ {{- $sel -}} }) > {{ .thresholdSeconds }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: ArgoCD has not synced Superphenix cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} recently.
+            description: The root ArgoCD Application of cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} last finished a sync {{ "{{ $value | humanizeDuration }}" }} ago (threshold {{ .thresholdSeconds }}s).
+        {{- end }}
+        {{- end }}
+        {{- with $rules.reconcileErrors }}
+        {{- if .enabled }}
+        - alert: SuperphenixOperatorReconcileErrors
+          expr: sum by (controller) (rate(controller_runtime_reconcile_errors_total{ {{- $sel -}} }[15m])) > 0
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+          annotations:
+            summary: The Superphenix operator controller {{ "{{ $labels.controller }}" }} keeps failing to reconcile.
+            description: The {{ "{{ $labels.controller }}" }} controller of the Superphenix operator has been reporting reconcile errors continuously for more than {{ .for }}.
+        {{- end }}
+        {{- end }}
+        {{- with $pr.additionalRules }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}
