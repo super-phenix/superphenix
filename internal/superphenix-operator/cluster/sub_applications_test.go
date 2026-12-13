@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
@@ -30,10 +32,10 @@ func testApplication(name, phase string, startedAt time.Time) client.Object {
 	if name != "c1" { // the root Application is fetched by name, children by label
 		app.SetLabels(map[string]string{version.ClusterLabel: "c1"})
 	}
-	status := map[string]interface{}{"health": map[string]interface{}{"status": "Progressing"}}
+	status := map[string]any{"health": map[string]any{"status": "Progressing"}}
 	if phase != "" {
-		app.Object["operation"] = map[string]interface{}{"sync": map[string]interface{}{"revision": "old"}}
-		status["operationState"] = map[string]interface{}{
+		app.Object["operation"] = map[string]any{"sync": map[string]any{"revision": "old"}}
+		status["operationState"] = map[string]any{
 			"phase":     phase,
 			"startedAt": startedAt.UTC().Format(time.RFC3339),
 		}
@@ -44,14 +46,20 @@ func testApplication(name, phase string, startedAt time.Time) client.Object {
 
 type appState struct {
 	phase     string
-	operation map[string]interface{}
+	operation map[string]any
 }
 
 func runPeriodicSyncOn(t *testing.T, objs ...client.Object) (bool, map[string]appState) {
 	t.Helper()
+	return runPeriodicSyncWith(t, interceptor.Funcs{}, objs...)
+}
+
+func runPeriodicSyncWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (bool, map[string]appState) {
+	t.Helper()
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(applicationGVK, meta.RESTScopeNamespace)
-	c := fake.NewClientBuilder().WithRESTMapper(mapper).WithObjects(objs...).Build()
+	base := fake.NewClientBuilder().WithRESTMapper(mapper).WithObjects(objs...).Build()
+	c := interceptor.NewClient(base, funcs)
 
 	r := &Reconciler{Client: c, OperatorNamespace: testNamespace, SyncPeriod: 5 * time.Minute, SyncTimeout: 15 * time.Minute}
 	triggered := r.runPeriodicSync(context.Background(), &operatorv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c1"}})
@@ -60,7 +68,7 @@ func runPeriodicSyncOn(t *testing.T, objs ...client.Object) (bool, map[string]ap
 	for _, obj := range objs {
 		app := &unstructured.Unstructured{}
 		app.SetGroupVersionKind(applicationGVK)
-		if err := c.Get(context.Background(), types.NamespacedName{Name: obj.GetName(), Namespace: testNamespace}, app); err != nil {
+		if err := base.Get(context.Background(), types.NamespacedName{Name: obj.GetName(), Namespace: testNamespace}, app); err != nil {
 			t.Fatal(err)
 		}
 		if health, _, _ := unstructured.NestedString(app.Object, "status", "health", "status"); health != "Progressing" {
@@ -120,5 +128,32 @@ func TestRunPeriodicSyncWaitsForTermination(t *testing.T) {
 	}
 	if s := states["c1-coredns"]; s.operation != nil {
 		t.Errorf("idle child: operation = %v, want none", s.operation)
+	}
+}
+
+// When the root Application cannot be read, its operation state is unknown: children are not synced.
+func TestRunPeriodicSyncSkipsWhenRootUnreadable(t *testing.T) {
+	failRoot := interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if key.Name == "c1" {
+			return errors.New("apiserver unavailable")
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}}
+	triggered, states := runPeriodicSyncWith(t, failRoot,
+		testApplication("c1", operationPhaseRunning, time.Now()),
+		testApplication("c1-coredns", "", time.Time{}),
+	)
+	if triggered {
+		t.Error("sync triggered although the root Application could not be read")
+	}
+	if s := states["c1-coredns"]; s.operation != nil {
+		t.Errorf("idle child: operation = %v, want none", s.operation)
+	}
+}
+
+func TestRunPeriodicSyncWithoutRootApplication(t *testing.T) {
+	triggered, states := runPeriodicSyncOn(t, testApplication("c1-coredns", "", time.Time{}))
+	if !triggered || states["c1-coredns"].operation == nil {
+		t.Errorf("triggered = %v, operation = %v, want the child synced", triggered, states["c1-coredns"].operation)
 	}
 }

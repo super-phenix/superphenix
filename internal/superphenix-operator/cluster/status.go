@@ -2,11 +2,13 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -15,7 +17,6 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
 /*
@@ -63,102 +64,43 @@ func (r *Reconciler) setCondition(conditions *[]metav1.Condition, newCondition m
 	*conditions = append(*conditions, newCondition)
 }
 
-// isSynced checks if the Cluster's ArgoCDSynced condition is True.
-func (r *Reconciler) isSynced(cluster *operatorv1alpha1.Cluster) bool {
-	for _, c := range cluster.Status.Conditions {
-		if c.Type == operatorv1alpha1.ConditionTypeArgoCDSynced && c.Status == metav1.ConditionTrue {
-			return true
-		}
-	}
-	return false
+// statusUpdate carries the outcome of the reconciliation phases into syncStatus.
+type statusUpdate struct {
+	// App is the cluster's root ArgoCD Application, if it was reconciled.
+	App *unstructured.Unstructured
+	// Health is what the connection phase observed. Zero values leave the status untouched.
+	Health clusterHealth
+	// Err is the first error of the connection, argo and talos phases.
+	Err error
+	// LastSync, when set, replaces Status.LastSync.
+	LastSync *metav1.Time
 }
 
 // syncStatus centralizes the cluster status and phase management.
 // It determines the final status based on the connectivity, ArgoCD application status, and spec.
 // It also updates versions, conditions, phase, and handles the status patch to the Kubernetes API.
-func (r *Reconciler) syncStatus(ctx context.Context, cluster *operatorv1alpha1.Cluster, app *unstructured.Unstructured, k8sVersion string, nodeCount int, cephClusters map[string]apiextensionsv1.JSON, reconcileErr error, lastSync *metav1.Time) (ctrl.Result, error) {
+func (r *Reconciler) syncStatus(ctx context.Context, cluster *operatorv1alpha1.Cluster, update statusUpdate) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	oldStatus := cluster.Status.DeepCopy()
 	patch := client.MergeFrom(cluster.DeepCopy())
+	paused := lifecycleOf(cluster).Pause
 
-	// 1. Update Versions
-	if k8sVersion != "" {
-		cluster.Status.KubernetesVersion = k8sVersion
+	// 1. Observed versions and inventory.
+	applyHealth(cluster, update.Health)
+	if update.Err == nil {
+		r.refreshSuperphenixVersion(ctx, cluster)
 	}
-	if nodeCount > 0 {
-		cluster.Status.NodeCount = nodeCount
-	}
-	if cephClusters != nil {
-		cluster.Status.CephClusters = cephClusters
-	}
-
-	// Update SuperphenixVersion based on the currently deployed superphenix-system chart
-	if reconcileErr == nil {
-		currentVersion, err := version.GetCurrentClusterVersion(ctx, r, cluster.Name, r.OperatorNamespace)
-		if err != nil {
-			log.Error(err, "Failed to get current cluster version")
-		} else if currentVersion != "" {
-			if cluster.Status.SuperphenixVersion != currentVersion {
-				log.Info("Updating superphenix version from deployed chart", "oldVersion", cluster.Status.SuperphenixVersion, "newVersion", currentVersion)
-				cluster.Status.SuperphenixVersion = currentVersion
-			}
-		}
-	}
-
-	// Refresh the per-app status map from the ArgoCD Applications handled by the root app.
 	r.updateAppsStatus(ctx, cluster)
 
-	// 2. Determine Conditions
-	// Check version compatibility with management
+	// 2. Conditions.
 	r.updateCompatibilityCondition(ctx, cluster)
-
-	if reconcileErr != nil {
-		reason := operatorv1alpha1.ReasonHealthCheckFailed
-		condType := operatorv1alpha1.ConditionTypeReady
-
-		if strings.Contains(reconcileErr.Error(), "not supported") {
-			reason = operatorv1alpha1.ReasonInvalidVersion
-		} else if strings.Contains(reconcileErr.Error(), "connection.secretRef is required") {
-			reason = operatorv1alpha1.ReasonConnectionConfigError
-			condType = operatorv1alpha1.ConditionTypeReachable
-		} else if strings.Contains(reconcileErr.Error(), "invalid secret") {
-			reason = operatorv1alpha1.ReasonInvalidSecret
-			condType = operatorv1alpha1.ConditionTypeReachable
-		} else if apierrors.IsNotFound(reconcileErr) || strings.Contains(reconcileErr.Error(), "not found") {
-			// This covers both SecretNotFound and other 404s during reconciliation
-			reason = operatorv1alpha1.ReasonSecretNotFound
-			condType = operatorv1alpha1.ConditionTypeReachable
-		} else if strings.Contains(reconcileErr.Error(), "failed to reconcile clusters ConfigMap") {
-			reason = operatorv1alpha1.ReasonConfigMapReconcileFailed
-		} else if strings.Contains(reconcileErr.Error(), "failed to remove cluster from configmap") {
-			reason = operatorv1alpha1.ReasonConfigMapCleanupFailed
-		}
-
-		r.setCondition(&cluster.Status.Conditions, metav1.Condition{
-			Type:    condType,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: reconcileErr.Error(),
-		})
-
-		// If it was a reachability issue, we also mark Ready as false
-		if condType == operatorv1alpha1.ConditionTypeReachable {
-			r.setCondition(&cluster.Status.Conditions, metav1.Condition{
-				Type:    operatorv1alpha1.ConditionTypeReady,
-				Status:  metav1.ConditionFalse,
-				Reason:  reason,
-				Message: reconcileErr.Error(),
-			})
-		}
+	if update.Err != nil {
+		r.applyReconcileError(cluster, update.Err)
 	}
-
-	// If we have an ArgoCD application, propagate its status
-	if app != nil && (cluster.Spec.Lifecycle == nil || !cluster.Spec.Lifecycle.Pause) {
-		r.applyApplicationStatus(cluster, app)
+	if update.App != nil && !paused {
+		r.applyApplicationStatus(cluster, update.App)
 	}
-
-	// Handle Pause condition
-	if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Pause {
+	if paused {
 		r.setCondition(&cluster.Status.Conditions, metav1.Condition{
 			Type:    operatorv1alpha1.ConditionTypePaused,
 			Status:  metav1.ConditionTrue,
@@ -167,87 +109,148 @@ func (r *Reconciler) syncStatus(ctx context.Context, cluster *operatorv1alpha1.C
 		})
 	}
 
-	// 3. Determine Phase
-	phase := cluster.Status.Phase
-
-	// Default to Deploying if unknown
-	if phase == "" || phase == "Unknown" {
-		phase = "Deploying"
-	}
-
-	// Transitions based on status
-	if reconcileErr != nil {
-		phase = "Error"
-	} else if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Pause {
-		phase = "Paused"
-	} else if r.isSynced(cluster) {
-		// If Synced, we can move to Deployed
-		phase = "Deployed"
-	} else {
-		// If not synced and not error/paused, use whatever applyApplicationStatus set
-		if cluster.Status.Phase != "" {
-			phase = cluster.Status.Phase
-		}
-	}
-
-	// If we are "Deployed" but version mismatch, we should be "Deploying"
-	if phase == "Deployed" && cluster.Status.SuperphenixVersion != cluster.Spec.Version && cluster.Status.SuperphenixVersion != "" {
-		phase = "Deploying"
-	}
-
-	// Log phase change
-	if cluster.Status.Phase != phase {
+	// 3. Phase.
+	if phase := r.nextPhase(cluster, update.Err, paused); cluster.Status.Phase != phase {
 		log.Info("Updating Cluster phase", "oldPhase", cluster.Status.Phase, "newPhase", phase, "cluster", cluster.Name)
 		cluster.Status.Phase = phase
 	}
 
-	// 4. Final Ready Condition Check
-	r.updateReadyCondition(cluster, reconcileErr)
+	// 4. Aggregate Ready condition.
+	r.updateReadyCondition(cluster, update.Err)
 
-	// 5. Update ObservedGeneration and LastSync
+	// 5. ObservedGeneration, LastSync and condition timestamps.
 	cluster.Status.ObservedGeneration = cluster.Generation
-	if lastSync != nil {
-		cluster.Status.LastSync = lastSync
-	} else if oldStatus != nil {
+	if update.LastSync != nil {
+		cluster.Status.LastSync = update.LastSync
+	} else {
 		cluster.Status.LastSync = oldStatus.LastSync
 	}
+	stampConditions(cluster.Status.Conditions, oldStatus.Conditions, cluster.Generation)
 
-	// 6. Set LastTransitionTime for all conditions
-	now := metav1.Now()
-	for i := range cluster.Status.Conditions {
-		cluster.Status.Conditions[i].ObservedGeneration = cluster.Generation
-
-		// Initialize with now, will be overridden if matching old condition is found
-		cluster.Status.Conditions[i].LastTransitionTime = now
-
-		// Find existing condition to preserve LastTransitionTime
-		if oldStatus != nil {
-			for _, oldC := range oldStatus.Conditions {
-				if oldC.Type == cluster.Status.Conditions[i].Type {
-					if oldC.Status == cluster.Status.Conditions[i].Status &&
-						oldC.Reason == cluster.Status.Conditions[i].Reason &&
-						oldC.Message == cluster.Status.Conditions[i].Message &&
-						!oldC.LastTransitionTime.IsZero() {
-						cluster.Status.Conditions[i].LastTransitionTime = oldC.LastTransitionTime
-					}
-					break
-				}
-			}
-		}
-
-		// Ensure it's never zero
-		if cluster.Status.Conditions[i].LastTransitionTime.IsZero() {
-			cluster.Status.Conditions[i].LastTransitionTime = now
-		}
-	}
-
-	// 7. Patch status
+	// 6. Patch.
 	if err := r.Status().Patch(ctx, cluster, patch); err != nil {
 		log.Error(err, "Failed to patch Cluster status")
 		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// applyHealth copies what the connection phase observed into the status. Zero values (nothing
+// observed) leave the previous values in place.
+func applyHealth(cluster *operatorv1alpha1.Cluster, health clusterHealth) {
+	if health.KubernetesVersion != "" {
+		cluster.Status.KubernetesVersion = health.KubernetesVersion
+	}
+	if health.NodeCount > 0 {
+		cluster.Status.NodeCount = health.NodeCount
+	}
+	if health.CephClusters != nil {
+		cluster.Status.CephClusters = health.CephClusters
+	}
+}
+
+// refreshSuperphenixVersion sets SuperphenixVersion from the deployed superphenix-system chart.
+func (r *Reconciler) refreshSuperphenixVersion(ctx context.Context, cluster *operatorv1alpha1.Cluster) {
+	log := logf.FromContext(ctx)
+	currentVersion, err := version.GetCurrentClusterVersion(ctx, r, cluster.Name, r.OperatorNamespace)
+	if err != nil {
+		log.Error(err, "Failed to get current cluster version")
+		return
+	}
+	if currentVersion != "" && cluster.Status.SuperphenixVersion != currentVersion {
+		log.Info("Updating superphenix version from deployed chart",
+			"oldVersion", cluster.Status.SuperphenixVersion, "newVersion", currentVersion)
+		cluster.Status.SuperphenixVersion = currentVersion
+	}
+}
+
+// classifyReconcileError maps a reconcile error to the condition it should be reported on and the
+// reason to use.
+func classifyReconcileError(err error) (condType, reason string) {
+	msg := err.Error()
+	switch {
+	case errors.Is(err, errTalos):
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonTalosManagerFailed
+	case strings.Contains(msg, "not supported"):
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonInvalidVersion
+	case strings.Contains(msg, "connection.secretRef is required"):
+		return operatorv1alpha1.ConditionTypeReachable, operatorv1alpha1.ReasonConnectionConfigError
+	case strings.Contains(msg, "invalid secret"):
+		return operatorv1alpha1.ConditionTypeReachable, operatorv1alpha1.ReasonInvalidSecret
+	case apierrors.IsNotFound(err) || strings.Contains(msg, "not found"):
+		// This covers both SecretNotFound and other 404s during reconciliation.
+		return operatorv1alpha1.ConditionTypeReachable, operatorv1alpha1.ReasonSecretNotFound
+	case strings.Contains(msg, "failed to reconcile clusters ConfigMap"):
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonConfigMapReconcileFailed
+	case strings.Contains(msg, "failed to remove cluster from configmap"):
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonConfigMapCleanupFailed
+	default:
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonHealthCheckFailed
+	}
+}
+
+// applyReconcileError records a reconcile error on the condition it belongs to. Reachability
+// failures also mark the cluster not Ready.
+func (r *Reconciler) applyReconcileError(cluster *operatorv1alpha1.Cluster, err error) {
+	condType, reason := classifyReconcileError(err)
+	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
+		Type:    condType,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: err.Error(),
+	})
+	if condType == operatorv1alpha1.ConditionTypeReachable {
+		r.setCondition(&cluster.Status.Conditions, metav1.Condition{
+			Type:    operatorv1alpha1.ConditionTypeReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  reason,
+			Message: err.Error(),
+		})
+	}
+}
+
+// nextPhase computes the cluster phase. cluster.Status.Phase may already have been updated from the
+// ArgoCD Application by applyApplicationStatus.
+func (r *Reconciler) nextPhase(cluster *operatorv1alpha1.Cluster, reconcileErr error, paused bool) string {
+	phase := cluster.Status.Phase
+	switch {
+	case reconcileErr != nil:
+		phase = operatorv1alpha1.ClusterPhaseError
+	case paused:
+		phase = operatorv1alpha1.ClusterPhasePaused
+	case meta.IsStatusConditionTrue(cluster.Status.Conditions, operatorv1alpha1.ConditionTypeArgoCDSynced):
+		phase = operatorv1alpha1.ClusterPhaseDeployed
+	case phase == "":
+		phase = operatorv1alpha1.ClusterPhaseDeploying
+	}
+
+	// Synced, but the deployed version is not the requested one yet.
+	deployed := cluster.Status.SuperphenixVersion
+	if phase == operatorv1alpha1.ClusterPhaseDeployed && deployed != "" && deployed != cluster.Spec.Version {
+		phase = operatorv1alpha1.ClusterPhaseDeploying
+	}
+	return phase
+}
+
+// stampConditions sets ObservedGeneration on every condition and keeps the LastTransitionTime of
+// conditions that did not change since the previous status.
+func stampConditions(conditions, previous []metav1.Condition, generation int64) {
+	now := metav1.Now()
+	for i := range conditions {
+		c := &conditions[i]
+		c.ObservedGeneration = generation
+		c.LastTransitionTime = now
+		for _, old := range previous {
+			if old.Type != c.Type {
+				continue
+			}
+			if old.Status == c.Status && old.Reason == c.Reason && old.Message == c.Message && !old.LastTransitionTime.IsZero() {
+				c.LastTransitionTime = old.LastTransitionTime
+			}
+			break
+		}
+	}
 }
 
 // applyApplicationStatus propagates the status of the ArgoCD Application to the Cluster resource.
@@ -266,44 +269,45 @@ func (r *Reconciler) applyApplicationStatus(cluster *operatorv1alpha1.Cluster, a
 		status = metav1.ConditionTrue
 		reason = operatorv1alpha1.ReasonArgoCDSynced
 		message = "ArgoCD Application is synced"
-		phase = "Deployed"
+		phase = operatorv1alpha1.ClusterPhaseDeployed
 	case "OutOfSync":
 		status = metav1.ConditionFalse
 		reason = operatorv1alpha1.ReasonArgoCDOutOfSync
 		message = "ArgoCD Application is out of sync"
-		phase = "OutOfSync"
+		phase = operatorv1alpha1.ClusterPhaseOutOfSync
 	case "Unknown":
 		status = metav1.ConditionUnknown
 		reason = operatorv1alpha1.ReasonArgoCDUnknown
 		message = "ArgoCD Application status is unknown"
-		phase = "Unknown"
+		phase = operatorv1alpha1.ClusterPhaseUnknown
 	case "Syncing":
 		status = metav1.ConditionFalse
 		reason = operatorv1alpha1.ReasonArgoCDSyncing
 		message = "ArgoCD Application is syncing"
-		phase = "Deploying"
+		phase = operatorv1alpha1.ClusterPhaseDeploying
 	case "":
 		status = metav1.ConditionUnknown
 		reason = operatorv1alpha1.ReasonArgoCDUnknown
 		message = "ArgoCD Application sync status is not yet available"
 		phase = cluster.Status.Phase
 		if phase == "" {
-			phase = "Unknown"
+			phase = operatorv1alpha1.ClusterPhaseUnknown
 		}
 	default:
 		status = metav1.ConditionFalse
 		reason = operatorv1alpha1.ReasonArgoCDSyncFailed
 		message = fmt.Sprintf("ArgoCD Application sync status: %s", syncStatus)
-		phase = "Error"
+		phase = operatorv1alpha1.ClusterPhaseError
 	}
 
-	if healthStatus == "Degraded" {
-		phase = "Error"
+	switch healthStatus {
+	case "Degraded":
+		phase = operatorv1alpha1.ClusterPhaseError
 		message = fmt.Sprintf("%s (Health: %s)", message, healthStatus)
 		status = metav1.ConditionFalse
 		reason = operatorv1alpha1.ReasonHealthCheckFailed
-	} else if healthStatus == "Suspended" || healthStatus == "Missing" {
-		phase = "Unknown"
+	case "Suspended", "Missing":
+		phase = operatorv1alpha1.ClusterPhaseUnknown
 		message = fmt.Sprintf("%s (Health: %s)", message, healthStatus)
 		status = metav1.ConditionUnknown
 	}
@@ -320,80 +324,37 @@ func (r *Reconciler) applyApplicationStatus(cluster *operatorv1alpha1.Cluster, a
 // updateReadyCondition calculates the aggregate Ready condition for the Cluster.
 // It considers reachability, ArgoCD synchronization status, compatibility, and any reconciliation errors.
 func (r *Reconciler) updateReadyCondition(cluster *operatorv1alpha1.Cluster, reconcileErr error) {
-	reachable := false
-	var reachableCond *metav1.Condition
-	for i := range cluster.Status.Conditions {
-		if cluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeReachable {
-			reachableCond = &cluster.Status.Conditions[i]
-			if reachableCond.Status == metav1.ConditionTrue {
-				reachable = true
-			}
-			break
-		}
-	}
+	conditions := cluster.Status.Conditions
+	reachable := meta.FindStatusCondition(conditions, operatorv1alpha1.ConditionTypeReachable)
+	compatible := meta.FindStatusCondition(conditions, operatorv1alpha1.ConditionTypeCompatibleVersion)
+	argoSynced := meta.FindStatusCondition(conditions, operatorv1alpha1.ConditionTypeArgoCDSynced)
 
-	var argoSyncedCond *metav1.Condition
-	for i := range cluster.Status.Conditions {
-		if cluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeArgoCDSynced {
-			argoSyncedCond = &cluster.Status.Conditions[i]
-			break
-		}
-	}
-
-	var compatibleCond *metav1.Condition
-	for i := range cluster.Status.Conditions {
-		if cluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeCompatibleVersion {
-			compatibleCond = &cluster.Status.Conditions[i]
-			break
-		}
-	}
-
-	// Use existing Ready condition if set by syncStatus (e.g. for errors)
-	var readyCond *metav1.Condition
-	for i := range cluster.Status.Conditions {
-		if cluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeReady {
-			readyCond = &cluster.Status.Conditions[i]
-			break
-		}
-	}
-
-	readyStatus := metav1.ConditionTrue
-	readyReason := operatorv1alpha1.ReasonReconcileSuccess
-	readyMessage := "Cluster is ready"
-
-	// If we have an error from the current reconciliation pass, use it.
-	if reconcileErr != nil && readyCond != nil && readyCond.Status == metav1.ConditionFalse {
-		readyStatus = readyCond.Status
-		readyReason = readyCond.Reason
-		readyMessage = readyCond.Message
-	}
-
-	if !reachable {
-		readyStatus = metav1.ConditionFalse
-		readyReason = operatorv1alpha1.ReasonConnectionFailed
-		readyMessage = "Cluster is unreachable"
-		if reachableCond != nil && reachableCond.Message != "" {
-			readyMessage = fmt.Sprintf("Cluster is unreachable: %s", reachableCond.Message)
-		}
-	} else if compatibleCond != nil && compatibleCond.Status == metav1.ConditionFalse {
-		readyStatus = metav1.ConditionFalse
-		readyReason = compatibleCond.Reason
-		readyMessage = compatibleCond.Message
-	} else if argoSyncedCond != nil && argoSyncedCond.Status != metav1.ConditionTrue {
-		// Only override if not already in Error/False state from reconcileErr
-		if readyStatus != metav1.ConditionFalse {
-			readyStatus = argoSyncedCond.Status
-			readyReason = argoSyncedCond.Reason
-			readyMessage = argoSyncedCond.Message
-		}
-	}
-
-	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
+	ready := metav1.Condition{
 		Type:    operatorv1alpha1.ConditionTypeReady,
-		Status:  readyStatus,
-		Reason:  readyReason,
-		Message: readyMessage,
-	})
+		Status:  metav1.ConditionTrue,
+		Reason:  operatorv1alpha1.ReasonReconcileSuccess,
+		Message: "Cluster is ready",
+	}
+
+	// Keep the failure recorded by applyReconcileError for this reconciliation pass.
+	if current := meta.FindStatusCondition(conditions, operatorv1alpha1.ConditionTypeReady); reconcileErr != nil &&
+		current != nil && current.Status == metav1.ConditionFalse {
+		ready.Status, ready.Reason, ready.Message = current.Status, current.Reason, current.Message
+	}
+
+	switch {
+	case reachable == nil || reachable.Status != metav1.ConditionTrue:
+		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionFailed, "Cluster is unreachable"
+		if reachable != nil && reachable.Message != "" {
+			ready.Message = "Cluster is unreachable: " + reachable.Message
+		}
+	case compatible != nil && compatible.Status == metav1.ConditionFalse:
+		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, compatible.Reason, compatible.Message
+	case argoSynced != nil && argoSynced.Status != metav1.ConditionTrue && ready.Status != metav1.ConditionFalse:
+		ready.Status, ready.Reason, ready.Message = argoSynced.Status, argoSynced.Reason, argoSynced.Message
+	}
+
+	r.setCondition(&cluster.Status.Conditions, ready)
 }
 
 // updateCompatibilityCondition ensures the cluster version is supported by the management version.
@@ -451,21 +412,14 @@ func (r *Reconciler) updateAppsStatus(ctx context.Context, cluster *operatorv1al
 		return
 	}
 
-	apps := make(map[string]operatorv1alpha1.ClusterApp, len(subApps))
-	for i := range subApps {
-		app := &subApps[i]
-		name := app.GetName()
-		if name == "" || name == cluster.Name {
-			continue
-		}
-		apps[name] = buildClusterApp(app)
-	}
-
-	if len(apps) == 0 {
+	if len(subApps) == 0 {
 		cluster.Status.Apps = nil
 		return
 	}
-	cluster.Status.Apps = apps
+	cluster.Status.Apps = make(map[string]operatorv1alpha1.ClusterApp, len(subApps))
+	for i := range subApps {
+		cluster.Status.Apps[subApps[i].GetName()] = buildClusterApp(&subApps[i])
+	}
 }
 
 // buildClusterApp extracts the observable fields the operator reports for a single ArgoCD
@@ -508,7 +462,7 @@ func applicationTargetRevision(app *unstructured.Unstructured) string {
 	if !found || len(sources) == 0 {
 		return ""
 	}
-	first, ok := sources[0].(map[string]interface{})
+	first, ok := sources[0].(map[string]any)
 	if !ok {
 		return ""
 	}

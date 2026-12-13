@@ -38,11 +38,12 @@ func (r *Reconciler) validateTopology(cluster *v1alpha1.Cluster) error {
 	topology := cluster.Spec.DeploymentTopology
 	clusterType := cluster.Spec.Type
 
-	if topology == "" {
+	switch topology {
+	case "":
 		if clusterType == nil || *clusterType != v1alpha1.ClusterTypeManagement {
 			return fmt.Errorf("cluster type must be Management when topology is empty")
 		}
-	} else if topology == v1alpha1.DeploymentTopologyDecoupled {
+	case v1alpha1.DeploymentTopologyDecoupled:
 		if clusterType == nil || (*clusterType != v1alpha1.ClusterTypeStorage && *clusterType != v1alpha1.ClusterTypeWorkload) {
 			return fmt.Errorf("cluster type must be Storage or Workload when topology is Decoupled")
 		}

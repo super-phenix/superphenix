@@ -57,6 +57,9 @@ const (
 	ReasonConfigMapReconcileFailed = "ConfigMapReconcileFailed"
 	// ReasonConfigMapCleanupFailed is used when removing the cluster from the clusters ConfigMap fails.
 	ReasonConfigMapCleanupFailed = "ConfigMapCleanupFailed"
+	// ReasonTalosManagerFailed is used when the talos-manager Application, its removal, PXE setup or the
+	// generated connection Secret fails.
+	ReasonTalosManagerFailed = "TalosManagerFailed"
 
 	// ConditionTypePaused represents the status when the cluster synchronization is paused.
 	ConditionTypePaused = "Paused"
@@ -67,6 +70,16 @@ const (
 
 	// ReasonDeleting is used when the cluster is being deleted.
 	ReasonDeleting = "Deleting"
+)
+
+// Values of ClusterStatus.Phase.
+const (
+	ClusterPhaseDeployed  = "Deployed"
+	ClusterPhaseDeploying = "Deploying"
+	ClusterPhaseOutOfSync = "OutOfSync"
+	ClusterPhaseError     = "Error"
+	ClusterPhasePaused    = "Paused"
+	ClusterPhaseUnknown   = "Unknown"
 )
 
 // DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
@@ -112,7 +125,7 @@ const (
 )
 
 // ClusterSpec defines the desired state of Cluster.
-// +kubebuilder:validation:XValidation:rule="!has(self.deploymentTopology) || self.deploymentTopology == '' ? has(self.type) && string(self.type) == 'Management' : true",message="Type must be Management when topology is empty"
+// +kubebuilder:validation:XValidation:rule="!has(self.deploymentTopology) || size(self.deploymentTopology) == 0 ? has(self.type) && string(self.type) == 'Management' : true",message="Type must be Management when topology is empty"
 // +kubebuilder:validation:XValidation:rule="has(self.deploymentTopology) && self.deploymentTopology == 'Decoupled' ? has(self.type) && (string(self.type) == 'Storage' || string(self.type) == 'Workload') : true",message="Type must be Storage or Workload when topology is Decoupled"
 type ClusterSpec struct {
 	// DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
@@ -131,7 +144,10 @@ type ClusterSpec struct {
 	TalosManagementMode TalosManagementMode `json:"talosManagementMode,omitempty"`
 
 	// TalosManagerConfiguration is a YAML dict of unknown values that will be passed to the talos-manager chart.
+	// It must be an object (map); scalars and lists are rejected.
 	// +optional
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:pruning:PreserveUnknownFields
 	TalosManagerConfiguration *apiextensionsv1.JSON `json:"talosManagerConfiguration,omitempty"`
 
 	// Region is the geographic region where this cluster is located.
@@ -145,7 +161,10 @@ type ClusterSpec struct {
 	AvailabilityZone string `json:"availabilityZone"`
 
 	// SystemConfiguration is a YAML dict of unknown values that will be passed to the system configuration chart.
+	// It must be an object (map); scalars and lists are rejected.
 	// +optional
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:pruning:PreserveUnknownFields
 	SystemConfiguration *apiextensionsv1.JSON `json:"systemConfiguration,omitempty"`
 
 	// SystemLocation specifies the location of the Superphenix system chart.
@@ -217,6 +236,7 @@ const (
 )
 
 // ClusterConnectionSpec defines the parameters to connect to the remote cluster.
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Remote' || has(self.secretRef)",message="secretRef is required when mode is Remote"
 type ClusterConnectionSpec struct {
 	// Mode specifies the connection mode (Remote or Local).
 	// +kubebuilder:validation:Required
@@ -238,6 +258,7 @@ type ClusterConnectionSpec struct {
 type SecretReference struct {
 	// Name of the secret
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 
 	// Namespace of the secret. If empty, the namespace of the Cluster is used.

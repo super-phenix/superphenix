@@ -1,12 +1,15 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"github.com/super-phenix/superphenix/pkg/argocd"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"gopkg.in/yaml.v3"
@@ -20,7 +23,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -28,6 +30,8 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
 
@@ -58,6 +62,10 @@ type Reconciler struct {
 
 	// GitOpsConfig is the default GitOps configuration for projects.
 	GitOpsConfig GitOpsConfig
+
+	// DB checks that Projects exist in the Superphenix database. A nil DB is treated as not
+	// connected.
+	DB db.Store
 }
 
 // GitOpsConfig defines the default GitOps configuration for projects.
@@ -70,11 +78,7 @@ type GitOpsConfig struct {
 // SetupWithManager registers the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&operatorv1alpha1.Project{}, builder.WithPredicates(predicate.Funcs{
-			UpdateFunc: func(e event.UpdateEvent) bool {
-				return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
-			},
-		})).
+		For(&operatorv1alpha1.Project{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// Restore the repository Secret if it is modified or deleted out of band. Metadata-only
 		// so it shares the operator's existing Secret informer instead of caching Secret data.
 		Watches(
@@ -109,6 +113,13 @@ func (r *Reconciler) findProjectsForSecret(ctx context.Context, obj client.Objec
 
 // Reconcile reconciles the state of a Project resource.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	start := time.Now()
+	res, err := r.reconcile(ctx, req)
+	metrics.ObserveReconcile("project", start, metrics.Result(res, err, 0))
+	return res, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	if r.OperatorNamespace != "" && req.Namespace != r.OperatorNamespace {
@@ -132,9 +143,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Reconcile Organization reference
-	stop, res, err = r.reconcileOrganization(ctx, proj)
-	if err != nil || stop {
-		return res, err
+	org, err := r.reconcileOrganization(ctx, proj)
+	if err != nil || org == nil {
+		return r.notBound(ctx, proj, err)
 	}
 
 	// Reconcile Availability Zones
@@ -147,48 +158,48 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	// Check if Project is Bound
-	boundCond := meta.FindStatusCondition(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
-	if boundCond == nil || boundCond.Status != metav1.ConditionTrue {
+	if !meta.IsStatusConditionTrue(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound) {
 		log.Info("Project is not bound to the database, skipping business logic", "name", proj.Name)
 		setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, "Project is not bound to the Superphenix Database")
-		proj.Status.ObservedGeneration = proj.Generation
-		proj.Status.DisplayName = proj.Name
-		if proj.Spec.Name != "" {
-			proj.Status.DisplayName = proj.Spec.Name
-		}
-		if err := r.Status().Update(ctx, proj); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		return r.notBound(ctx, proj, nil)
 	}
 
 	// Reconcile GitOps
-	if err := r.reconcileGitOps(ctx, proj); err != nil {
+	if err := r.reconcileGitOps(ctx, proj, org); err != nil {
 		log.Error(err, "Failed to reconcile GitOps")
 		// Surface the failure reason set by reconcileGitOps.
-		if statusErr := r.Status().Update(ctx, proj); statusErr != nil {
+		if statusErr := r.updateStatus(ctx, proj); statusErr != nil {
 			log.Error(statusErr, "Failed to update Project status")
 		}
 		return ctrl.Result{}, err
 	}
 
+	return ctrl.Result{}, r.updateStatus(ctx, proj)
+}
+
+// updateStatus writes the Project status, refreshing the fields derived from the spec.
+func (r *Reconciler) updateStatus(ctx context.Context, proj *operatorv1alpha1.Project) error {
 	proj.Status.ObservedGeneration = proj.Generation
-	proj.Status.DisplayName = proj.Name
-	if proj.Spec.Name != "" {
-		proj.Status.DisplayName = proj.Spec.Name
-	}
-	if err := r.Status().Update(ctx, proj); err != nil {
+	proj.Status.DisplayName = cmp.Or(proj.Spec.Name, proj.Name)
+	return r.Status().Update(ctx, proj)
+}
+
+// notBound persists the status of a Project that cannot be bound yet and retries later. A
+// non-nil err is returned as is, without touching the status.
+func (r *Reconciler) notBound(ctx context.Context, proj *operatorv1alpha1.Project, err error) (ctrl.Result, error) {
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-
-	return ctrl.Result{}, nil
+	if err := r.updateStatus(ctx, proj); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
 func (r *Reconciler) reconcileFinalizers(ctx context.Context, proj *operatorv1alpha1.Project) (bool, ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if !proj.ObjectMeta.DeletionTimestamp.IsZero() {
+	if !proj.DeletionTimestamp.IsZero() {
 		if !controllerutil.ContainsFinalizer(proj, FinalizerName) {
 			return true, ctrl.Result{}, nil
 		}
@@ -237,8 +248,7 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, proj *operatorv1al
 // It returns an empty reason once both are confirmed gone; otherwise the Deleting condition reason and
 // message describing what deletion is waiting on, and the error if a step failed.
 func (r *Reconciler) cleanupGitOps(ctx context.Context, proj *operatorv1alpha1.Project) (string, string, error) {
-	projectSPXID := spxId.ToSPXID(proj.Spec.ProjectID)
-	appKey := types.NamespacedName{Name: fmt.Sprintf("gitops-%s", projectSPXID), Namespace: projectSPXID}
+	appKey := gitopsApplicationKey(proj)
 
 	app := &argov1alpha1.Application{}
 	if err := r.Get(ctx, appKey, app); err == nil {
@@ -248,10 +258,11 @@ func (r *Reconciler) cleanupGitOps(ctx context.Context, proj *operatorv1alpha1.P
 					fmt.Sprintf("Failed to delete ArgoCD Application %s: %v", appKey, err), err
 			}
 		}
-		message := fmt.Sprintf("Waiting for ArgoCD Application %s to be deleted", appKey)
+		var message strings.Builder
+		fmt.Fprintf(&message, "Waiting for ArgoCD Application %s to be deleted", appKey)
 		for _, cond := range app.Status.Conditions {
 			if cond.Type == argov1alpha1.ApplicationConditionDeletionError {
-				message += ": " + cond.Message
+				message.WriteString(": " + cond.Message)
 			}
 		}
 		// Keep the repository Secret around (recreating it if lost) until the Application is gone.
@@ -260,7 +271,7 @@ func (r *Reconciler) cleanupGitOps(ctx context.Context, proj *operatorv1alpha1.P
 				return operatorv1alpha1.ReasonRepositorySecretReconcileFailed, err.Error(), err
 			}
 		}
-		return operatorv1alpha1.ReasonWaitingForApplication, message, nil
+		return operatorv1alpha1.ReasonWaitingForApplication, message.String(), nil
 	} else if !apierrors.IsNotFound(err) {
 		return operatorv1alpha1.ReasonApplicationDeletionFailed,
 			fmt.Sprintf("Failed to get ArgoCD Application %s: %v", appKey, err), err
@@ -292,59 +303,40 @@ func setGitOpsReady(proj *operatorv1alpha1.Project, status metav1.ConditionStatu
 	})
 }
 
-func (r *Reconciler) reconcileOrganization(ctx context.Context, proj *operatorv1alpha1.Project) (bool, ctrl.Result, error) {
+// reconcileOrganization returns the Project's Organization when it exists and is bound. Otherwise
+// it records why on the Bound and GitOpsReady conditions and returns nil.
+func (r *Reconciler) reconcileOrganization(ctx context.Context, proj *operatorv1alpha1.Project) (*operatorv1alpha1.Organization, error) {
 	log := logf.FromContext(ctx)
-	orgNamespace := proj.Spec.OrganizationRef.Namespace
-	if orgNamespace == "" {
-		orgNamespace = proj.Namespace
-	}
-	org := &operatorv1alpha1.Organization{}
-	if err := r.Get(ctx, types.NamespacedName{Name: proj.Spec.OrganizationRef.Name, Namespace: orgNamespace}, org); err != nil {
-		if apierrors.IsNotFound(err) {
-			log.Info("Referenced Organization not found", "organization", proj.Spec.OrganizationRef.Name, "namespace", orgNamespace)
-			meta.SetStatusCondition(&proj.Status.Conditions, metav1.Condition{
-				Type:               operatorv1alpha1.ConditionTypeBound,
-				Status:             metav1.ConditionFalse,
-				Reason:             "OrganizationNotFound",
-				Message:            "Referenced Organization not found",
-				ObservedGeneration: proj.Generation,
-			})
-			setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, "Referenced Organization not found")
-			proj.Status.DisplayName = proj.Name
-			if proj.Spec.Name != "" {
-				proj.Status.DisplayName = proj.Spec.Name
-			}
-			if err := r.Status().Update(ctx, proj); err != nil {
-				return true, ctrl.Result{}, err
-			}
-			return true, ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-		}
-		return true, ctrl.Result{}, err
-	}
+	key := proj.Spec.OrganizationRef.Key(proj.Namespace)
 
-	// Check if Organization is Bound
-	boundCond := meta.FindStatusCondition(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
-	if boundCond == nil || boundCond.Status != metav1.ConditionTrue {
-		log.Info("Referenced Organization is not bound to the database", "organization", org.Name)
+	notBound := func(reason, message string) {
 		meta.SetStatusCondition(&proj.Status.Conditions, metav1.Condition{
 			Type:               operatorv1alpha1.ConditionTypeBound,
 			Status:             metav1.ConditionFalse,
-			Reason:             "OrganizationNotBound",
-			Message:            "Referenced Organization is not bound to the database",
+			Reason:             reason,
+			Message:            message,
 			ObservedGeneration: proj.Generation,
 		})
-		setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, "Referenced Organization is not bound to the database")
-		proj.Status.DisplayName = proj.Name
-		if proj.Spec.Name != "" {
-			proj.Status.DisplayName = proj.Spec.Name
-		}
-		if err := r.Status().Update(ctx, proj); err != nil {
-			return true, ctrl.Result{}, err
-		}
-		return true, ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, message)
 	}
 
-	return false, ctrl.Result{}, nil
+	org := &operatorv1alpha1.Organization{}
+	if err := r.Get(ctx, key, org); err != nil {
+		if apierrors.IsNotFound(err) {
+			log.Info("Referenced Organization not found", "organization", key)
+			notBound("OrganizationNotFound", "Referenced Organization not found")
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	if !meta.IsStatusConditionTrue(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound) {
+		log.Info("Referenced Organization is not bound to the database", "organization", key)
+		notBound("OrganizationNotBound", "Referenced Organization is not bound to the database")
+		return nil, nil
+	}
+
+	return org, nil
 }
 
 func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *operatorv1alpha1.Project) error {
@@ -353,12 +345,8 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 	var notFoundZones []string
 
 	for _, azRef := range proj.Spec.AvailabilityZones {
-		azNamespace := azRef.Namespace
-		if azNamespace == "" {
-			azNamespace = proj.Namespace
-		}
 		cluster := &operatorv1alpha1.Cluster{}
-		if err := r.Get(ctx, types.NamespacedName{Name: azRef.Name, Namespace: azNamespace}, cluster); err != nil {
+		if err := r.Get(ctx, azRef.Key(proj.Namespace), cluster); err != nil {
 			if apierrors.IsNotFound(err) {
 				notFoundZones = append(notFoundZones, azRef.Name)
 				continue
@@ -366,32 +354,19 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 			return err
 		}
 
-		isValid := false
-		if cluster.Spec.DeploymentTopology == operatorv1alpha1.DeploymentTopologyHyperconverged {
-			isValid = true
-		} else if cluster.Spec.DeploymentTopology == operatorv1alpha1.DeploymentTopologyDecoupled &&
-			cluster.Spec.Type != nil &&
-			*cluster.Spec.Type == operatorv1alpha1.ClusterTypeWorkload {
-			isValid = true
+		// Projects run on workload capacity: hyperconverged clusters or decoupled workload clusters.
+		spec := cluster.Spec
+		hostsWorkloads := spec.DeploymentTopology == operatorv1alpha1.DeploymentTopologyHyperconverged ||
+			(spec.DeploymentTopology == operatorv1alpha1.DeploymentTopologyDecoupled &&
+				spec.Type != nil && *spec.Type == operatorv1alpha1.ClusterTypeWorkload)
+		if !hostsWorkloads {
+			invalidZones = append(invalidZones, azRef.Name)
+			continue
 		}
 
-		if isValid {
-			azName := fmt.Sprintf("%s-%s", cluster.Spec.Region, cluster.Spec.AvailabilityZone)
-			found := false
-			for _, az := range availableZones {
-				if az.Name == azName {
-					found = true
-					break
-				}
-			}
-			if !found {
-				availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{
-					Name:        azName,
-					ClusterName: cluster.Name,
-				})
-			}
-		} else {
-			invalidZones = append(invalidZones, azRef.Name)
+		azName := fmt.Sprintf("%s-%s", spec.Region, spec.AvailabilityZone)
+		if !slices.ContainsFunc(availableZones, func(az operatorv1alpha1.AvailableZoneStatus) bool { return az.Name == azName }) {
+			availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{Name: azName, ClusterName: cluster.Name})
 		}
 	}
 
@@ -431,8 +406,8 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, proj *operato
 	reason := operatorv1alpha1.ReasonBoundFailed
 	message := "Project not found in Superphenix Database"
 
-	if db.Connected() {
-		found, err := db.ProjectExists(proj.Spec.ProjectID)
+	if r.DB != nil && r.DB.Connected() {
+		found, err := r.DB.ProjectExists(ctx, proj.Spec.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -457,30 +432,13 @@ func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, proj *operato
 
 // reconcileGitOps ensures the project namespace, repository Secret and ArgoCD Application,
 // recording the outcome in the GitOpsReady condition. The caller persists the status.
-func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1.Project) error {
-	projectSPXID := spxId.ToSPXID(proj.Spec.ProjectID)
-	namespaceName := projectSPXID
-	appName := fmt.Sprintf("gitops-%s", projectSPXID)
+func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) error {
+	appKey := gitopsApplicationKey(proj)
+	namespaceName, appName := appKey.Namespace, appKey.Name
 
 	fail := func(reason string, err error) error {
 		setGitOpsReady(proj, metav1.ConditionFalse, reason, err.Error())
 		return err
-	}
-
-	// Fetch referenced Organization to get names and IDs
-	org, err := r.fetchOrganizationForProject(ctx, proj)
-	if err != nil {
-		return fail(operatorv1alpha1.ReasonOrganizationFetchFailed, err)
-	}
-
-	organizationName := org.Spec.Name
-	if organizationName == "" {
-		organizationName = org.Name
-	}
-
-	projectName := proj.Spec.Name
-	if projectName == "" {
-		projectName = proj.Name
 	}
 
 	// Ensure Namespace exists
@@ -500,7 +458,7 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 	repoURL, path, targetRevision := r.resolveManifestLocation(proj)
 
 	// Build Helm values
-	helmValues, err := r.buildHelmValues(proj, org, organizationName, projectName)
+	helmValues, err := buildHelmValues(proj, org)
 	if err != nil {
 		return fail(operatorv1alpha1.ReasonHelmValuesFailed, fmt.Errorf("failed to build helm values: %w", err))
 	}
@@ -519,6 +477,12 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 	}
 	setGitOpsReady(proj, metav1.ConditionTrue, operatorv1alpha1.ReasonGitOpsReconciled, message)
 	return nil
+}
+
+// gitopsApplicationKey locates the project's GitOps Application, which lives in the project namespace.
+func gitopsApplicationKey(proj *operatorv1alpha1.Project) types.NamespacedName {
+	projectSPXID := spxId.ToSPXID(proj.Spec.ProjectID)
+	return types.NamespacedName{Name: "gitops-" + projectSPXID, Namespace: projectSPXID}
 }
 
 // getValuesLocation returns the project's values repository, or nil if none is configured.
@@ -611,18 +575,6 @@ func (r *Reconciler) deleteRepositorySecret(ctx context.Context, proj *operatorv
 	return secret, nil
 }
 
-func (r *Reconciler) fetchOrganizationForProject(ctx context.Context, proj *operatorv1alpha1.Project) (*operatorv1alpha1.Organization, error) {
-	orgNamespace := proj.Spec.OrganizationRef.Namespace
-	if orgNamespace == "" {
-		orgNamespace = proj.Namespace
-	}
-	org := &operatorv1alpha1.Organization{}
-	if err := r.Get(ctx, types.NamespacedName{Name: proj.Spec.OrganizationRef.Name, Namespace: orgNamespace}, org); err != nil {
-		return nil, fmt.Errorf("failed to fetch organization %s: %w", proj.Spec.OrganizationRef.Name, err)
-	}
-	return org, nil
-}
-
 func (r *Reconciler) ensureNamespace(ctx context.Context, namespaceName, organizationID, projectID string) error {
 	ns := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
@@ -633,7 +585,7 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, namespaceName, organiz
 		if ns.Labels == nil {
 			ns.Labels = make(map[string]string)
 		}
-		ns.Labels["operator.superphenix.net/managed"] = "true"
+		ns.Labels[version.ManagedLabel] = "true"
 		ns.Labels[spxId.SpxLabelOrganizationID] = spxId.ToSPXID(organizationID)
 		ns.Labels[spxId.SpxLabelProjectID] = spxId.ToSPXID(projectID)
 		return nil
@@ -663,7 +615,7 @@ func (r *Reconciler) resolveManifestLocation(proj *operatorv1alpha1.Project) (st
 	return repoURL, path, targetRevision
 }
 
-func (r *Reconciler) buildHelmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, organizationName, projectName string) (string, error) {
+func buildHelmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) (string, error) {
 	type azValue struct {
 		Name    string `yaml:"name"`
 		Cluster string `yaml:"cluster"`
@@ -706,7 +658,7 @@ func (r *Reconciler) buildHelmValues(proj *operatorv1alpha1.Project, org *operat
 	}
 
 	// Collect AZ details
-	var azs []azValue
+	azs := make([]azValue, 0, len(proj.Status.AvailableZones))
 	for _, az := range proj.Status.AvailableZones {
 		azs = append(azs, azValue{
 			Name:    az.Name,
@@ -735,11 +687,11 @@ func (r *Reconciler) buildHelmValues(proj *operatorv1alpha1.Project, org *operat
 	values := helmValues{
 		Organization: organizationValues{
 			OrganizationID: org.Spec.OrganizationID,
-			Name:           organizationName,
+			Name:           cmp.Or(org.Spec.Name, org.Name),
 		},
 		Project: projectValues{
 			ProjectID:         proj.Spec.ProjectID,
-			Name:              projectName,
+			Name:              cmp.Or(proj.Spec.Name, proj.Name),
 			AvailabilityZones: azs,
 			GitOps:            gitopsValues{ValuesLocation: valuesLoc},
 		},
@@ -764,7 +716,7 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		if app.Labels == nil {
 			app.Labels = make(map[string]string)
 		}
-		app.Labels["operator.superphenix.net/managed"] = "true"
+		app.Labels[version.ManagedLabel] = "true"
 
 		controllerutil.AddFinalizer(app, argocd.ResourcesFinalizer)
 
@@ -782,17 +734,12 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 			source.Helm.ValueFiles = []string{"$values/**/*.yaml", "$values/**/*.yml"}
 			source.Helm.IgnoreMissingValueFiles = true
 
-			valuesTargetRevision := valuesLocation.TargetRevision
-			if valuesTargetRevision == "" {
-				valuesTargetRevision = "HEAD"
-			}
-
 			app.Spec.Source = nil
 			app.Spec.Sources = []argov1alpha1.ApplicationSource{
 				source,
 				{
 					RepoURL:        valuesLocation.RepoURL,
-					TargetRevision: valuesTargetRevision,
+					TargetRevision: cmp.Or(valuesLocation.TargetRevision, "HEAD"),
 					Ref:            "values",
 				},
 			}
@@ -802,7 +749,7 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		}
 
 		app.Spec.Destination = argov1alpha1.ApplicationDestination{
-			Name:      "in-cluster",
+			Name:      "in-cluster", // the cluster ArgoCD runs in
 			Namespace: namespaceName,
 		}
 

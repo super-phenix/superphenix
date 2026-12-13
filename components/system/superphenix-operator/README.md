@@ -45,6 +45,7 @@ The Superphenix Operator is the core component responsible for managing the life
 			<td>object</td>
 			<td><pre lang="json">
 {
+  "allowInsecureClusterConnections": false,
   "argocd": {
     "chart": {
       "url": "",
@@ -73,6 +74,7 @@ The Superphenix Operator is the core component responsible for managing the life
     "repoURL": "",
     "targetRevision": "HEAD"
   },
+  "redfishInsecureSkipVerify": false,
   "syncPeriod": "5m",
   "syncTimeout": "15m",
   "system": {
@@ -96,6 +98,15 @@ The Superphenix Operator is the core component responsible for managing the life
 </pre>
 </td>
 			<td>Superphenix operator configuration</td>
+		</tr>
+		<tr>
+			<td>config.allowInsecureClusterConnections</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Allow cluster connection Secrets to set `insecure: "true"`, which disables TLS verification of the remote cluster API server (`--allow-insecure-cluster-connections`). When false, such Secrets are rejected and the cluster is reported with an InvalidSecret condition: provide `caData` instead. Not recommended.</td>
 		</tr>
 		<tr>
 			<td>config.argocd.chart</td>
@@ -247,6 +258,15 @@ false
 </pre>
 </td>
 			<td>Default target revision for project GitOps applications.</td>
+		</tr>
+		<tr>
+			<td>config.redfishInsecureSkipVerify</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Skip TLS verification of the Redfish (BMC) endpoints contacted during PXE setup, in the Full Talos management mode (`--redfish-insecure-skip-verify`). BMCs often use self-signed certificates; prefer trusting them properly. Not recommended.</td>
 		</tr>
 		<tr>
 			<td>config.syncPeriod</td>
@@ -578,7 +598,58 @@ false
 			<td><pre lang="json">
 {
   "bindAddress": "0",
-  "secure": true
+  "prometheusRule": {
+    "additionalLabels": {},
+    "additionalRules": [],
+    "annotations": {},
+    "enabled": false,
+    "rules": {
+      "argocdSyncLag": {
+        "enabled": true,
+        "for": "15m",
+        "severity": "warning",
+        "thresholdSeconds": 3600
+      },
+      "clusterNotReady": {
+        "enabled": true,
+        "for": "15m",
+        "severity": "warning"
+      },
+      "clusterUnreachable": {
+        "enabled": true,
+        "for": "10m",
+        "severity": "critical"
+      },
+      "databaseDisconnected": {
+        "enabled": true,
+        "for": "10m",
+        "severity": "critical"
+      },
+      "reconcileErrors": {
+        "enabled": true,
+        "for": "30m",
+        "severity": "warning"
+      }
+    },
+    "selector": ""
+  },
+  "secure": true,
+  "serviceMonitor": {
+    "annotations": {},
+    "bearerTokenSecret": {
+      "key": "token",
+      "name": ""
+    },
+    "enabled": false,
+    "interval": "30s",
+    "labels": {},
+    "metricRelabelings": [],
+    "relabelings": [],
+    "scrapeTimeout": "10s",
+    "tlsConfig": {
+      "insecureSkipVerify": true
+    }
+  }
 }
 </pre>
 </td>
@@ -591,7 +662,197 @@ false
 "0"
 </pre>
 </td>
-			<td>The address the metric endpoint binds to. Use "0" to disable.</td>
+			<td>The address the metric endpoint binds to. Use "0" to disable. Use ":8443" for HTTPS or ":8080" for HTTP. When enabled, a metrics Service is created.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "additionalLabels": {},
+  "additionalRules": [],
+  "annotations": {},
+  "enabled": false,
+  "rules": {
+    "argocdSyncLag": {
+      "enabled": true,
+      "for": "15m",
+      "severity": "warning",
+      "thresholdSeconds": 3600
+    },
+    "clusterNotReady": {
+      "enabled": true,
+      "for": "15m",
+      "severity": "warning"
+    },
+    "clusterUnreachable": {
+      "enabled": true,
+      "for": "10m",
+      "severity": "critical"
+    },
+    "databaseDisconnected": {
+      "enabled": true,
+      "for": "10m",
+      "severity": "critical"
+    },
+    "reconcileErrors": {
+      "enabled": true,
+      "for": "30m",
+      "severity": "warning"
+    }
+  },
+  "selector": ""
+}
+</pre>
+</td>
+			<td>Prometheus Operator PrometheusRule with alerts on the operator metrics.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.additionalLabels</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Extra labels for the PrometheusRule (e.g. to match the Prometheus ruleSelector).</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.additionalRules</td>
+			<td>list</td>
+			<td><pre lang="json">
+[]
+</pre>
+</td>
+			<td>Additional raw Prometheus rules appended to the group.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.annotations</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Annotations for the PrometheusRule.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Create a PrometheusRule (requires the monitoring.coreos.com CRDs).</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "argocdSyncLag": {
+    "enabled": true,
+    "for": "15m",
+    "severity": "warning",
+    "thresholdSeconds": 3600
+  },
+  "clusterNotReady": {
+    "enabled": true,
+    "for": "15m",
+    "severity": "warning"
+  },
+  "clusterUnreachable": {
+    "enabled": true,
+    "for": "10m",
+    "severity": "critical"
+  },
+  "databaseDisconnected": {
+    "enabled": true,
+    "for": "10m",
+    "severity": "critical"
+  },
+  "reconcileErrors": {
+    "enabled": true,
+    "for": "30m",
+    "severity": "warning"
+  }
+}
+</pre>
+</td>
+			<td>Built-in alerts. Each can be disabled or tuned individually.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.argocdSyncLag</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "15m",
+  "severity": "warning",
+  "thresholdSeconds": 3600
+}
+</pre>
+</td>
+			<td>The root ArgoCD Application of a cluster has not finished a sync for more than thresholdSeconds.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.clusterNotReady</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "15m",
+  "severity": "warning"
+}
+</pre>
+</td>
+			<td>A cluster has not been ready for a while.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.clusterUnreachable</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "10m",
+  "severity": "critical"
+}
+</pre>
+</td>
+			<td>The operator cannot reach the API server of a cluster.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.databaseDisconnected</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "10m",
+  "severity": "critical"
+}
+</pre>
+</td>
+			<td>The operator is disconnected from its database (only exported when a database is configured).</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.reconcileErrors</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "30m",
+  "severity": "warning"
+}
+</pre>
+</td>
+			<td>A controller keeps returning reconcile errors.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.selector</td>
+			<td>string</td>
+			<td><pre lang="json">
+""
+</pre>
+</td>
+			<td>PromQL label matchers scoping every alert to this operator. Defaults to `namespace="<release namespace>", job="superphenix-operator"` (the job set by the ServiceMonitor). Note: with the default honorLabels=false, the `namespace` label of the per-cluster metrics is renamed `exported_namespace` by Prometheus, and `namespace` holds the operator namespace.</td>
 		</tr>
 		<tr>
 			<td>metrics.secure</td>
@@ -600,18 +861,244 @@ false
 true
 </pre>
 </td>
-			<td>Whether to secure the metrics endpoint with TLS.</td>
+			<td>Whether to secure the metrics endpoint with TLS. The secure endpoint authenticates and authorizes callers with TokenReview/SubjectAccessReview: scrapers must present a ServiceAccount token bound to the `<fullname>-metrics-reader` ClusterRole (created by the chart). The certificate is self-signed.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "annotations": {},
+  "bearerTokenSecret": {
+    "key": "token",
+    "name": ""
+  },
+  "enabled": false,
+  "interval": "30s",
+  "labels": {},
+  "metricRelabelings": [],
+  "relabelings": [],
+  "scrapeTimeout": "10s",
+  "tlsConfig": {
+    "insecureSkipVerify": true
+  }
+}
+</pre>
+</td>
+			<td>Prometheus Operator ServiceMonitor.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.annotations</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Annotations for the ServiceMonitor.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.bearerTokenSecret</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "key": "token",
+  "name": ""
+}
+</pre>
+</td>
+			<td>Secret holding the bearer token used when metrics.secure is true. If name is empty, the Prometheus ServiceAccount token is used (bearerTokenFile). Either way, the identity must be bound to the `<fullname>-metrics-reader` ClusterRole.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Create a ServiceMonitor (requires the monitoring.coreos.com CRDs).</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.interval</td>
+			<td>string</td>
+			<td><pre lang="json">
+"30s"
+</pre>
+</td>
+			<td>Scrape interval. Uses the Prometheus default if empty.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.labels</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Extra labels for the ServiceMonitor (e.g. to match the Prometheus serviceMonitorSelector).</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.metricRelabelings</td>
+			<td>list</td>
+			<td><pre lang="json">
+[]
+</pre>
+</td>
+			<td>Relabelings applied to the scraped samples.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.relabelings</td>
+			<td>list</td>
+			<td><pre lang="json">
+[]
+</pre>
+</td>
+			<td>Relabelings applied before scraping.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.scrapeTimeout</td>
+			<td>string</td>
+			<td><pre lang="json">
+"10s"
+</pre>
+</td>
+			<td>Scrape timeout. Uses the Prometheus default if empty.</td>
+		</tr>
+		<tr>
+			<td>metrics.serviceMonitor.tlsConfig</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "insecureSkipVerify": true
+}
+</pre>
+</td>
+			<td>TLS configuration used when metrics.secure is true. controller-runtime serves a self-signed certificate, hence insecureSkipVerify. Provide a CA and serverName if you configured a real certificate.</td>
+		</tr>
+		<tr>
+			<td>namespace</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "annotations": {},
+  "create": true,
+  "labels": {},
+  "podSecurity": {
+    "enforce": "privileged"
+  }
+}
+</pre>
+</td>
+			<td>Release namespace configuration.</td>
+		</tr>
+		<tr>
+			<td>namespace.annotations</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Extra annotations for the Namespace.</td>
+		</tr>
+		<tr>
+			<td>namespace.create</td>
+			<td>bool</td>
+			<td><pre lang="json">
+true
+</pre>
+</td>
+			<td>Create the release Namespace from the chart. Kept true by default for backward compatibility. The Namespace carries the `helm.sh/resource-policy: keep` annotation, so Helm never deletes it (nor everything deployed inside it) on uninstall or when this is switched to false. IMPORTANT: when upgrading from a chart version that did not set this annotation, upgrade once with `create: true` first so the annotation lands on the live Namespace, then switch to false. Otherwise Helm deletes the Namespace and everything in it.</td>
+		</tr>
+		<tr>
+			<td>namespace.labels</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Extra labels for the Namespace.</td>
+		</tr>
+		<tr>
+			<td>namespace.podSecurity.enforce</td>
+			<td>string</td>
+			<td><pre lang="json">
+"privileged"
+</pre>
+</td>
+			<td>Pod Security Admission level enforced on the namespace (`pod-security.kubernetes.io/enforce`). Privileged is required because the operator (and the managed ArgoCD) use `hostNetwork` when installOnClusterWithoutCNI is enabled, and because the management stack deployed into this namespace contains workloads that do not fit the baseline/restricted profiles. Set to "" to not render the label.</td>
 		</tr>
 		<tr>
 			<td>networkPolicy</td>
 			<td>object</td>
 			<td><pre lang="json">
 {
-  "enabled": false
+  "egress": [],
+  "enabled": false,
+  "metrics": {
+    "enabled": true,
+    "namespaceSelector": {},
+    "podSelector": {}
+  }
 }
 </pre>
 </td>
 			<td>Network policy configuration.</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.egress</td>
+			<td>list</td>
+			<td><pre lang="json">
+[]
+</pre>
+</td>
+			<td>Egress rules for the operator pods. Empty (the default) leaves egress unrestricted: the operator must reach DNS, the Kubernetes API server, chart registries (e.g. ghcr.io), the API servers of the managed clusters and their Redfish endpoints, which are deployment specific. When set, only these rules apply, so include all of the above.</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Enable the NetworkPolicy restricting ingress to the operator pods to the release namespace (plus the metrics and webhook rules below). The toolbox is not affected.</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.metrics</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "namespaceSelector": {},
+  "podSelector": {}
+}
+</pre>
+</td>
+			<td>Allow ingress to the metrics port (when metrics are enabled).</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.metrics.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+true
+</pre>
+</td>
+			<td>Add an ingress rule for the metrics port.</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.metrics.namespaceSelector</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Namespaces allowed to scrape the metrics port. `{}` selects all namespaces (the secure endpoint still requires an authorized token).</td>
+		</tr>
+		<tr>
+			<td>networkPolicy.metrics.podSelector</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Optional podSelector further restricting the scrapers (e.g. Prometheus pods).</td>
 		</tr>
 		<tr>
 			<td>nodeSelector</td>
@@ -630,6 +1117,46 @@ true
 </pre>
 </td>
 			<td>Annotations for the operator pods.</td>
+		</tr>
+		<tr>
+			<td>podDisruptionBudget</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "maxUnavailable": 1,
+  "minAvailable": null
+}
+</pre>
+</td>
+			<td>PodDisruptionBudget for the operator pods. The PDB is only rendered when enabled AND replicaCount > 1: with a single replica, a PDB either does nothing (maxUnavailable: 1) or blocks node drains (minAvailable: 1). The selector excludes the toolbox pods, which share the operator selector labels.</td>
+		</tr>
+		<tr>
+			<td>podDisruptionBudget.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+true
+</pre>
+</td>
+			<td>Enable the PodDisruptionBudget (only rendered when replicaCount > 1).</td>
+		</tr>
+		<tr>
+			<td>podDisruptionBudget.maxUnavailable</td>
+			<td>int</td>
+			<td><pre lang="json">
+1
+</pre>
+</td>
+			<td>Maximum number of unavailable operator pods (number or percentage). Used when minAvailable is null.</td>
+		</tr>
+		<tr>
+			<td>podDisruptionBudget.minAvailable</td>
+			<td>string</td>
+			<td><pre lang="json">
+null
+</pre>
+</td>
+			<td>Minimum number of available operator pods (number or percentage). When set, it takes precedence over maxUnavailable (a PDB accepts only one of them).</td>
 		</tr>
 		<tr>
 			<td>podSecurityContext</td>
@@ -678,31 +1205,31 @@ true
 			<td><pre lang="json">
 {
   "limits": {
-    "cpu": "500m"
+    "memory": "512Mi"
   },
   "requests": {
-    "cpu": "10m",
-    "memory": "64Mi"
+    "cpu": "50m",
+    "memory": "128Mi"
   }
 }
 </pre>
 </td>
-			<td>Resource limits and requests for the operator container.</td>
+			<td>Resource limits and requests for the operator container. The operator runs Helm installs and many informers, so memory usage grows with the number of managed clusters. No CPU limit is set on purpose: CPU throttling slows down reconciliations and leader election renewals, while the request is enough to guarantee a fair share.</td>
 		</tr>
 		<tr>
-			<td>resources.limits.cpu</td>
+			<td>resources.limits.memory</td>
 			<td>string</td>
 			<td><pre lang="json">
-"500m"
+"512Mi"
 </pre>
 </td>
-			<td>CPU limit for the operator.</td>
+			<td>Memory limit for the operator.</td>
 		</tr>
 		<tr>
 			<td>resources.requests.cpu</td>
 			<td>string</td>
 			<td><pre lang="json">
-"10m"
+"50m"
 </pre>
 </td>
 			<td>CPU request for the operator.</td>
@@ -711,7 +1238,7 @@ true
 			<td>resources.requests.memory</td>
 			<td>string</td>
 			<td><pre lang="json">
-"64Mi"
+"128Mi"
 </pre>
 </td>
 			<td>Memory request for the operator.</td>
@@ -816,7 +1343,11 @@ true
   "injectDatabaseCredentials": false,
   "nodeSelector": {},
   "podAnnotations": {},
-  "podSecurityContext": {},
+  "podSecurityContext": {
+    "seccompProfile": {
+      "type": "RuntimeDefault"
+    }
+  },
   "resources": {
     "limits": {
       "memory": "256Mi"
@@ -826,7 +1357,14 @@ true
       "memory": "64Mi"
     }
   },
-  "securityContext": {},
+  "securityContext": {
+    "allowPrivilegeEscalation": false,
+    "capabilities": {
+      "drop": [
+        "ALL"
+      ]
+    }
+  },
   "tolerations": []
 }
 </pre>
@@ -918,10 +1456,14 @@ false
 			<td>toolbox.podSecurityContext</td>
 			<td>object</td>
 			<td><pre lang="json">
-{}
+{
+  "seccompProfile": {
+    "type": "RuntimeDefault"
+  }
+}
 </pre>
 </td>
-			<td>Pod-level security context for the toolbox.</td>
+			<td>Pod-level security context for the toolbox. The toolbox image runs as root and writes to /root (an emptyDir), so runAsNonRoot is not forced.</td>
 		</tr>
 		<tr>
 			<td>toolbox.resources</td>
@@ -944,10 +1486,17 @@ false
 			<td>toolbox.securityContext</td>
 			<td>object</td>
 			<td><pre lang="json">
-{}
+{
+  "allowPrivilegeEscalation": false,
+  "capabilities": {
+    "drop": [
+      "ALL"
+    ]
+  }
+}
 </pre>
 </td>
-			<td>Container-level security context for the toolbox.</td>
+			<td>Container-level security context for the toolbox. readOnlyRootFilesystem is not forced as interactive tools may write outside of /root.</td>
 		</tr>
 		<tr>
 			<td>toolbox.tolerations</td>
@@ -957,6 +1506,89 @@ false
 </pre>
 </td>
 			<td>Tolerations for toolbox pod assignment.</td>
+		</tr>
+		<tr>
+			<td>topologySpreadConstraints</td>
+			<td>list</td>
+			<td><pre lang="json">
+[]
+</pre>
+</td>
+			<td>Topology spread constraints for the operator pods, passed through verbatim (string values support `tpl`). Entries without a `labelSelector` get one matching the operator pods only (the toolbox is excluded). Example:   - maxSkew: 1     topologyKey: kubernetes.io/hostname     whenUnsatisfiable: ScheduleAnyway</td>
+		</tr>
+		<tr>
+			<td>webhook</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "certManager": {
+    "enabled": false,
+    "issuerRef": {}
+  },
+  "enabled": false,
+  "failurePolicy": "Fail",
+  "timeoutSeconds": 5
+}
+</pre>
+</td>
+			<td>Validating admission webhooks for Cluster and Project resources. When enabled, invalid changes are rejected at apply time instead of failing during reconciliation: Cluster version downgrades (or clearing spec.version) and Projects referencing non-existent availability zone Clusters. Requests are rejected while the operator is unavailable (see failurePolicy), and a Project applied in the same batch as its Cluster may need a retry.</td>
+		</tr>
+		<tr>
+			<td>webhook.certManager</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": false,
+  "issuerRef": {}
+}
+</pre>
+</td>
+			<td>Use cert-manager to issue the webhook serving certificate. When disabled, a self-signed CA and certificate are generated by Helm and kept across upgrades, which needs cluster access at render time (helm install/upgrade). GitOps tools that render without it, such as ArgoCD, must enable cert-manager: the chart refuses to render otherwise. This also applies to client-side dry runs (`helm upgrade --dry-run`, helm-diff): use `--dry-run=server`.</td>
+		</tr>
+		<tr>
+			<td>webhook.certManager.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Enable cert-manager integration (requires cert-manager to be installed).</td>
+		</tr>
+		<tr>
+			<td>webhook.certManager.issuerRef</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>Issuer used for the webhook certificate. When empty, a self-signed Issuer is created. Example: {kind: ClusterIssuer, name: my-issuer}</td>
+		</tr>
+		<tr>
+			<td>webhook.enabled</td>
+			<td>bool</td>
+			<td><pre lang="json">
+false
+</pre>
+</td>
+			<td>Enable the validating admission webhooks.</td>
+		</tr>
+		<tr>
+			<td>webhook.failurePolicy</td>
+			<td>string</td>
+			<td><pre lang="json">
+"Fail"
+</pre>
+</td>
+			<td>Failure policy of the webhooks ("Fail" or "Ignore"). With "Fail", Cluster updates and Project creations/updates are rejected while the operator is not reachable.</td>
+		</tr>
+		<tr>
+			<td>webhook.timeoutSeconds</td>
+			<td>int</td>
+			<td><pre lang="json">
+5
+</pre>
+</td>
+			<td>Timeout in seconds for the API server to call the webhooks.</td>
 		</tr>
 	</tbody>
 </table>

@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: superphenix-mgmt-argocd-default-config
+  name: {{ include "superphenix-operator.fullname" . }}-argocd-default-config
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}
@@ -278,7 +278,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: superphenix-mgmt-argocd-ha-config
+  name: {{ include "superphenix-operator.fullname" . }}-argocd-ha-config
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}

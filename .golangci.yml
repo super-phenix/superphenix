@@ -23,6 +23,10 @@ linters:
     - unparam
     - unused
   settings:
+    goconst:
+      # Keys and values of unstructured objects, labels and JSON documents.
+      ignore-string-values:
+        - ^(true|false|name|namespace|kind|project|spec|metadata|version|cluster)$
     revive:
       rules:
         - name: comment-spacings
@@ -33,6 +37,11 @@ linters:
   exclusions:
     generated: lax
     rules:
+      # Repeated literals and long inline fixtures read better as-is in tests.
+      - linters:
+          - goconst
+          - lll
+        path: _test\.go
       - linters:
           - lll
         path: api/*

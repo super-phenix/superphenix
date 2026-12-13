@@ -63,9 +63,12 @@ spec:
               organizationID:
                 description: |-
                   OrganizationID is the Superphenix organization UUID.
-                  It must be a valid UUIDv4.
+                  It must be a valid UUIDv4 and is immutable once set.
                 pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
                 type: string
+                x-kubernetes-validations:
+                - message: organizationID is immutable
+                  rule: self == oldSelf
             required:
             - organizationID
             type: object
@@ -146,6 +149,9 @@ spec:
         required:
         - metadata
         type: object
+        x-kubernetes-validations:
+        - message: spec cannot be removed
+          rule: '!has(oldSelf.spec) || has(self.spec)'
     served: true
     storage: true
     subresources:

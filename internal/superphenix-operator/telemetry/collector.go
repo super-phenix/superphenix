@@ -12,6 +12,9 @@ import (
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 )
 
+// unknownValue replaces fields that cannot be determined, so the report still validates.
+const unknownValue = "unknown"
+
 // labelValueRe mirrors the upstream label value pattern. Values that
 // would be rejected by the server are dropped at collection time so the
 // rest of the report can still go through.
@@ -152,18 +155,14 @@ func (c *Collector) getInstallationUID(ctx context.Context) string {
 			return string(ns.UID)
 		}
 	}
-	return "unknown"
+	return unknownValue
 }
 
 func topologyLabel(t operatorv1alpha1.DeploymentTopology) string {
-	switch t {
-	case operatorv1alpha1.DeploymentTopologyHyperconverged:
-		return TopologyHyperconverged
-	case operatorv1alpha1.DeploymentTopologyDecoupled:
+	if t == operatorv1alpha1.DeploymentTopologyDecoupled {
 		return TopologyDecoupled
-	default:
-		return TopologyHyperconverged
 	}
+	return TopologyHyperconverged
 }
 
 func typeLabel(topo operatorv1alpha1.DeploymentTopology, t *operatorv1alpha1.ClusterType) string {
@@ -189,13 +188,13 @@ func typeLabel(topo operatorv1alpha1.DeploymentTopology, t *operatorv1alpha1.Clu
 func sanitizeVersion(v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
-		return "unknown"
+		return unknownValue
 	}
 	if len(v) > MaxLabelValueLen {
 		v = v[:MaxLabelValueLen]
 	}
 	if !labelValueRe.MatchString(v) {
-		return "unknown"
+		return unknownValue
 	}
 	return v
 }

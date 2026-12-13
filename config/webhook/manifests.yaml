@@ -1,0 +1,47 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-operator-superphenix-net-v1alpha1-cluster
+  failurePolicy: Fail
+  name: vcluster-v1alpha1.operator.superphenix.net
+  rules:
+  - apiGroups:
+    - operator.superphenix.net
+    apiVersions:
+    - v1alpha1
+    operations:
+    - UPDATE
+    resources:
+    - clusters
+  sideEffects: None
+  timeoutSeconds: 5
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-operator-superphenix-net-v1alpha1-project
+  failurePolicy: Fail
+  name: vproject-v1alpha1.operator.superphenix.net
+  rules:
+  - apiGroups:
+    - operator.superphenix.net
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - projects
+  sideEffects: None
+  timeoutSeconds: 5

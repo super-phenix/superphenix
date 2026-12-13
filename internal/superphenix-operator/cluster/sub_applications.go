@@ -3,9 +3,12 @@ package cluster
 import (
 	"context"
 	"fmt"
-	"github.com/super-phenix/superphenix/pkg/argocd"
+	"slices"
 	"time"
 
+	"github.com/super-phenix/superphenix/pkg/argocd"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -87,15 +90,19 @@ func (r *Reconciler) runPeriodicSync(ctx context.Context, cluster *operatorv1alp
 }
 
 // listAllApplications returns the root Application followed by the cluster's child Applications.
-// A missing root Application is non-fatal.
+// A missing root Application is non-fatal; any other error reading it is returned, as the root may
+// be running an operation that must hold back the children's sync.
 func (r *Reconciler) listAllApplications(ctx context.Context, cluster *operatorv1alpha1.Cluster) ([]unstructured.Unstructured, error) {
 	subApps, err := r.listSubApplications(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
 	rootApp, err := r.fetchApplication(ctx, cluster.Name)
-	if err != nil {
+	if apierrors.IsNotFound(err) {
 		return subApps, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return append([]unstructured.Unstructured{*rootApp}, subApps...), nil
 }
@@ -124,10 +131,10 @@ func (r *Reconciler) fetchApplication(ctx context.Context, name string) (*unstru
 	return app, nil
 }
 
-// listSubApplications returns all ArgoCD Applications labelled with the cluster's name.
-// Sub-applications are created by ArgoCD when it applies the root Application's Helm chart.
-// The chart names them as "{cluster.name}-{component}" and attaches the ClusterLabel so they
-// can be listed unambiguously without colliding with sub-applications from other clusters.
+// listSubApplications returns the ArgoCD Applications labelled with the cluster's name, except the
+// root Application (which carries the label too). Sub-applications are created by ArgoCD when it
+// applies the root Application's Helm chart. The chart names them as "{cluster.name}-{component}"
+// and attaches the ClusterLabel so they can be listed without colliding with other clusters'.
 func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv1alpha1.Cluster) ([]unstructured.Unstructured, error) {
 	appList := &unstructured.UnstructuredList{}
 	appList.SetGroupVersionKind(argocd.ApplicationListGVK)
@@ -139,7 +146,9 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 		return nil, fmt.Errorf("failed to list sub-applications for cluster %s: %w", cluster.Name, err)
 	}
 
-	return appList.Items, nil
+	return slices.DeleteFunc(appList.Items, func(app unstructured.Unstructured) bool {
+		return app.GetName() == cluster.Name
+	}), nil
 }
 
 // triggerApplicationSync sets .operation.sync on the Application, the programmatic equivalent of
@@ -147,8 +156,8 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 // patch does not bump the generation.
 func (r *Reconciler) triggerApplicationSync(ctx context.Context, app *unstructured.Unstructured) error {
 	patch := client.MergeFrom(app.DeepCopy())
-	if err := unstructured.SetNestedMap(app.Object, map[string]interface{}{
-		"sync": map[string]interface{}{},
+	if err := unstructured.SetNestedMap(app.Object, map[string]any{
+		"sync": map[string]any{},
 	}, "operation"); err != nil {
 		return fmt.Errorf("failed to build sync operation for Application %s: %w", app.GetName(), err)
 	}

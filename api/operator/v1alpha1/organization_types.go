@@ -9,8 +9,9 @@ import (
 // in the Superphenix console.
 type OrganizationSpec struct {
 	// OrganizationID is the Superphenix organization UUID.
-	// It must be a valid UUIDv4.
+	// It must be a valid UUIDv4 and is immutable once set.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="organizationID is immutable"
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	OrganizationID string `json:"organizationID"`
 
@@ -46,6 +47,9 @@ type OrganizationStatus struct {
 // +kubebuilder:printcolumn:name="Display Name",type=string,JSONPath=`.status.displayName`
 // +kubebuilder:printcolumn:name="Bound",type=string,JSONPath=`.status.conditions[?(@.type=="Bound")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// The spec cannot be removed once set: that would bypass the organizationID immutability rule.
+// Organizations created without a spec stay updatable (e.g. to remove their finalizer).
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || has(self.spec)",message="spec cannot be removed"
 
 // Organization represents a Superphenix organization onboarded via GitOps.
 type Organization struct {

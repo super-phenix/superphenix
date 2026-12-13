@@ -3,8 +3,9 @@ package data
 import (
 	"context"
 	"fmt"
-	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"
 	"slices"
+
+	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"
 
 	"github.com/rs/zerolog/log"
 

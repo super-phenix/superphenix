@@ -28,16 +28,13 @@ import (
 	"github.com/stmcginnis/gofish/schemas"
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
-	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
-// PXE setup related variables:
-
-// Known motherboard manufacturers:
-var ManufacturerNames = map[string]string{"DELL": "Dell Inc.", "LENOVO": "Lenovo"}
-
-// Manufacturers supported for PXE setup:
-var PXESetupSupportedManufacturers = []string{ManufacturerNames["DELL"], ManufacturerNames["LENOVO"]}
+// Manufacturers, as reported by Redfish, whose BIOS can be configured for PXE boot.
+const (
+	manufacturerDell   = "Dell Inc."
+	manufacturerLenovo = "Lenovo"
+)
 
 const (
 	// TalosManagerApp is the ArgoCD Application name for the talos-manager chart.
@@ -164,97 +161,53 @@ type ImageSpec struct {
 func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 
-	if cluster.Spec.TalosManagerConfiguration != nil {
-		var values map[string]any
-		var config TalosManagerConfigurationSpec
-		config.PxeEnabled = true
-		if cluster.Spec.TalosManagementMode == operatorv1alpha1.TalosManagementImport {
-			// "Import" mode disables PXE from talos-manager
-			config.PxeEnabled = false
-		}
-
-		// Use k8s JSON unmarshaler (PreserveInts) so integer values like port numbers
-		// decode as int64 — matching what the API server returns when reading the spec back.
-		// Standard encoding/json decodes all numbers as float64, which causes a type mismatch
-		// in CreateOrUpdate's DeepEqual check and triggers an infinite reconcile loop.
-		if err := kjson.Unmarshal(cluster.Spec.TalosManagerConfiguration.Raw, &config); err != nil {
-			return err
-		}
-
-		// If we use PXE boot, we need to tag network interfaces
-		// with a deterministic name (using Talos LinkAliases),
-		// because it will be used for the initial network configuration
-		// injected via kernel command line arguments by talos-manager:
-		if cluster.Spec.TalosManagementMode == operatorv1alpha1.TalosManagementFull {
-			if err := r.injectLinkAliases(&config); err != nil {
-				return err
-			}
-
-			// Set up PXE boot on nodes and reboot to PXE:
-			if err := r.pxeSetup(ctx, config, cluster); err != nil {
-				return err
-			}
-		}
-
-		// Converting config to a map by marshaling then unmarshaling:
-		jconfig, err := kjson.Marshal(&config)
-		if err != nil {
-			return err
-		}
-		if err := kjson.Unmarshal(jconfig, &values); err != nil {
-			return err
-		}
-
-		app := r.initTalosManagerApp(fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name))
-
-		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, app, func() error {
-			// Ensure labels are up to date
-			r.setTalosManagerAppLabels(app)
-
-			// Set ownership and finalizers
-			if err := r.setApplicationOwnership(cluster, app); err != nil {
-				return err
-			}
-
-			// Handle finalizers based on CleanupOnDeletion
-			// This finalizer propagates the deletion of the app to the resources it manages
-			argocd.SetResourcesFinalizer(app, cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion)
-
-			// Define and set Application Spec
-			spec := r.buildTalosManagerAppSpec(values)
-			return unstructured.SetNestedMap(app.Object, spec, "spec")
-		}); err != nil {
-			log.Error(err, "Failed to reconcile talos-manager Application")
-			return err
-		}
-
-		log.Info("Successfully reconciled talos-manager Application")
-
-		return nil
-	} else {
+	if cluster.Spec.TalosManagerConfiguration == nil {
 		return errors.New("talos-manager configuration is missing (spec.talosManagerConfiguration)")
 	}
-}
 
-// initTalosManagerApp creates the template of the talos-manager Application.
-func (r *Reconciler) initTalosManagerApp(name string) *unstructured.Unstructured {
-	app := &unstructured.Unstructured{}
-	app.SetName(name)
-	app.SetNamespace(r.OperatorNamespace)
-	app.SetGroupVersionKind(argocd.ApplicationGVK)
-
-	return app
-}
-
-// setTalosManagerAppLabels sets the required labels on the talos-manager Application.
-func (r *Reconciler) setTalosManagerAppLabels(app *unstructured.Unstructured) {
-	labels := app.GetLabels()
-	if labels == nil {
-		labels = make(map[string]string)
+	// "Import" mode disables PXE from talos-manager.
+	config := TalosManagerConfigurationSpec{
+		PxeEnabled: cluster.Spec.TalosManagementMode != operatorv1alpha1.TalosManagementImport,
+	}
+	// Use k8s JSON unmarshaler (PreserveInts) so integer values like port numbers
+	// decode as int64 — matching what the API server returns when reading the spec back.
+	// Standard encoding/json decodes all numbers as float64, which causes a type mismatch
+	// in CreateOrUpdate's DeepEqual check and triggers an infinite reconcile loop.
+	if err := kjson.Unmarshal(cluster.Spec.TalosManagerConfiguration.Raw, &config); err != nil {
+		return err
 	}
 
-	labels[version.ManagedLabel] = "true"
-	app.SetLabels(labels)
+	if cluster.Spec.TalosManagementMode == operatorv1alpha1.TalosManagementFull {
+		// PXE-booted nodes get their initial network configuration from kernel command line
+		// arguments, which need deterministic interface names (Talos LinkAliases).
+		if err := r.injectLinkAliases(&config); err != nil {
+			return err
+		}
+		// Set up PXE boot on nodes and reboot to PXE:
+		if err := r.runPXEPhase(ctx, config, cluster); err != nil {
+			return err
+		}
+	}
+
+	// Converting config to a map by marshaling then unmarshaling:
+	jconfig, err := kjson.Marshal(&config)
+	if err != nil {
+		return err
+	}
+	var values map[string]any
+	if err := kjson.Unmarshal(jconfig, &values); err != nil {
+		return err
+	}
+
+	name := fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name)
+	labels := map[string]string{version.ManagedLabel: "true"}
+	if _, err := r.applyApplication(ctx, cluster, name, labels, r.buildTalosManagerAppSpec(values)); err != nil {
+		log.Error(err, "Failed to reconcile talos-manager Application")
+		return err
+	}
+
+	log.Info("Successfully reconciled talos-manager Application")
+	return nil
 }
 
 // buildTalosManagerAppSpec creates the specs of the talos-manager application
@@ -270,7 +223,7 @@ func (r *Reconciler) buildTalosManagerAppSpec(vals map[string]any) map[string]an
 			},
 		},
 		"destination": map[string]any{
-			"name":      "in-cluster",
+			"name":      inClusterDestination,
 			"namespace": r.OperatorNamespace,
 		},
 		"syncPolicy": map[string]any{
@@ -313,13 +266,10 @@ func (r *Reconciler) injectLinkAliases(config *TalosManagerConfigurationSpec) er
 		// base64 encoding:
 		linkAliasesFinal := fmt.Sprintf("talos.config.inline=%s", base64.StdEncoding.EncodeToString(linkAliasesZstd.Bytes()))
 
-		// Inject into kernel command line arguments:
+		// Prepend to the kernel command line arguments:
+		config.Nodes[i].KernelCmdlineArgs = linkAliasesFinal
 		if node.KernelCmdlineArgs != "" {
-			// Add LinkAliases to existing arguments:
-			config.Nodes[i].KernelCmdlineArgs = fmt.Sprintf("%s %s", linkAliasesFinal, node.KernelCmdlineArgs)
-		} else {
-			// No other arguments than LinkAliases:
-			config.Nodes[i].KernelCmdlineArgs = linkAliasesFinal
+			config.Nodes[i].KernelCmdlineArgs += " " + node.KernelCmdlineArgs
 		}
 	}
 	return nil
@@ -337,13 +287,7 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 	// in case some have been removed:
 	if cluster.Status.PXESetupDone != nil {
 		for _, done := range cluster.Status.PXESetupDone {
-			found := false
-			for _, node := range config.Nodes {
-				if node.Hostname == done {
-					found = true
-				}
-			}
-			if found {
+			if slices.ContainsFunc(config.Nodes, func(node NodeSpec) bool { return node.Hostname == done }) {
 				doneList = append(doneList, done)
 			} else {
 				doneListUpdate = true
@@ -384,11 +328,32 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 		}
 	}
 
+	// Updating Cluster's status to add nodes that have been set up (skip if no node has been added or removed from the list):
+	saveDoneList := func() error {
+		if !doneListUpdate {
+			return nil
+		}
+		// Patch a copy: the patch response would overwrite the conditions this reconcile already set
+		// in memory and has not written yet (syncStatus writes them after the Talos phase).
+		patched := cluster.DeepCopy()
+		patch := client.MergeFrom(cluster.DeepCopy())
+		patched.Status.PXESetupDone = doneList
+		if err := r.Status().Patch(ctx, patched, patch); err != nil {
+			return err
+		}
+		cluster.Status.PXESetupDone = doneList
+		return nil
+	}
+
 	// Setting up nodes:
 	for _, node := range config.Nodes {
 		// Skip node if PXE setup is not requested or if it is already set up:
 		if node.PxeSetup && !slices.Contains(doneList, node.Hostname) {
 			if err := r.pxeSetupNode(ctx, config, node); err != nil {
+				// Record the nodes already set up (and rebooted), so the retry does not reboot them again.
+				if saveErr := saveDoneList(); saveErr != nil {
+					logf.FromContext(ctx).Error(saveErr, "Failed to record the nodes whose PXE setup is done")
+				}
 				return fmt.Errorf("PXE setup of node %s failed: %w", node.Hostname, err)
 			}
 
@@ -398,16 +363,7 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 		}
 	}
 
-	// Updating Cluster's status to add nodes that have been set up (skip if no node has been added or removed from the list):
-	if doneListUpdate {
-		patch := client.MergeFrom(cluster.DeepCopy())
-		cluster.Status.PXESetupDone = doneList
-		if err := r.Status().Patch(ctx, cluster, patch); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return saveDoneList()
 }
 
 // pxeSetupNode configures a single node's BIOS for PXE boot through its Redfish endpoint and
@@ -443,41 +399,37 @@ func (r *Reconciler) pxeSetupNode(ctx context.Context, config TalosManagerConfig
 	manufacturer := system.Manufacturer
 
 	// BIOS configuration for PXE:
-	if slices.Contains(PXESetupSupportedManufacturers, manufacturer) {
-		// Prepare patch for BIOS configuration:
-		var pxePatch schemas.SettingsAttributes
-		switch manufacturer {
-		case ManufacturerNames["DELL"]:
-			pxePatch = schemas.SettingsAttributes{
-				"BootMode":         "Uefi",
-				"PxeDev1EnDis":     "Enabled",
-				"PxeDev1Protocol":  "IPv4",
-				"PxeDev1Interface": node.PxeInterfaceName,
-			}
-		case ManufacturerNames["LENOVO"]:
-			pxePatch = schemas.SettingsAttributes{
-				"BootModes_SystemBootMode":            "UEFIMode",
-				"NetworkStackSettings_NetworkStack":   "Enable",
-				"NetworkStackSettings_IPv4PXESupport": "Enable",
-			}
+	var pxePatch schemas.SettingsAttributes
+	switch manufacturer {
+	case manufacturerDell:
+		pxePatch = schemas.SettingsAttributes{
+			"BootMode":         "Uefi",
+			"PxeDev1EnDis":     "Enabled",
+			"PxeDev1Protocol":  "IPv4",
+			"PxeDev1Interface": node.PxeInterfaceName,
 		}
-
-		// Adding VLAN setup to patch if required:
 		if node.Interface.UseVlan {
-			if manufacturer == ManufacturerNames["DELL"] {
-				pxePatch["PxeDev1VlanEnDis"] = "Enabled"
-				pxePatch["PxeDev1VlanId"] = config.ClusterNetwork.VlanId
-			} else {
-				log.Info(fmt.Sprintf("WARNING: Setting up PXE VLAN automatically is not supported on '%s' machines yet, it might need to be set up manually.", manufacturer))
-			}
+			pxePatch["PxeDev1VlanEnDis"] = "Enabled"
+			pxePatch["PxeDev1VlanId"] = config.ClusterNetwork.VlanId
 		}
-
-		// Apply patch:
+	case manufacturerLenovo:
+		pxePatch = schemas.SettingsAttributes{
+			"BootModes_SystemBootMode":            "UEFIMode",
+			"NetworkStackSettings_NetworkStack":   "Enable",
+			"NetworkStackSettings_IPv4PXESupport": "Enable",
+		}
+		if node.Interface.UseVlan {
+			log.Info("WARNING: Setting up PXE VLAN automatically is not supported on these machines yet, it might need to be set up manually.",
+				"manufacturer", manufacturer)
+		}
+	default:
+		log.Info("WARNING: Setting up PXE automatically is not supported on these machines yet, it might need to be set up manually. Only next boot option will be set.",
+			"manufacturer", manufacturer)
+	}
+	if pxePatch != nil {
 		if err := bios.UpdateBiosAttributesApplyAt(pxePatch, schemas.OnResetSettingsApplyTime); err != nil {
 			return err
 		}
-	} else {
-		log.Info(fmt.Sprintf("WARNING: Setting up PXE automatically is not supported on '%s' machines yet, it might need to be set up manually. Only next boot option will be set.", manufacturer))
 	}
 
 	// Set next boot option to PXE:
@@ -507,14 +459,14 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 	err := r.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("%s-kubeconfig", cluster.Name), Namespace: cluster.Namespace}, kubeconfigSecret)
 	if err == nil {
 		// Parse kubeconfig from secret data:
-		var kubeconfig kubeconfig.KubectlConfig
-		if err := kyaml.Unmarshal(kubeconfigSecret.Data["kubeconfig"], &kubeconfig); err != nil {
+		var kcfg kubeconfig.KubectlConfig
+		if err := kyaml.Unmarshal(kubeconfigSecret.Data["kubeconfig"], &kcfg); err != nil {
 			return err
 		}
-		if len(kubeconfig.Clusters) == 0 || len(kubeconfig.Users) == 0 {
+		if len(kcfg.Clusters) == 0 || len(kcfg.Users) == 0 {
 			return fmt.Errorf("kubeconfig secret %s/%s must contain at least one cluster and one user", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
 		}
-		if len(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData) == 0 {
+		if len(kcfg.Clusters[0].Cluster.CertificateAuthorityData) == 0 {
 			return fmt.Errorf("kubeconfig secret %s/%s has no certificate authority data", kubeconfigSecret.Namespace, kubeconfigSecret.Name)
 		}
 
@@ -522,25 +474,18 @@ func (r *Reconciler) generateConnectionSecret(ctx context.Context, cluster *oper
 		if cluster.Spec.Connection.SecretRef == nil {
 			return errors.New("connection secretRef is missing")
 		}
-		connSecretName := cluster.Spec.Connection.SecretRef.Name
-		connSecretNamespace := cluster.Spec.Connection.SecretRef.Namespace
-		if connSecretNamespace == "" {
-			connSecretNamespace = cluster.Namespace
-		}
+		connKey := cluster.Spec.Connection.SecretRef.Key(cluster.Namespace)
 		connSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      connSecretName,
-				Namespace: connSecretNamespace,
-			},
+			ObjectMeta: metav1.ObjectMeta{Name: connKey.Name, Namespace: connKey.Namespace},
 		}
 
 		// Create or update the secret:
 		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, connSecret, func() error {
 			// Prepare secret data:
 			data := make(map[string]string)
-			data["caData"] = string(kubeconfig.Clusters[0].Cluster.CertificateAuthorityData)
-			data["certData"] = string(kubeconfig.Users[0].User.ClientCertificateData)
-			data["keyData"] = string(kubeconfig.Users[0].User.ClientKeyData)
+			data["caData"] = string(kcfg.Clusters[0].Cluster.CertificateAuthorityData)
+			data["certData"] = string(kcfg.Users[0].User.ClientCertificateData)
+			data["keyData"] = string(kcfg.Users[0].User.ClientKeyData)
 			// Never carry over a previously generated insecure flag: TLS is verified against the CA.
 			delete(connSecret.Data, "insecure")
 			connSecret.StringData = data

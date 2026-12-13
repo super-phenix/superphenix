@@ -57,20 +57,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for the cluster with version 0.9.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      clusterName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "0.9.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -102,20 +102,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for the cluster with version 1.0.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      clusterName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "1.0.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -171,20 +171,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for the management cluster with version 0.9.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      clusterName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "0.9.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -234,20 +234,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for management with version 1.1.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      version.ManagementAppName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "1.1.0", // Supports cluster >= 1.0.0
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -275,20 +275,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for management with version 1.1.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      version.ManagementAppName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "1.1.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -315,20 +315,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for management with version 1.1.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      version.ManagementAppName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "1.1.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},
@@ -355,20 +355,20 @@ var _ = Describe("Cluster Validation", func() {
 
 			By("Creating an ArgoCD Application for management with version 1.1.0")
 			app := &unstructured.Unstructured{
-				Object: map[string]interface{}{
+				Object: map[string]any{
 					"apiVersion": "argoproj.io/v1alpha1",
 					"kind":       "Application",
-					"metadata": map[string]interface{}{
+					"metadata": map[string]any{
 						"name":      version.ManagementAppName,
 						"namespace": operatorNamespace,
 					},
-					"spec": map[string]interface{}{
+					"spec": map[string]any{
 						"project": "default",
-						"source": map[string]interface{}{
+						"source": map[string]any{
 							"repoURL":        "https://example.com/charts",
 							"targetRevision": "1.1.0",
 						},
-						"destination": map[string]interface{}{
+						"destination": map[string]any{
 							"server":    "https://kubernetes.default.svc",
 							"namespace": operatorNamespace,
 						},

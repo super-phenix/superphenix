@@ -29,13 +29,15 @@ type Watcher struct {
 }
 
 // NewWatcher creates a new ArgoCD watcher.
-func NewWatcher(c client.Client, scheme *runtime.Scheme, mapper meta.RESTMapper, ctrl controller.Controller, cache cache.Cache) *Watcher {
+func NewWatcher(
+	c client.Client, scheme *runtime.Scheme, mapper meta.RESTMapper, ctrl controller.Controller, informers cache.Cache,
+) *Watcher {
 	return &Watcher{
 		Client:     c,
 		Scheme:     scheme,
 		RestMapper: mapper,
 		Controller: ctrl,
-		Cache:      cache,
+		Cache:      informers,
 	}
 }
 
@@ -80,8 +82,8 @@ func CheckCRDs(ctx context.Context, mapper meta.RESTMapper) error {
 		return fmt.Errorf("rest mapper is nil")
 	}
 	gvks := []schema.GroupVersionKind{
-		{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"},
-		{Group: "argoproj.io", Version: "v1alpha1", Kind: "AppProject"},
+		ApplicationGVK,
+		AppProjectGVK,
 	}
 
 	for _, gvk := range gvks {

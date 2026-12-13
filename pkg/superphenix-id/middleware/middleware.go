@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
 	"github.com/go-chi/chi/v5"

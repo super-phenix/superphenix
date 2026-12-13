@@ -3,6 +3,7 @@ package version
 import (
 	"context"
 	"fmt"
+
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"github.com/Masterminds/semver/v3"
@@ -30,6 +31,9 @@ var (
 	RootApplicationLabel = "operator.superphenix.net/root"
 )
 
+// DevVersion is the version of development builds. It is never subject to version checks.
+const DevVersion = "0.0.0"
+
 var (
 	// MinOperatorVersion is the minimum version the operator must be in before upgrade.
 	MinOperatorVersion = "0.0.0"
@@ -51,7 +55,7 @@ var (
 // 2. Skip check if target version is "0.0.0" (usually representing 'latest' or 'dev').
 // 3. Verify that the current version satisfies the minimum version requirement (MinOperatorVersion).
 func IsOperatorUpgradeSupported(current, target string) error {
-	if current == "" || current == "0.0.0" || target == "0.0.0" {
+	if current == "" || current == DevVersion || target == DevVersion {
 		return nil
 	}
 
@@ -78,33 +82,56 @@ func IsClusterUpgradeSupported(current, target string) error {
 		return nil
 	}
 
-	if current == "0.0.0" || target == "0.0.0" {
+	if current == DevVersion || target == DevVersion {
 		return nil
 	}
 
 	constraint := fmt.Sprintf(">= %s, < %s", MinClusterVersion, MaxClusterVersion)
 
-	// Validate current version is still supported
-	ok, err := checkConstraint(current, constraint)
-	if err != nil {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
-	}
-	if !ok {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: current version %s is outside supported range (%s)",
-			current, target, current, constraint)
-	}
-
-	// Validate target version is supported
-	ok, err = checkConstraint(target, constraint)
-	if err != nil {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
-	}
-	if !ok {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: target version %s is outside supported range (%s)",
-			current, target, target, constraint)
+	// Both the current and the target version must be within the supported range.
+	for _, v := range []struct{ role, version string }{{"current", current}, {"target", target}} {
+		ok, err := checkConstraint(v.version, constraint)
+		if err != nil {
+			return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
+		}
+		if !ok {
+			return fmt.Errorf("cluster upgrade from %s to %s is not supported: %s version %s is outside supported range (%s)",
+				current, target, v.role, v.version, constraint)
+		}
 	}
 
 	return nil
+}
+
+// Validate reports whether v is a valid semantic version. "0.0.0" (development builds) is valid.
+func Validate(v string) error {
+	if _, err := semver.NewVersion(v); err != nil {
+		return fmt.Errorf("invalid version %q: %w", v, err)
+	}
+	return nil
+}
+
+// IsDowngrade reports whether target is a strictly lower semantic version than current.
+//
+// Empty versions and "0.0.0" (development builds) are never considered a downgrade,
+// consistently with the other helpers of this package.
+func IsDowngrade(current, target string) (bool, error) {
+	if current == "" || target == "" || current == target {
+		return false, nil
+	}
+	if current == DevVersion || target == DevVersion {
+		return false, nil
+	}
+
+	c, err := semver.NewVersion(current)
+	if err != nil {
+		return false, fmt.Errorf("invalid version %q: %w", current, err)
+	}
+	t, err := semver.NewVersion(target)
+	if err != nil {
+		return false, fmt.Errorf("invalid version %q: %w", target, err)
+	}
+	return t.LessThan(c), nil
 }
 
 // IsClusterCompatibleWithOperator checks if a cluster version is supported by an operator version.
@@ -114,7 +141,7 @@ func IsClusterUpgradeSupported(current, target string) error {
 // 2. Skip check if management version/cluster version is "0.0.0".
 // 3. Verify that the cluster version is within the supported range [MinClusterVersion, MaxClusterVersion[.
 func IsClusterCompatibleWithOperator(clusterVersion, managementVersion string) error {
-	if managementVersion == "" || managementVersion == "0.0.0" || clusterVersion == "" || clusterVersion == "0.0.0" {
+	if managementVersion == "" || managementVersion == DevVersion || clusterVersion == "" || clusterVersion == DevVersion {
 		return nil
 	}
 

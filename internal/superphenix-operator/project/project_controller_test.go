@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,13 +25,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/db/dbtest"
 	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
-const testProjectID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+const (
+	testProjectID     = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+	msgDBNotConnected = "Superphenix Database connection not initialized"
+)
 
 func newTestReconciler(t *testing.T, objects ...client.Object) *Reconciler {
 	t.Helper()
@@ -424,30 +431,30 @@ func TestBuildHelmValuesDoesNotContainRepositoryCredentials(t *testing.T) {
 		},
 	}
 	org := &operatorv1alpha1.Organization{Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "org-id"}}
-	values, err := (&Reconciler{}).buildHelmValues(project, org, "org", "project")
+	values, err := buildHelmValues(project, org)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var helmValues map[string]interface{}
+	var helmValues map[string]any
 	if err := yaml.Unmarshal([]byte(values), &helmValues); err != nil {
 		t.Fatalf("unmarshal Helm values: %v", err)
 	}
-	projectValues, ok := helmValues["project"].(map[string]interface{})
+	projectValues, ok := helmValues["project"].(map[string]any)
 	if !ok {
 		t.Fatalf("project Helm values missing: %s", values)
 	}
-	gitops, ok := projectValues["gitops"].(map[string]interface{})
+	gitops, ok := projectValues["gitops"].(map[string]any)
 	if !ok {
 		t.Fatalf("project GitOps values missing: %s", values)
 	}
-	valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+	valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 	if !ok {
 		t.Fatalf("values location missing: %s", values)
 	}
 	if got := valuesLocation["repoURL"]; got != "https://example.test/values.git" {
 		t.Errorf("repoURL = %v, want values repository URL", got)
 	}
-	credentials, ok := valuesLocation["credentials"].(map[string]interface{})
+	credentials, ok := valuesLocation["credentials"].(map[string]any)
 	if !ok {
 		t.Fatalf("credentials missing or malformed: %s", values)
 	}
@@ -460,12 +467,7 @@ func TestBuildHelmValuesDoesNotContainRepositoryCredentials(t *testing.T) {
 }
 
 func containsFinalizer(finalizers []string, name string) bool {
-	for _, finalizer := range finalizers {
-		if finalizer == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(finalizers, name)
 }
 
 func storedCondition(t *testing.T, r *Reconciler, project *operatorv1alpha1.Project, condType string) *metav1.Condition {
@@ -556,32 +558,61 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 		ValuesLocation: &operatorv1alpha1.ProjectValuesLocationSpec{RepoURL: "https://example.test/values.git"},
 	}
 
-	// Missing Organization: reason reported, error returned.
-	r := newTestReconciler(t, project)
-	if err := r.reconcileGitOps(ctx, project); err == nil {
-		t.Fatal("expected an error without Organization")
-	}
-	cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
-	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != operatorv1alpha1.ReasonOrganizationFetchFailed {
-		t.Fatalf("unexpected GitOpsReady condition: %#v", cond)
-	}
-
-	// Organization present: Application and Secret created.
 	org := &operatorv1alpha1.Organization{
 		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace},
 		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "6ba7b811-9dad-41d1-80b4-00c04fd430c8"},
 	}
-	r = newTestReconciler(t, project, org)
-	if err := r.reconcileGitOps(ctx, project); err != nil {
+	r := newTestReconciler(t, project, org)
+	if err := r.reconcileGitOps(ctx, project, org); err != nil {
 		t.Fatal(err)
 	}
-	cond = meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
+	cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
 	if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != operatorv1alpha1.ReasonGitOpsReconciled {
 		t.Fatalf("unexpected GitOpsReady condition: %#v", cond)
 	}
 	if !strings.Contains(cond.Message, repositorySecretName(project)) {
 		t.Fatalf("expected repository Secret in message, got %q", cond.Message)
 	}
+}
+
+func TestReconcileOrganization(t *testing.T) {
+	ctx := context.Background()
+	project := newTestProject()
+	project.Spec.OrganizationRef.Name = "org"
+	org := &operatorv1alpha1.Organization{ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace}}
+
+	expectNotBound := func(t *testing.T, r *Reconciler, reason string) {
+		t.Helper()
+		got, err := r.reconcileOrganization(ctx, project)
+		if err != nil || got != nil {
+			t.Fatalf("reconcileOrganization() = %v, %v; want nil, nil", got, err)
+		}
+		bound := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
+		if bound == nil || bound.Status != metav1.ConditionFalse || bound.Reason != reason {
+			t.Fatalf("unexpected Bound condition: %#v", bound)
+		}
+		gitops := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
+		if gitops == nil || gitops.Reason != operatorv1alpha1.ReasonGitOpsProjectNotBound {
+			t.Fatalf("unexpected GitOpsReady condition: %#v", gitops)
+		}
+	}
+
+	t.Run("missing", func(t *testing.T) {
+		expectNotBound(t, newTestReconciler(t, project), "OrganizationNotFound")
+	})
+	t.Run("not bound", func(t *testing.T) {
+		expectNotBound(t, newTestReconciler(t, project, org.DeepCopy()), "OrganizationNotBound")
+	})
+	t.Run("bound", func(t *testing.T) {
+		boundOrg := org.DeepCopy()
+		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
+			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
+		})
+		got, err := newTestReconciler(t, project, boundOrg).reconcileOrganization(ctx, project)
+		if err != nil || got == nil || got.Name != "org" {
+			t.Fatalf("reconcileOrganization() = %v, %v; want the Organization", got, err)
+		}
+	})
 }
 
 func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
@@ -605,18 +636,20 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 		t.Fatalf("unmarshal project: %v", err)
 	}
 
-	valuesYAML, err := (&Reconciler{}).buildHelmValues(&proj, &operatorv1alpha1.Organization{
-		Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
-	}, "organization", "project")
+	proj.Spec.Name = "project"
+	valuesYAML, err := buildHelmValues(&proj, &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "organization"},
+		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
+	})
 	if err != nil {
 		t.Fatalf("build Helm values: %v", err)
 	}
 
-	var values map[string]interface{}
+	var values map[string]any
 	if err := yaml.Unmarshal([]byte(valuesYAML), &values); err != nil {
 		t.Fatalf("unmarshal Helm values: %v", err)
 	}
-	projectValues, ok := values["project"].(map[string]interface{})
+	projectValues, ok := values["project"].(map[string]any)
 	if !ok {
 		t.Fatalf("project Helm values missing: %s", valuesYAML)
 	}
@@ -626,11 +659,11 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if got := projectValues["name"]; got != "project" {
 		t.Errorf("project name = %v, want project", got)
 	}
-	gitops, ok := projectValues["gitops"].(map[string]interface{})
+	gitops, ok := projectValues["gitops"].(map[string]any)
 	if !ok {
 		t.Fatalf("project GitOps values missing: %s", valuesYAML)
 	}
-	valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+	valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 	if !ok {
 		t.Fatalf("values location missing: %s", valuesYAML)
 	}
@@ -643,7 +676,7 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if _, found := valuesLocation["path"]; found {
 		t.Errorf("legacy values repository path must not be forwarded: %s", valuesYAML)
 	}
-	credentials, ok := valuesLocation["credentials"].(map[string]interface{})
+	credentials, ok := valuesLocation["credentials"].(map[string]any)
 	if !ok {
 		t.Fatalf("credentials missing or malformed: %s", valuesYAML)
 	}
@@ -653,7 +686,7 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 	if got := credentials["password"]; got != "git-password" {
 		t.Errorf("credentials.password = %v, want git-password", got)
 	}
-	organization, ok := values["organization"].(map[string]interface{})
+	organization, ok := values["organization"].(map[string]any)
 	if !ok {
 		t.Fatalf("organization Helm values missing: %s", valuesYAML)
 	}
@@ -684,18 +717,20 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			project := newTestProject()
 			project.Spec.GitOps = tt.gitops
-			valuesYAML, err := (&Reconciler{}).buildHelmValues(project, &operatorv1alpha1.Organization{
-				Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
-			}, "organization", "project")
+			project.Spec.Name = "project"
+			valuesYAML, err := buildHelmValues(project, &operatorv1alpha1.Organization{
+				ObjectMeta: metav1.ObjectMeta{Name: "organization"},
+				Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
+			})
 			if err != nil {
 				t.Fatalf("build Helm values: %v", err)
 			}
 
-			var values map[string]interface{}
+			var values map[string]any
 			if err := yaml.Unmarshal([]byte(valuesYAML), &values); err != nil {
 				t.Fatalf("unmarshal Helm values: %v", err)
 			}
-			projectValues, ok := values["project"].(map[string]interface{})
+			projectValues, ok := values["project"].(map[string]any)
 			if !ok {
 				t.Fatalf("project Helm values missing: %s", valuesYAML)
 			}
@@ -705,11 +740,11 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 			if got := projectValues["name"]; got != "project" {
 				t.Errorf("project name = %v, want project", got)
 			}
-			gitops, ok := projectValues["gitops"].(map[string]interface{})
+			gitops, ok := projectValues["gitops"].(map[string]any)
 			if !ok {
 				t.Fatalf("project GitOps values missing: %s", valuesYAML)
 			}
-			valuesLocation, ok := gitops["valuesLocation"].(map[string]interface{})
+			valuesLocation, ok := gitops["valuesLocation"].(map[string]any)
 			if !ok {
 				t.Fatalf("values location missing: %s", valuesYAML)
 			}
@@ -719,7 +754,7 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 			if got := valuesLocation["targetRevision"]; got != "" {
 				t.Errorf("targetRevision = %v, want empty", got)
 			}
-			if _, ok := valuesLocation["credentials"].(map[string]interface{}); !ok {
+			if _, ok := valuesLocation["credentials"].(map[string]any); !ok {
 				t.Errorf("empty credentials missing or malformed: %#v", valuesLocation["credentials"])
 			}
 		})
@@ -733,20 +768,20 @@ func TestSfsGitopsApplicationsDoNotSetValuesRepositoryPath(t *testing.T) {
 	}
 
 	values := chartutil.Values{
-		"global": map[string]interface{}{
-			"organization": map[string]interface{}{
+		"global": map[string]any{
+			"organization": map[string]any{
 				"organizationID": "organization-id",
 				"name":           "organization",
 			},
-			"project": map[string]interface{}{
+			"project": map[string]any{
 				"projectID": "project-id",
 				"name":      "project",
-				"availabilityZones": []interface{}{map[string]interface{}{
+				"availabilityZones": []any{map[string]any{
 					"name":    "fr01-agc01",
 					"cluster": "cluster-1",
 				}},
-				"gitops": map[string]interface{}{
-					"valuesLocation": map[string]interface{}{
+				"gitops": map[string]any{
+					"valuesLocation": map[string]any{
 						"repoURL":        "https://example.com/values.git",
 						"path":           "./untrusted",
 						"targetRevision": "production",
@@ -754,15 +789,15 @@ func TestSfsGitopsApplicationsDoNotSetValuesRepositoryPath(t *testing.T) {
 				},
 			},
 		},
-		"kubernetes": map[string]interface{}{
-			"cluster-1": map[string]interface{}{
+		"kubernetes": map[string]any{
+			"cluster-1": map[string]any{
 				"location":    "fr01-agc01",
 				"name":        "cluster-1",
 				"kubeVersion": "1.35.0",
 			},
 		},
-		"backups": map[string]interface{}{
-			"backup-1": map[string]interface{}{
+		"backups": map[string]any{
+			"backup-1": map[string]any{
 				"location": "fr01-agc01",
 				"name":     "backup-1",
 			},
@@ -801,7 +836,7 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 	decoder := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(rendered), 4096)
 	applicationCount := 0
 	for {
-		application := map[string]interface{}{}
+		application := map[string]any{}
 		err := decoder.Decode(&application)
 		if errors.Is(err, io.EOF) {
 			break
@@ -819,7 +854,7 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 			t.Fatalf("Application sources = %v, found = %t, error = %v; want at least one source", sources, found, err)
 		}
 		for _, source := range sources {
-			sourceMap, ok := source.(map[string]interface{})
+			sourceMap, ok := source.(map[string]any)
 			if !ok {
 				t.Fatalf("source has unexpected type %T", source)
 			}
@@ -830,5 +865,117 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 	}
 	if applicationCount != 1 {
 		t.Errorf("rendered %d Applications, want exactly one", applicationCount)
+	}
+}
+
+func TestReconcileDatabaseBinding(t *testing.T) {
+	storeErr := errors.New("db down")
+	tests := []struct {
+		name        string
+		store       func() db.Store
+		wantStatus  metav1.ConditionStatus
+		wantReason  string
+		wantMessage string
+		wantErr     error
+	}{
+		{
+			name: "found",
+			store: func() db.Store {
+				f := dbtest.NewConnected()
+				f.AddProject(testProjectID)
+				return f
+			},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  operatorv1alpha1.ReasonBoundFound,
+			wantMessage: "Project is bound to the Superphenix Database",
+		},
+		{
+			name:        "not found",
+			store:       func() db.Store { return dbtest.NewConnected() },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: "Project not found in Superphenix Database",
+		},
+		{
+			name:        "not connected",
+			store:       func() db.Store { return &dbtest.Fake{} },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: msgDBNotConnected,
+		},
+		{
+			name:        "nil store",
+			store:       func() db.Store { return nil },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundFailed,
+			wantMessage: msgDBNotConnected,
+		},
+		{
+			name: "store error",
+			store: func() db.Store {
+				f := dbtest.NewConnected()
+				f.SetError(storeErr)
+				return f
+			},
+			wantErr: storeErr,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestReconciler(t)
+			r.DB = tt.store()
+			proj := newTestProject()
+
+			err := r.reconcileDatabaseBinding(context.Background(), proj)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cond := meta.FindStatusCondition(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
+			if cond == nil {
+				t.Fatal("Bound condition not set")
+			}
+			if cond.Status != tt.wantStatus || cond.Reason != tt.wantReason || cond.Message != tt.wantMessage {
+				t.Errorf("Bound = %s/%s/%q, want %s/%s/%q", cond.Status, cond.Reason, cond.Message, tt.wantStatus, tt.wantReason, tt.wantMessage)
+			}
+		})
+	}
+}
+
+func TestReconcileRequeuesWhileDatabaseNotConnected(t *testing.T) {
+	org := &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: "spx"},
+		Status: operatorv1alpha1.OrganizationStatus{Conditions: []metav1.Condition{{
+			Type:               operatorv1alpha1.ConditionTypeBound,
+			Status:             metav1.ConditionTrue,
+			Reason:             operatorv1alpha1.ReasonBoundFound,
+			Message:            "bound",
+			LastTransitionTime: metav1.Now(),
+		}}},
+	}
+	project := newTestProject()
+	project.Spec.OrganizationRef.Name = org.Name
+	r := newTestReconciler(t, org, project)
+	r.DB = &dbtest.Fake{}
+
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(project)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != 30*time.Second {
+		t.Fatalf("RequeueAfter = %v, want 30s", res.RequeueAfter)
+	}
+	cond := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeBound)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Message != msgDBNotConnected {
+		t.Fatalf("Bound condition = %+v, want False with the not-initialized message", cond)
+	}
+	gitOps := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeGitOpsReady)
+	if gitOps == nil || gitOps.Reason != operatorv1alpha1.ReasonGitOpsProjectNotBound {
+		t.Fatalf("GitOpsReady condition = %+v, want reason %s", gitOps, operatorv1alpha1.ReasonGitOpsProjectNotBound)
 	}
 }

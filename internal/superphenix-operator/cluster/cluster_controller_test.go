@@ -9,9 +9,11 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
@@ -112,11 +114,11 @@ var _ = Describe("Cluster Controller", func() {
 				return k8sClient.Get(ctx, types.NamespacedName{Name: resourceName, Namespace: "default"}, argoCDApp)
 			}, 20, 1.0).Should(Succeed())
 
-			status := map[string]interface{}{
-				"sync": map[string]interface{}{
+			status := map[string]any{
+				"sync": map[string]any{
 					"status": "Synced",
 				},
-				"health": map[string]interface{}{
+				"health": map[string]any{
 					"status": "Healthy",
 				},
 			}
@@ -210,7 +212,7 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
 			Expect(destinations).To(HaveLen(1))
-			dest := destinations[0].(map[string]interface{})
+			dest := destinations[0].(map[string]any)
 			Expect(dest["name"]).To(Equal("in-cluster"))
 			Expect(dest["namespace"]).To(Equal("*"))
 
@@ -256,7 +258,7 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(argoCDSecret.Data["server"])).To(Equal("https://new-url:6443"))
-			var config map[string]interface{}
+			var config map[string]any
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
 			Expect(config["bearerToken"]).To(Equal("some-token"))
 
@@ -274,10 +276,10 @@ var _ = Describe("Cluster Controller", func() {
 			destinations, _, _ = unstructured.NestedSlice(projectSpec, "destinations")
 			Expect(destinations).To(HaveLen(2))
 
-			dest0 := destinations[0].(map[string]interface{})
+			dest0 := destinations[0].(map[string]any)
 			Expect(dest0["name"]).To(Equal(resourceName))
 
-			dest1 := destinations[1].(map[string]interface{})
+			dest1 := destinations[1].(map[string]any)
 			Expect(dest1["name"]).To(Equal("in-cluster"))
 			Expect(dest1["namespace"]).To(Equal("default"))
 
@@ -310,15 +312,14 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
-			tlsConfig, ok := config["tlsClientConfig"].(map[string]interface{})
+			tlsConfig, ok := config["tlsClientConfig"].(map[string]any)
 			Expect(ok).To(BeTrue())
 			Expect(tlsConfig["certData"]).To(Equal("Y2xpZW50LWNlcnQ="))
 			Expect(tlsConfig["keyData"]).To(Equal("Y2xpZW50LWtleQ=="))
 
 			By("Reconciling with insecure flag set to true while it is not allowed")
-			denied := &connectionData{}
 			deniedSecret := &corev1.Secret{Data: map[string][]byte{"bearerToken": []byte("t"), "insecure": []byte("true")}}
-			denied = (&Reconciler{}).extractConnectionData(deniedSecret)
+			denied := (&Reconciler{}).extractConnectionData(deniedSecret)
 			Expect(denied.insecureDenied).To(BeTrue())
 			Expect(denied.insecure).To(BeFalse())
 
@@ -350,9 +351,9 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}, argoCDSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
-			tlsConfig, ok = config["tlsClientConfig"].(map[string]interface{})
+			tlsConfig, ok = config["tlsClientConfig"].(map[string]any)
 			Expect(ok).To(BeTrue())
-			Expect(tlsConfig["insecure"]).To(Equal(true))
+			Expect(tlsConfig["insecure"]).To(BeTrue())
 
 			By("Revoking the insecure registration once insecure connections are no longer allowed")
 			controllerReconciler.AllowInsecureClusterConnections = false
@@ -441,16 +442,13 @@ var _ = Describe("Cluster Controller", func() {
 			}, 10, 0.5).Should(BeTrue())
 		})
 
-		It("should report ConnectionConfigError when connection is missing fields", func() {
-			By("Creating a cluster with empty connection")
-			resourceName := "nil-connection-cluster"
-			typeNamespacedName := types.NamespacedName{
-				Name:      resourceName,
-				Namespace: "default",
-			}
+		It("should reject a Remote connection missing secretRef at admission", func() {
+			// The API server rejects this via CEL rules on ClusterConnectionSpec, so the
+			// controller's ConnectionConfigError path can no longer be reached through the API.
+			By("Creating a cluster with an empty Remote connection")
 			cluster := &operatorv1alpha1.Cluster{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      resourceName,
+					Name:      "nil-connection-cluster",
 					Namespace: "default",
 				},
 				Spec: operatorv1alpha1.ClusterSpec{
@@ -463,43 +461,9 @@ var _ = Describe("Cluster Controller", func() {
 					},
 				},
 			}
-			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-			defer func() {
-				_ = k8sClient.Delete(ctx, cluster)
-			}()
-
-			By("Reconciling the cluster")
-			controllerReconciler := &Reconciler{
-				Client:             k8sClient,
-				Scheme:             k8sClient.Scheme(),
-				OperatorNamespace:  "default",
-				SystemChartURL:     "git@github.com:super-phenix/superphenix.git",
-				SystemChartName:    "superphenix-system",
-				SystemChartVersion: "1.0.0",
-				SyncPeriod:         5 * time.Minute,
-				SyncTimeout:        15 * time.Minute,
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Verifying status reports ConnectionConfigError")
-			updatedCluster := &operatorv1alpha1.Cluster{}
-			err = k8sClient.Get(ctx, typeNamespacedName, updatedCluster)
-			Expect(err).NotTo(HaveOccurred())
-
-			var reachableCondition *metav1.Condition
-			for i := range updatedCluster.Status.Conditions {
-				if updatedCluster.Status.Conditions[i].Type == operatorv1alpha1.ConditionTypeReachable {
-					reachableCondition = &updatedCluster.Status.Conditions[i]
-					break
-				}
-			}
-			Expect(reachableCondition).NotTo(BeNil())
-			Expect(reachableCondition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(reachableCondition.Reason).To(Equal(operatorv1alpha1.ReasonConnectionConfigError))
+			err := k8sClient.Create(ctx, cluster)
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected Invalid error, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("secretRef is required when mode is Remote"))
 		})
 
 		It("should report SecretNotFound when secret is missing", func() {
@@ -648,6 +612,109 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(reachableCondition).NotTo(BeNil())
 			Expect(reachableCondition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(reachableCondition.Reason).To(Equal(operatorv1alpha1.ReasonInvalidSecret))
+		})
+
+		It("should revoke an insecure cluster through a full reconcile once insecure connections are denied", func() {
+			const (
+				resourceName = "insecure-transition-cluster"
+				secretName   = "insecure-transition-secret"
+			)
+			key := types.NamespacedName{Name: resourceName, Namespace: "default"}
+			argoSecretKey := types.NamespacedName{Name: "argocd-secret-" + resourceName, Namespace: "default"}
+
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "default"},
+				Data: map[string][]byte{
+					"bearerToken": []byte("some-token"),
+					"insecure":    []byte("true"),
+				},
+			}
+			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+			defer func() { _ = k8sClient.Delete(ctx, secret) }()
+
+			cluster := &operatorv1alpha1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"},
+				Spec: operatorv1alpha1.ClusterSpec{
+					DeploymentTopology: operatorv1alpha1.DeploymentTopologyHyperconverged,
+					Region:             "us-east-1",
+					AvailabilityZone:   "us-east-1a",
+					Version:            "1.0.0",
+					Connection: &operatorv1alpha1.ClusterConnectionSpec{
+						Mode: operatorv1alpha1.ConnectionModeRemote,
+						// Nothing listens there: the health check fails fast in both states.
+						URL:       "https://127.0.0.1:1",
+						SecretRef: &operatorv1alpha1.SecretReference{Name: secretName, Namespace: "default"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+			defer func() {
+				latest := &operatorv1alpha1.Cluster{}
+				if k8sClient.Get(ctx, key, latest) == nil {
+					latest.Finalizers = nil
+					_ = k8sClient.Update(ctx, latest)
+					_ = k8sClient.Delete(ctx, latest)
+				}
+			}()
+
+			controllerReconciler := &Reconciler{
+				Client:                          k8sClient,
+				Scheme:                          k8sClient.Scheme(),
+				OperatorNamespace:               "default",
+				SystemChartURL:                  "git@github.com:super-phenix/superphenix.git",
+				SystemChartName:                 "superphenix-system",
+				SystemChartVersion:              "1.0.0",
+				SyncPeriod:                      5 * time.Minute,
+				SyncTimeout:                     15 * time.Minute,
+				ToolboxEnabled:                  true,
+				AllowInsecureClusterConnections: true,
+			}
+
+			toolboxHasCluster := func() bool {
+				tb := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ToolboxKubeconfigSecretName, Namespace: "default"}, tb)).To(Succeed())
+				cfg, err := clientcmd.Load(tb.Data["kubeconfig"])
+				Expect(err).NotTo(HaveOccurred())
+				_, ok := cfg.Clusters[resourceName]
+				return ok
+			}
+
+			By("Reconciling while insecure connections are allowed")
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			argoSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, argoSecretKey, argoSecret)).To(Succeed())
+			var config map[string]any
+			Expect(json.Unmarshal(argoSecret.Data["config"], &config)).To(Succeed())
+			Expect(config).To(HaveKeyWithValue("tlsClientConfig", HaveKeyWithValue("insecure", true)))
+			Expect(toolboxHasCluster()).To(BeTrue())
+
+			By("Reconciling again after insecure connections are denied")
+			controllerReconciler.AllowInsecureClusterConnections = false
+			res, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.RequeueAfter).To(Equal(time.Minute))
+
+			By("Verifying the ArgoCD registration and toolbox entry were revoked")
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, argoSecretKey, &corev1.Secret{}))).To(BeTrue())
+			Expect(toolboxHasCluster()).To(BeFalse())
+
+			By("Verifying the status reports the denied secret")
+			updated := &operatorv1alpha1.Cluster{}
+			Expect(k8sClient.Get(ctx, key, updated)).To(Succeed())
+			Expect(updated.Status.Phase).To(Equal("Error"))
+			reachable := meta.FindStatusCondition(updated.Status.Conditions, operatorv1alpha1.ConditionTypeReachable)
+			Expect(reachable).NotTo(BeNil())
+			Expect(reachable.Status).To(Equal(metav1.ConditionFalse))
+			Expect(reachable.Reason).To(Equal(operatorv1alpha1.ReasonInvalidSecret))
+			Expect(reachable.Message).To(ContainSubstring("insecure=true is not allowed"))
+			Expect(meta.IsStatusConditionFalse(updated.Status.Conditions, operatorv1alpha1.ConditionTypeReady)).To(BeTrue())
+
+			By("Verifying the root Application was not created for the denied cluster")
+			app := &unstructured.Unstructured{}
+			app.SetGroupVersionKind(schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"})
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, key, app))).To(BeTrue())
 		})
 
 		It("should add a finalizer to the Cluster", func() {
@@ -912,7 +979,7 @@ var _ = Describe("Cluster Controller", func() {
 			argoCDSecret := &corev1.Secret{}
 			argoCDSecretName := "argocd-secret-" + triggerClusterName
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: argoCDSecretName, Namespace: "default"}, argoCDSecret)).To(Succeed())
-			var config map[string]interface{}
+			var config map[string]any
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
 			Expect(config["bearerToken"]).To(Equal("initial-token"))
 
@@ -936,7 +1003,7 @@ var _ = Describe("Cluster Controller", func() {
 				if err := k8sClient.Get(ctx, types.NamespacedName{Name: argoCDSecretName, Namespace: "default"}, secret); err != nil {
 					return ""
 				}
-				var cfg map[string]interface{}
+				var cfg map[string]any
 				if err := json.Unmarshal(secret.Data["config"], &cfg); err != nil {
 					return ""
 				}
@@ -1110,10 +1177,10 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: "default"}, project)).To(Succeed())
 			windows, found, _ := unstructured.NestedSlice(project.Object, "spec", "syncWindows")
 			Expect(found).To(BeTrue())
-			Expect(len(windows)).To(Equal(1))
+			Expect(windows).To(HaveLen(1))
 
 			// Verify sync window clusters include "in-cluster"
-			window := windows[0].(map[string]interface{})
+			window := windows[0].(map[string]any)
 			clusters, found, _ := unstructured.NestedSlice(window, "clusters")
 			Expect(found).To(BeTrue())
 			Expect(clusters).To(ContainElement("in-cluster"))
@@ -1280,7 +1347,7 @@ var _ = Describe("Cluster Controller", func() {
 			}
 			values, err := r.generateApplicationValues(localCluster)
 			Expect(err).NotTo(HaveOccurred())
-			clusterValues := values["cluster"].(map[string]interface{})
+			clusterValues := values["cluster"].(map[string]any)
 			Expect(clusterValues["local"]).To(BeTrue())
 
 			remoteCluster := &operatorv1alpha1.Cluster{
@@ -1293,7 +1360,7 @@ var _ = Describe("Cluster Controller", func() {
 			}
 			values, err = r.generateApplicationValues(remoteCluster)
 			Expect(err).NotTo(HaveOccurred())
-			clusterValues = values["cluster"].(map[string]interface{})
+			clusterValues = values["cluster"].(map[string]any)
 			Expect(clusterValues["local"]).To(BeFalse())
 		})
 	})

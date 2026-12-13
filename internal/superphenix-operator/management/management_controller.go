@@ -2,23 +2,15 @@ package management
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/super-phenix/superphenix/pkg/utils"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/registry"
-	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -48,6 +40,9 @@ const (
 
 	// argoCDHelmMaxHistory is the number of ArgoCD Helm releases kept (the Helm SDK keeps all of them).
 	argoCDHelmMaxHistory = 3
+
+	// argoCDChartName is the name of the ArgoCD chart in its repository.
+	argoCDChartName = "argo-cd"
 )
 
 // Reconciler handles the reconciliation of management components.
@@ -76,9 +71,8 @@ type Reconciler struct {
 	// InstallWithoutCNI indicates whether to install the management without a CNI.
 	InstallWithoutCNI bool
 
-	// TolerateEnvtestHelmErrors swallows Helm install errors caused by envtest limitations.
-	// It must only be set by tests.
-	TolerateEnvtestHelmErrors bool
+	// Helm installs the initial ArgoCD release. Nil defaults to SDKHelmInstaller.
+	Helm HelmInstaller
 }
 
 // SetupWithManager registers the controller with the Manager, watching only the management values ConfigMap.
@@ -151,32 +145,56 @@ func (r *Reconciler) configMapPredicate() predicate.Predicate {
 // reconcileManagementArgoCD deploys the management ArgoCD instance that bootstraps the rest of the stack.
 // It resolves the chicken-and-egg problem: first a plain Helm installation gets ArgoCD running,
 // then an ArgoCD Application hands its lifecycle back to ArgoCD itself.
+// In CNI-less mode ArgoCD is always installed with Helm and must not manage itself, as its
+// Application might apply settings that require a CNI.
 func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 	log := logf.FromContext(ctx)
 
-	// Install ArgoCD using Helm.
-	if err := r.ensureInitialHelmInstall(ctx); err != nil {
-		return fmt.Errorf("failed to ensure initial ArgoCD install: %w", err)
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(argocd.ApplicationGVK)
+	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, existing)
+	// Before the first install the Application CRD itself is missing: the Application is absent too.
+	absent := apierrors.IsNotFound(err) || meta.IsNoMatchError(err)
+	if err != nil && !absent {
+		if r.InstallWithoutCNI {
+			return fmt.Errorf("failed to check for ArgoCD Application in CNI-less mode: %w", err)
+		}
+		log.Info("Could not verify if ArgoCD Application exists, proceeding with Helm install anyway", "error", err)
+	}
+	selfManaged := err == nil
+
+	values, err := r.mergeArgoCDValues(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to merge ArgoCD values: %w", err)
 	}
 
-	// Give back control to ArgoCD itself.
-	if !r.InstallWithoutCNI {
-		if err := r.ensureArgoCDSelfManaged(ctx); err != nil {
-			return fmt.Errorf("failed to ensure ArgoCD is self-managed: %w", err)
+	// The initial Helm install is skipped once ArgoCD manages itself.
+	if !selfManaged || r.InstallWithoutCNI {
+		log.Info("Performing initial ArgoCD Helm upgrade+install", "chart", argoCDChartName, "version", r.ArgoCDChartVersion)
+		if err := r.helm().UpgradeInstall(ctx, HelmRelease{
+			Name:       ArgoCDApp,
+			Namespace:  r.OperatorNamespace,
+			RepoURL:    r.ArgoCDChartURL,
+			Chart:      argoCDChartName,
+			Version:    r.ArgoCDChartVersion,
+			Values:     values,
+			MaxHistory: argoCDHelmMaxHistory,
+		}); err != nil {
+			return fmt.Errorf("failed to ensure initial ArgoCD install: %w", err)
 		}
 	} else {
-		// In CNI-less mode, we must ensure the ArgoCD Application is NOT present,
-		// as it might try to manage ArgoCD with settings that require a CNI.
-		app := &unstructured.Unstructured{}
-		app.SetGroupVersionKind(argocd.ApplicationGVK)
-		err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
-		if err == nil {
-			log.Info("Deleting ArgoCD Application in CNI-less mode", "name", ArgoCDApp)
-			if err := r.Delete(ctx, app); err != nil {
-				return fmt.Errorf("failed to delete ArgoCD Application in CNI-less mode: %w", err)
-			}
-		} else if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to check for ArgoCD Application in CNI-less mode: %w", err)
+		log.Info("ArgoCD is already self-managed (Application exists), skipping initial Helm install")
+	}
+
+	switch {
+	case !r.InstallWithoutCNI:
+		if err := r.applyArgoCDApplication(ctx, existing, selfManaged, values); err != nil {
+			return fmt.Errorf("failed to ensure ArgoCD is self-managed: %w", err)
+		}
+	case selfManaged:
+		log.Info("Deleting ArgoCD Application in CNI-less mode", "name", ArgoCDApp)
+		if err := r.Delete(ctx, existing); err != nil {
+			return fmt.Errorf("failed to delete ArgoCD Application in CNI-less mode: %w", err)
 		}
 	}
 
@@ -184,222 +202,46 @@ func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 	return nil
 }
 
-// setupHelmEnvironment creates a temporary directory for Helm's cache, config, and data,
-// and returns a configured EnvSettings pointing at it. Paths are set explicitly on the settings
-// rather than through process-global HELM_* environment variables, so concurrent callers cannot race.
-// The caller must defer the returned cleanup function to remove the directory.
-func setupHelmEnvironment() (*cli.EnvSettings, func(), error) {
-	tmpDir, err := os.MkdirTemp("", "superphenix-helm-*")
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create temporary directory for Helm: %w", err)
+// helm returns the configured HelmInstaller, defaulting to the Helm SDK.
+func (r *Reconciler) helm() HelmInstaller {
+	if r.Helm == nil {
+		return SDKHelmInstaller{}
 	}
-
-	cacheDir := filepath.Join(tmpDir, "cache")
-	configDir := filepath.Join(tmpDir, "config")
-	dataDir := filepath.Join(tmpDir, "data")
-
-	for _, dir := range []string{filepath.Join(cacheDir, "repository"), configDir, dataDir} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			os.RemoveAll(tmpDir)
-			return nil, nil, fmt.Errorf("failed to create Helm directory %s: %w", dir, err)
-		}
-	}
-
-	helmSettings := cli.New()
-	helmSettings.KubeConfig = "" // Use in-cluster config; never load from a kubeconfig file.
-	helmSettings.RepositoryCache = filepath.Join(cacheDir, "repository")
-	helmSettings.RepositoryConfig = filepath.Join(configDir, "repositories.yaml")
-	helmSettings.RegistryConfig = filepath.Join(configDir, "registry", "config.json")
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	return helmSettings, cleanup, nil
+	return r.Helm
 }
 
-// initHelmActionConfig initialises a Helm action.Configuration for the operator namespace.
-// Returns (nil, nil) when the RESTClientGetter is unavailable (e.g., in envtest).
-func (r *Reconciler) initHelmActionConfig(ctx context.Context, helmSettings *cli.EnvSettings) (*action.Configuration, error) {
+// applyArgoCDApplication creates the ArgoCD Application that configures ArgoCD to manage itself,
+// or updates the existing one when its spec drifted.
+func (r *Reconciler) applyArgoCDApplication(
+	ctx context.Context, existing *unstructured.Unstructured, exists bool, vals map[string]any,
+) error {
 	log := logf.FromContext(ctx)
 
-	restGetter := helmSettings.RESTClientGetter()
-	if restGetter == nil {
-		log.Info("RESTClientGetter is nil, skipping Helm action config init (likely in test)")
-		return nil, nil
-	}
-
-	actionConfig := new(action.Configuration)
-	if err := actionConfig.Init(restGetter, r.OperatorNamespace, "secret", func(format string, v ...interface{}) {
-		log.Info(fmt.Sprintf(format, v...))
-	}); err != nil {
-		return nil, fmt.Errorf("failed to initialize Helm action configuration: %w", err)
-	}
-
-	// Initialize the registry client to support OCI repositories.
-	registryClient, err := registry.NewClient(
-		registry.ClientOptDebug(helmSettings.Debug),
-		registry.ClientOptEnableCache(true),
-		registry.ClientOptWriter(os.Stdout),
-		registry.ClientOptCredentialsFile(helmSettings.RegistryConfig),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create registry client: %w", err)
-	}
-	actionConfig.RegistryClient = registryClient
-
-	return actionConfig, nil
-}
-
-// locateAndLoadArgoCDChart resolves, downloads, and loads the argo-cd Helm chart into memory.
-func locateAndLoadArgoCDChart(chartName string, chartPathOptions *action.ChartPathOptions, helmSettings *cli.EnvSettings) (*chart.Chart, error) {
-	cp, err := chartPathOptions.LocateChart(chartName, helmSettings)
-	if err != nil {
-		return nil, fmt.Errorf("failed to locate ArgoCD chart: %w", err)
-	}
-
-	ch, err := loader.Load(cp)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load ArgoCD chart: %w", err)
-	}
-
-	return ch, nil
-}
-
-// runHelmUpgradeInstall executes the Helm upgrade or install for the given chart and values.
-// It explicitly checks for release existence because action.Upgrade with Install=true does not
-// trigger an install when the release is missing.
-// Namespace-not-found errors are silenced because they are a known envtest limitation.
-func (r *Reconciler) runHelmUpgradeInstall(ctx context.Context, actionConfig *action.Configuration, releaseName string, ch *chart.Chart, vals map[string]interface{}) error {
-	log := logf.FromContext(ctx)
-
-	// Check if the release already exists to decide between Install and Upgrade.
-	histClient := action.NewHistory(actionConfig)
-	histClient.Max = 1
-	_, err := histClient.Run(releaseName)
-	if err != nil && (errors.Is(err, driver.ErrReleaseNotFound) || strings.Contains(err.Error(), "not found")) {
-		log.Info("Helm release not found, performing initial install", "release", releaseName)
-		clientInstall := action.NewInstall(actionConfig)
-		clientInstall.ReleaseName = releaseName
-		clientInstall.Namespace = r.OperatorNamespace
-		clientInstall.Wait = false
-
-		if _, err := clientInstall.Run(ch, vals); err != nil {
-			// Namespace-not-found and CRD ownership errors are a known envtest limitation. They are only
-			// tolerated when explicitly enabled (tests); in production every install failure is reported.
-			if r.TolerateEnvtestHelmErrors && ((strings.Contains(err.Error(), "namespaces") && strings.Contains(err.Error(), "not found")) ||
-				(strings.Contains(err.Error(), "exists and cannot be imported into the current release"))) {
-				log.Info("Silencing Helm error known to be an envtest limitation", "error", err)
-				return nil
-			}
-			return fmt.Errorf("failed to install initial ArgoCD Helm chart: %w", err)
-		}
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("failed to check Helm release history: %w", err)
-	}
-
-	log.Info("Helm release found, performing upgrade", "release", releaseName)
-	clientUpgrade := action.NewUpgrade(actionConfig)
-	clientUpgrade.Namespace = r.OperatorNamespace
-	clientUpgrade.Wait = false
-	clientUpgrade.MaxHistory = argoCDHelmMaxHistory
-
-	if _, err := clientUpgrade.Run(releaseName, ch, vals); err != nil {
-		return fmt.Errorf("failed to upgrade initial ArgoCD Helm chart: %w", err)
-	}
-
-	return nil
-}
-
-// ensureInitialHelmInstall performs a default Helm upgrade+install of ArgoCD.
-// It is a no-op when the ArgoCD Application is already present (self-managed).
-func (r *Reconciler) ensureInitialHelmInstall(ctx context.Context) error {
-	log := logf.FromContext(ctx)
-
-	// We do not do the initial install if the argo is self managed (the app is present)
-	app := &unstructured.Unstructured{}
-	app.SetGroupVersionKind(argocd.ApplicationGVK)
-	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
-	if err == nil && !r.InstallWithoutCNI {
-		log.Info("ArgoCD is already self-managed (Application exists), skipping initial Helm install")
-		return nil
-	}
-	if !apierrors.IsNotFound(err) {
-		log.Info("Could not verify if ArgoCD Application exists, proceeding with Helm install anyway", "error", err)
-	}
-
-	helmSettings, cleanup, err := setupHelmEnvironment()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	actionConfig, err := r.initHelmActionConfig(ctx, helmSettings)
-	if err != nil {
-		return err
-	}
-	if actionConfig == nil {
-		return nil
-	}
-
-	log.Info("Performing initial ArgoCD Helm upgrade+install", "chart", "argo-cd", "version", r.ArgoCDChartVersion)
-
-	// Use action.NewInstall to get a ChartPathOptions with the registry client initialized.
-	// We only use it to locate and load the chart here.
-	c := action.NewInstall(actionConfig)
-	c.Version = r.ArgoCDChartVersion
-
-	chartName := "argo-cd"
-	if strings.HasPrefix(r.ArgoCDChartURL, "oci://") {
-		// For OCI repositories, the full chart URL is required.
-		chartName = fmt.Sprintf("%s/%s", strings.TrimSuffix(r.ArgoCDChartURL, "/"), "argo-cd")
-	} else {
-		c.RepoURL = r.ArgoCDChartURL
-	}
-
-	ch, err := locateAndLoadArgoCDChart(chartName, &c.ChartPathOptions, helmSettings)
-	if err != nil {
-		return err
-	}
-
-	values, err := r.mergeArgoCDValues(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to merge ArgoCD values for initial install: %w", err)
-	}
-
-	return r.runHelmUpgradeInstall(ctx, actionConfig, ArgoCDApp, ch, values)
-}
-
-// buildApplication constructs a self-syncing ArgoCD Application manifest backed by a Helm chart.
-func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion string, vals map[string]interface{}) *unstructured.Unstructured {
-	return &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			"apiVersion": "argoproj.io/v1alpha1",
-			"kind":       "Application",
-			"metadata": map[string]interface{}{
-				"name":      name,
+	app := &unstructured.Unstructured{
+		Object: map[string]any{
+			"metadata": map[string]any{
+				"name":      ArgoCDApp,
 				"namespace": r.OperatorNamespace,
-				"labels": map[string]interface{}{
+				"labels": map[string]any{
 					version.ManagedLabel: "true",
 				},
 			},
-			"spec": map[string]interface{}{
+			"spec": map[string]any{
 				"project": "default",
-				"source": map[string]interface{}{
-					"repoURL":        repoURL,
-					"targetRevision": chartVersion,
-					"chart":          chartName,
-					"helm": map[string]interface{}{
+				"source": map[string]any{
+					"repoURL":        r.ArgoCDChartURL,
+					"targetRevision": r.ArgoCDChartVersion,
+					"chart":          argoCDChartName,
+					"helm": map[string]any{
 						"valuesObject": vals,
 					},
 				},
-				"destination": map[string]interface{}{
+				"destination": map[string]any{
 					"name":      "in-cluster",
 					"namespace": r.OperatorNamespace,
 				},
-				"syncPolicy": map[string]interface{}{
-					"automated": map[string]interface{}{
+				"syncPolicy": map[string]any{
+					"automated": map[string]any{
 						"prune":    true,
 						"selfHeal": true,
 					},
@@ -407,30 +249,12 @@ func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion str
 			},
 		},
 	}
-}
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
-// buildArgoCDApplication constructs the ArgoCD Application manifest that configures ArgoCD to manage itself.
-func (r *Reconciler) buildArgoCDApplication(vals map[string]interface{}) *unstructured.Unstructured {
-	return r.buildApplication(ArgoCDApp, r.ArgoCDChartURL, "argo-cd", r.ArgoCDChartVersion, vals)
-}
-
-// createOrUpdateArgoCDApplication creates the ArgoCD Application if it does not exist, or updates it otherwise.
-// The application name is derived from app.GetName().
-func (r *Reconciler) createOrUpdateArgoCDApplication(ctx context.Context, app *unstructured.Unstructured) error {
-	log := logf.FromContext(ctx)
-	name := app.GetName()
-
-	existing := &unstructured.Unstructured{}
-	existing.SetGroupVersionKind(argocd.ApplicationGVK)
-
-	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: r.OperatorNamespace}, existing)
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to get ArgoCD Application %s: %w", name, err)
-		}
-		log.Info("Creating ArgoCD Application", "name", name)
+	if !exists {
+		log.Info("Creating ArgoCD Application", "name", ArgoCDApp)
 		if err := r.Create(ctx, app); err != nil {
-			return fmt.Errorf("failed to create ArgoCD Application %s: %w", name, err)
+			return fmt.Errorf("failed to create ArgoCD Application %s: %w", ArgoCDApp, err)
 		}
 		return nil
 	}
@@ -439,32 +263,21 @@ func (r *Reconciler) createOrUpdateArgoCDApplication(ctx context.Context, app *u
 	existingSpec, _, _ := unstructured.NestedMap(existing.Object, "spec")
 	desiredSpec, _, _ := unstructured.NestedMap(app.Object, "spec")
 	if reflect.DeepEqual(existingSpec, desiredSpec) {
-		log.Info("ArgoCD Application spec unchanged, skipping update", "name", name)
+		log.Info("ArgoCD Application spec unchanged, skipping update", "name", ArgoCDApp)
 		return nil
 	}
 
-	log.Info("Updating ArgoCD Application", "name", name)
+	log.Info("Updating ArgoCD Application", "name", ArgoCDApp)
 	app.SetResourceVersion(existing.GetResourceVersion())
 	if err := r.Update(ctx, app); err != nil {
-		return fmt.Errorf("failed to update ArgoCD Application %s: %w", name, err)
+		return fmt.Errorf("failed to update ArgoCD Application %s: %w", ArgoCDApp, err)
 	}
-
 	return nil
-}
-
-// ensureArgoCDSelfManaged creates or updates the ArgoCD Application that hands ArgoCD's lifecycle to itself.
-func (r *Reconciler) ensureArgoCDSelfManaged(ctx context.Context) error {
-	values, err := r.mergeArgoCDValues(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to merge ArgoCD values: %w", err)
-	}
-
-	return r.createOrUpdateArgoCDApplication(ctx, r.buildArgoCDApplication(values))
 }
 
 // loadYAMLFileValues reads the YAML file at path and unmarshals it into a map.
 // Returns (nil, false, nil) when the file does not exist.
-func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
+func loadYAMLFileValues(path string) (map[string]any, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -473,7 +286,7 @@ func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
 		return nil, false, fmt.Errorf("failed to read file %s: %w", path, err)
 	}
 
-	vals := make(map[string]interface{})
+	vals := make(map[string]any)
 	if err := yaml.Unmarshal(data, &vals); err != nil {
 		return nil, false, fmt.Errorf("failed to unmarshal YAML from %s: %w", path, err)
 	}
@@ -482,7 +295,7 @@ func loadYAMLFileValues(path string) (map[string]interface{}, bool, error) {
 }
 
 // loadConfigMapValuesFrom fetches the specified ConfigMap and deep-merges the given key into dst.
-func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key string, dst map[string]interface{}) error {
+func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key string, dst map[string]any) error {
 	log := logf.FromContext(ctx)
 
 	cm := &corev1.ConfigMap{}
@@ -505,7 +318,7 @@ func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key stri
 		return nil
 	}
 
-	cmVals := make(map[string]interface{})
+	cmVals := make(map[string]any)
 	if err := yaml.Unmarshal([]byte(data), &cmVals); err != nil {
 		return fmt.Errorf("failed to unmarshal YAML from ConfigMap key %q: %w", key, err)
 	}
@@ -515,15 +328,15 @@ func (r *Reconciler) loadConfigMapValuesFrom(ctx context.Context, name, key stri
 }
 
 // mergeArgoCDValues builds the final Helm values for the ArgoCD chart.
-func (r *Reconciler) mergeArgoCDValues(ctx context.Context) (map[string]interface{}, error) {
+func (r *Reconciler) mergeArgoCDValues(ctx context.Context) (map[string]any, error) {
 	return r.mergeValues(ctx, r.ArgoCDDefaultConfig, r.ArgoCDHAConfig, ConfigMapKeyArgoCD)
 }
 
 // mergeValues builds a Helm values map by layering, in order:
 // base file defaults, HA overrides (when enabled), then the user overrides from the given ConfigMap key.
-func (r *Reconciler) mergeValues(ctx context.Context, defaultConfig, haConfig, configMapKey string) (map[string]interface{}, error) {
+func (r *Reconciler) mergeValues(ctx context.Context, defaultConfig, haConfig, configMapKey string) (map[string]any, error) {
 	log := logf.FromContext(ctx)
-	merged := make(map[string]interface{})
+	merged := make(map[string]any)
 
 	if defaultConfig != "" {
 		vals, found, err := loadYAMLFileValues(defaultConfig)

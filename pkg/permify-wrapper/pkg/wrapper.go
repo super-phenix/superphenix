@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"context"
+
 	"github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1/permissionSet"
 
 	"github.com/rs/zerolog/log"

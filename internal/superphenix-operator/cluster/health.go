@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -17,42 +15,36 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-// reconcileHealth checks the connectivity of the cluster (local or remote).
-func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alpha1.Cluster) (string, int, map[string]apiextensionsv1.JSON, ctrl.Result, error) {
+// reconcileHealth checks the connectivity of the cluster (local or remote) and gathers what it
+// reports in the status. Failing to count nodes or read Ceph clusters is logged but not fatal.
+func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alpha1.Cluster) (clusterHealth, error) {
 	log := logf.FromContext(ctx)
 
-	var config *rest.Config
-	var err error
-
-	config, err = r.getRESTConfigForCluster(ctx, cluster)
+	config, err := r.getRESTConfigForCluster(ctx, cluster)
 	if err != nil {
 		log.Error(err, "Failed to build REST config for cluster")
-		return "", 0, nil, ctrl.Result{RequeueAfter: time.Minute}, err
+		return clusterHealth{}, err
 	}
 
 	version, err := r.checkReachability(config)
 	if err != nil {
 		log.Error(err, "Cluster unreachable")
-		return "", 0, nil, ctrl.Result{RequeueAfter: time.Minute}, err
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionFailed, err.Error())
+		return clusterHealth{}, err
 	}
 
-	nodeCount, err := r.getNodeCount(ctx, config)
-	if err != nil {
+	health := clusterHealth{KubernetesVersion: version}
+
+	if health.NodeCount, err = r.getNodeCount(ctx, config); err != nil {
 		log.Error(err, "Failed to get node count")
-		// We don't fail the health check if node count fails, but we log it
 	}
-
-	var cephClusters map[string]apiextensionsv1.JSON
-	cephClusters, err = r.reconcileCephClusters(ctx, config)
-	if err != nil {
+	if health.CephClusters, err = r.reconcileCephClusters(ctx, config); err != nil {
 		log.Error(err, "Failed to reconcile Ceph clusters")
-		// We don't fail the health check if Ceph clusters reconciliation fails, but we log it
 	}
 
-	log.Info("Cluster is reachable", "version", version, "nodeCount", nodeCount)
+	log.Info("Cluster is reachable", "version", version, "nodeCount", health.NodeCount)
 
 	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
 		Type:               operatorv1alpha1.ConditionTypeReachable,
@@ -62,7 +54,7 @@ func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alp
 		ObservedGeneration: cluster.Generation,
 	})
 
-	return version, nodeCount, cephClusters, ctrl.Result{}, nil
+	return health, nil
 }
 
 // getRESTConfigForCluster generates the configuration to connect to a Kubernetes cluster
@@ -71,7 +63,7 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 
 	if cluster.Spec.Connection == nil {
 		err := fmt.Errorf("%w: connection configuration is missing", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 
@@ -79,7 +71,7 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 		log.Info("Using local connection mode")
 		config, err := ctrl.GetConfig()
 		if err != nil {
-			r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionFailed, err.Error())
+			r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionFailed, err.Error())
 			return nil, err
 		}
 		return config, nil
@@ -88,30 +80,24 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 	// For remote mode, we need URL and SecretRef
 	if cluster.Spec.Connection.URL == "" {
 		err := fmt.Errorf("%w: connection URL must be provided in Remote mode", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 	if cluster.Spec.Connection.SecretRef == nil {
 		err := fmt.Errorf("%w: secret reference must be provided in Remote mode", errConfig)
-		r.setReachableCondition(cluster, metav1.ConditionFalse, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionConfigError, err.Error())
 		return nil, err
 	}
 
 	// Fetch the Secret
-	secretName := cluster.Spec.Connection.SecretRef.Name
-	secretNamespace := cluster.Spec.Connection.SecretRef.Namespace
-	if secretNamespace == "" {
-		secretNamespace = cluster.Namespace
-	}
-
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: secretNamespace}, secret)
+	err := r.Get(ctx, cluster.Spec.Connection.SecretRef.Key(cluster.Namespace), secret)
 	if err != nil {
 		reason := operatorv1alpha1.ReasonConnectionFailed
 		if apierrors.IsNotFound(err) {
 			reason = operatorv1alpha1.ReasonSecretNotFound
 		}
-		r.setReachableCondition(cluster, metav1.ConditionFalse, reason, err.Error())
+		r.setUnreachable(cluster, reason, err.Error())
 		return nil, err
 	}
 
@@ -124,16 +110,17 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 		if errors.Is(err, errInvalidSecret) {
 			reason = operatorv1alpha1.ReasonInvalidSecret
 		}
-		r.setReachableCondition(cluster, metav1.ConditionFalse, reason, err.Error())
+		r.setUnreachable(cluster, reason, err.Error())
 		return nil, err
 	}
 	return config, nil
 }
 
-func (r *Reconciler) setReachableCondition(cluster *operatorv1alpha1.Cluster, status metav1.ConditionStatus, reason, message string) {
+// setUnreachable sets the Reachable condition to False.
+func (r *Reconciler) setUnreachable(cluster *operatorv1alpha1.Cluster, reason, message string) {
 	r.setCondition(&cluster.Status.Conditions, metav1.Condition{
 		Type:               operatorv1alpha1.ConditionTypeReachable,
-		Status:             status,
+		Status:             metav1.ConditionFalse,
 		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: cluster.Generation,
@@ -141,36 +128,27 @@ func (r *Reconciler) setReachableCondition(cluster *operatorv1alpha1.Cluster, st
 }
 
 func (r *Reconciler) buildRESTConfig(url string, secret *corev1.Secret) (*rest.Config, error) {
-	config := &rest.Config{
-		Host: url,
-	}
-
 	connData := r.extractConnectionData(secret)
-
-	if connData.insecureDenied {
-		return nil, fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
+	if err := connData.validate(); err != nil {
+		return nil, err
 	}
 
-	if !connData.hasAuth {
-		return nil, fmt.Errorf("%w: secret must contain authentication credentials (username/password, bearerToken or certData/keyData)", errInvalidSecret)
+	config := &rest.Config{
+		Host:        url,
+		Username:    connData.username,
+		Password:    connData.password,
+		BearerToken: connData.bearerToken,
+		TLSClientConfig: rest.TLSClientConfig{
+			CertData:   connData.certData,
+			KeyData:    connData.keyData,
+			Insecure:   connData.insecure,
+			ServerName: connData.serverName,
+		},
 	}
-
-	config.Username = connData.username
-	config.Password = connData.password
-	config.BearerToken = connData.bearerToken
-
-	// TLS Config
-	config.TLSClientConfig = rest.TLSClientConfig{
-		CertData:   connData.certData,
-		KeyData:    connData.keyData,
-		Insecure:   connData.insecure,
-		ServerName: connData.serverName,
-	}
-
+	// client-go refuses a CA together with Insecure.
 	if !connData.insecure {
-		config.TLSClientConfig.CAData = connData.caData
+		config.CAData = connData.caData
 	}
-
 	return config, nil
 }
 
