@@ -8,7 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -56,16 +56,8 @@ func (r *Reconciler) reconcileToolboxKubeconfigSecret(ctx context.Context) error
 				continue
 			}
 
-			connSecretNamespace := cluster.Spec.Connection.SecretRef.Namespace
-			if connSecretNamespace == "" {
-				connSecretNamespace = cluster.Namespace
-			}
-
 			connSecret := &corev1.Secret{}
-			if err := r.Get(ctx, types.NamespacedName{
-				Name:      cluster.Spec.Connection.SecretRef.Name,
-				Namespace: connSecretNamespace,
-			}, connSecret); err != nil {
+			if err := r.Get(ctx, cluster.Spec.Connection.SecretRef.Key(cluster.Namespace), connSecret); err != nil {
 				log.Error(err, "Failed to fetch connection secret for cluster, skipping", "cluster", cluster.Name)
 				continue
 			}
@@ -114,28 +106,9 @@ func mergeLocalClusterIntoConfig(cfg *clientcmdapi.Config, clusterName string) e
 		return fmt.Errorf("failed to get in-cluster REST config: %w", err)
 	}
 
-	caData := restConfig.CAData
-	if len(caData) == 0 && restConfig.CAFile != "" {
-		caData, err = os.ReadFile(restConfig.CAFile)
-		if err != nil {
-			return fmt.Errorf("failed to read CA file %s: %w", restConfig.CAFile, err)
-		}
-	}
-
-	certData := restConfig.CertData
-	if len(certData) == 0 && restConfig.CertFile != "" {
-		certData, err = os.ReadFile(restConfig.CertFile)
-		if err != nil {
-			return fmt.Errorf("failed to read cert file %s: %w", restConfig.CertFile, err)
-		}
-	}
-
-	keyData := restConfig.KeyData
-	if len(keyData) == 0 && restConfig.KeyFile != "" {
-		keyData, err = os.ReadFile(restConfig.KeyFile)
-		if err != nil {
-			return fmt.Errorf("failed to read key file %s: %w", restConfig.KeyFile, err)
-		}
+	// Inline CA and client certificate files, so the kubeconfig is self-contained.
+	if err := rest.LoadTLSFiles(restConfig); err != nil {
+		return fmt.Errorf("failed to read in-cluster TLS files: %w", err)
 	}
 
 	token := restConfig.BearerToken
@@ -149,9 +122,9 @@ func mergeLocalClusterIntoConfig(cfg *clientcmdapi.Config, clusterName string) e
 
 	conn := &connectionData{
 		bearerToken: token,
-		caData:      caData,
-		certData:    certData,
-		keyData:     keyData,
+		caData:      restConfig.CAData,
+		certData:    restConfig.CertData,
+		keyData:     restConfig.KeyData,
 		insecure:    restConfig.Insecure,
 		serverName:  restConfig.ServerName,
 		username:    restConfig.Username,
@@ -167,31 +140,17 @@ func mergeClusterIntoConfig(cfg *clientcmdapi.Config, clusterName, serverURL str
 	}
 
 	authInfo := clientcmdapi.NewAuthInfo()
-	if conn.bearerToken != "" {
-		authInfo.Token = conn.bearerToken
-	}
-	if conn.username != "" {
-		authInfo.Username = conn.username
-	}
-	if conn.password != "" {
-		authInfo.Password = conn.password
-	}
-	if len(conn.certData) > 0 {
-		authInfo.ClientCertificateData = conn.certData
-	}
-	if len(conn.keyData) > 0 {
-		authInfo.ClientKeyData = conn.keyData
-	}
+	authInfo.Token = conn.bearerToken
+	authInfo.Username = conn.username
+	authInfo.Password = conn.password
+	authInfo.ClientCertificateData = conn.certData
+	authInfo.ClientKeyData = conn.keyData
 
 	clusterEntry := clientcmdapi.NewCluster()
 	clusterEntry.Server = serverURL
-	if len(conn.caData) > 0 {
-		clusterEntry.CertificateAuthorityData = conn.caData
-	}
+	clusterEntry.CertificateAuthorityData = conn.caData
 	clusterEntry.InsecureSkipTLSVerify = conn.insecure
-	if conn.serverName != "" {
-		clusterEntry.TLSServerName = conn.serverName
-	}
+	clusterEntry.TLSServerName = conn.serverName
 
 	cfg.Clusters[clusterName] = clusterEntry
 	cfg.AuthInfos[clusterName] = authInfo

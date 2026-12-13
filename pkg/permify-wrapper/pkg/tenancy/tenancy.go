@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"fmt"
+
 	"github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/client"
 
 	permifyPayload "buf.build/gen/go/permifyco/permify/protocolbuffers/go/base/v1"

@@ -33,8 +33,6 @@ const (
 	ReasonGitOpsProjectNotBound = "ProjectNotBound"
 	// ReasonGitOpsProjectDeleting is used when the project is being deleted.
 	ReasonGitOpsProjectDeleting = "ProjectDeleting"
-	// ReasonOrganizationFetchFailed is used when the project's Organization cannot be read.
-	ReasonOrganizationFetchFailed = "OrganizationFetchFailed"
 	// ReasonNamespaceReconcileFailed is used when the project namespace reconciliation fails.
 	ReasonNamespaceReconcileFailed = "NamespaceReconcileFailed"
 	// ReasonRepositorySecretReconcileFailed is used when the values repository Secret reconciliation fails.

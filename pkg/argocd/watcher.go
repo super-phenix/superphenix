@@ -82,8 +82,8 @@ func CheckCRDs(ctx context.Context, mapper meta.RESTMapper) error {
 		return fmt.Errorf("rest mapper is nil")
 	}
 	gvks := []schema.GroupVersionKind{
-		{Group: Group, Version: Version, Kind: "Application"},
-		{Group: Group, Version: Version, Kind: "AppProject"},
+		ApplicationGVK,
+		AppProjectGVK,
 	}
 
 	for _, gvk := range gvks {

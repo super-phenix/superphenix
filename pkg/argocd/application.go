@@ -21,6 +21,8 @@ var (
 	ApplicationGVK = schema.GroupVersionKind{Group: Group, Version: Version, Kind: "Application"}
 	// ApplicationListGVK is the GroupVersionKind of a list of ArgoCD Applications.
 	ApplicationListGVK = schema.GroupVersionKind{Group: Group, Version: Version, Kind: "ApplicationList"}
+	// AppProjectGVK is the GroupVersionKind of an ArgoCD AppProject.
+	AppProjectGVK = schema.GroupVersionKind{Group: Group, Version: Version, Kind: "AppProject"}
 )
 
 // SetResourcesFinalizer adds or removes ResourcesFinalizer on obj depending on enabled.

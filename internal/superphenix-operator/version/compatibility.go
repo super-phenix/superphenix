@@ -88,24 +88,16 @@ func IsClusterUpgradeSupported(current, target string) error {
 
 	constraint := fmt.Sprintf(">= %s, < %s", MinClusterVersion, MaxClusterVersion)
 
-	// Validate current version is still supported
-	ok, err := checkConstraint(current, constraint)
-	if err != nil {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
-	}
-	if !ok {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: current version %s is outside supported range (%s)",
-			current, target, current, constraint)
-	}
-
-	// Validate target version is supported
-	ok, err = checkConstraint(target, constraint)
-	if err != nil {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
-	}
-	if !ok {
-		return fmt.Errorf("cluster upgrade from %s to %s is not supported: target version %s is outside supported range (%s)",
-			current, target, target, constraint)
+	// Both the current and the target version must be within the supported range.
+	for _, v := range []struct{ role, version string }{{"current", current}, {"target", target}} {
+		ok, err := checkConstraint(v.version, constraint)
+		if err != nil {
+			return fmt.Errorf("cluster upgrade from %s to %s is not supported: %w", current, target, err)
+		}
+		if !ok {
+			return fmt.Errorf("cluster upgrade from %s to %s is not supported: %s version %s is outside supported range (%s)",
+				current, target, v.role, v.version, constraint)
+		}
 	}
 
 	return nil

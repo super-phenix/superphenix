@@ -1,14 +1,15 @@
 package organization
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,36 +51,17 @@ type Reconciler struct {
 // SetupWithManager registers the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&operatorv1alpha1.Organization{}, builder.WithPredicates(predicate.Funcs{
-			UpdateFunc: func(e event.UpdateEvent) bool {
-				return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
-			},
-		})).
+		For(&operatorv1alpha1.Organization{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(
 			&operatorv1alpha1.Project{},
 			handler.EnqueueRequestsFromMapFunc(r.findOrganizationsForProject),
+			// Updates only matter when the organization reference changes or deletion starts.
 			builder.WithPredicates(predicate.Funcs{
-				CreateFunc: func(e event.CreateEvent) bool {
-					return true
-				},
 				UpdateFunc: func(e event.UpdateEvent) bool {
 					oldProj, ok1 := e.ObjectOld.(*operatorv1alpha1.Project)
 					newProj, ok2 := e.ObjectNew.(*operatorv1alpha1.Project)
-					if !ok1 || !ok2 {
-						return false
-					}
-					// Trigger if organization reference changed
-					if oldProj.Spec.OrganizationRef != newProj.Spec.OrganizationRef {
-						return true
-					}
-					// Trigger if deletion timestamp was set
-					if oldProj.DeletionTimestamp.IsZero() && !newProj.DeletionTimestamp.IsZero() {
-						return true
-					}
-					return false
-				},
-				DeleteFunc: func(e event.DeleteEvent) bool {
-					return true
+					return ok1 && ok2 && (oldProj.Spec.OrganizationRef != newProj.Spec.OrganizationRef ||
+						oldProj.DeletionTimestamp.IsZero() != newProj.DeletionTimestamp.IsZero())
 				},
 			}),
 		).
@@ -93,19 +75,7 @@ func (r *Reconciler) findOrganizationsForProject(ctx context.Context, obj client
 		return nil
 	}
 
-	namespace := project.Spec.OrganizationRef.Namespace
-	if namespace == "" {
-		namespace = project.Namespace
-	}
-
-	return []ctrl.Request{
-		{
-			NamespacedName: types.NamespacedName{
-				Name:      project.Spec.OrganizationRef.Name,
-				Namespace: namespace,
-			},
-		},
-	}
+	return []ctrl.Request{{NamespacedName: project.Spec.OrganizationRef.Key(project.Namespace)}}
 }
 
 // Reconcile reconciles the state of an Organization resource.
@@ -146,10 +116,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	org.Status.ObservedGeneration = org.Generation
-	org.Status.DisplayName = org.Name
-	if org.Spec.Name != "" {
-		org.Status.DisplayName = org.Spec.Name
-	}
+	org.Status.DisplayName = cmp.Or(org.Spec.Name, org.Name)
 	if err := r.Status().Update(ctx, org); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -174,14 +141,10 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, org *operatorv1alp
 				return true, ctrl.Result{}, err
 			}
 
-			referenced := false
-			for _, p := range projectList.Items {
-				if p.Spec.OrganizationRef.Name == org.Name &&
-					(p.Spec.OrganizationRef.Namespace == org.Namespace || (p.Spec.OrganizationRef.Namespace == "" && p.Namespace == org.Namespace)) {
-					referenced = true
-					break
-				}
-			}
+			orgKey := client.ObjectKeyFromObject(org)
+			referenced := slices.ContainsFunc(projectList.Items, func(p operatorv1alpha1.Project) bool {
+				return p.Spec.OrganizationRef.Key(p.Namespace) == orgKey
+			})
 
 			if referenced {
 				log.Info("Organization is still referenced by one or more Projects, blocking deletion", "name", org.Name)

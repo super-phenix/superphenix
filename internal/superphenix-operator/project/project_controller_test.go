@@ -431,7 +431,7 @@ func TestBuildHelmValuesDoesNotContainRepositoryCredentials(t *testing.T) {
 		},
 	}
 	org := &operatorv1alpha1.Organization{Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "org-id"}}
-	values, err := (&Reconciler{}).buildHelmValues(project, org, "org", "project")
+	values, err := buildHelmValues(project, org)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,32 +558,61 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 		ValuesLocation: &operatorv1alpha1.ProjectValuesLocationSpec{RepoURL: "https://example.test/values.git"},
 	}
 
-	// Missing Organization: reason reported, error returned.
-	r := newTestReconciler(t, project)
-	if err := r.reconcileGitOps(ctx, project); err == nil {
-		t.Fatal("expected an error without Organization")
-	}
-	cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
-	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != operatorv1alpha1.ReasonOrganizationFetchFailed {
-		t.Fatalf("unexpected GitOpsReady condition: %#v", cond)
-	}
-
-	// Organization present: Application and Secret created.
 	org := &operatorv1alpha1.Organization{
 		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace},
 		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "6ba7b811-9dad-41d1-80b4-00c04fd430c8"},
 	}
-	r = newTestReconciler(t, project, org)
-	if err := r.reconcileGitOps(ctx, project); err != nil {
+	r := newTestReconciler(t, project, org)
+	if err := r.reconcileGitOps(ctx, project, org); err != nil {
 		t.Fatal(err)
 	}
-	cond = meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
+	cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
 	if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != operatorv1alpha1.ReasonGitOpsReconciled {
 		t.Fatalf("unexpected GitOpsReady condition: %#v", cond)
 	}
 	if !strings.Contains(cond.Message, repositorySecretName(project)) {
 		t.Fatalf("expected repository Secret in message, got %q", cond.Message)
 	}
+}
+
+func TestReconcileOrganization(t *testing.T) {
+	ctx := context.Background()
+	project := newTestProject()
+	project.Spec.OrganizationRef.Name = "org"
+	org := &operatorv1alpha1.Organization{ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace}}
+
+	expectNotBound := func(t *testing.T, r *Reconciler, reason string) {
+		t.Helper()
+		got, err := r.reconcileOrganization(ctx, project)
+		if err != nil || got != nil {
+			t.Fatalf("reconcileOrganization() = %v, %v; want nil, nil", got, err)
+		}
+		bound := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
+		if bound == nil || bound.Status != metav1.ConditionFalse || bound.Reason != reason {
+			t.Fatalf("unexpected Bound condition: %#v", bound)
+		}
+		gitops := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
+		if gitops == nil || gitops.Reason != operatorv1alpha1.ReasonGitOpsProjectNotBound {
+			t.Fatalf("unexpected GitOpsReady condition: %#v", gitops)
+		}
+	}
+
+	t.Run("missing", func(t *testing.T) {
+		expectNotBound(t, newTestReconciler(t, project), "OrganizationNotFound")
+	})
+	t.Run("not bound", func(t *testing.T) {
+		expectNotBound(t, newTestReconciler(t, project, org.DeepCopy()), "OrganizationNotBound")
+	})
+	t.Run("bound", func(t *testing.T) {
+		boundOrg := org.DeepCopy()
+		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
+			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
+		})
+		got, err := newTestReconciler(t, project, boundOrg).reconcileOrganization(ctx, project)
+		if err != nil || got == nil || got.Name != "org" {
+			t.Fatalf("reconcileOrganization() = %v, %v; want the Organization", got, err)
+		}
+	})
 }
 
 func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
@@ -607,9 +636,11 @@ func TestBuildHelmValuesIgnoresLegacyValuesPath(t *testing.T) {
 		t.Fatalf("unmarshal project: %v", err)
 	}
 
-	valuesYAML, err := (&Reconciler{}).buildHelmValues(&proj, &operatorv1alpha1.Organization{
-		Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
-	}, "organization", "project")
+	proj.Spec.Name = "project"
+	valuesYAML, err := buildHelmValues(&proj, &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "organization"},
+		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
+	})
 	if err != nil {
 		t.Fatalf("build Helm values: %v", err)
 	}
@@ -686,9 +717,11 @@ func TestBuildHelmValuesHandlesAbsentValuesLocationFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			project := newTestProject()
 			project.Spec.GitOps = tt.gitops
-			valuesYAML, err := (&Reconciler{}).buildHelmValues(project, &operatorv1alpha1.Organization{
-				Spec: operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
-			}, "organization", "project")
+			project.Spec.Name = "project"
+			valuesYAML, err := buildHelmValues(project, &operatorv1alpha1.Organization{
+				ObjectMeta: metav1.ObjectMeta{Name: "organization"},
+				Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "organization-id"},
+			})
 			if err != nil {
 				t.Fatalf("build Helm values: %v", err)
 			}

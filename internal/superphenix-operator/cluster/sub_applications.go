@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/super-phenix/superphenix/pkg/argocd"
@@ -125,10 +126,10 @@ func (r *Reconciler) fetchApplication(ctx context.Context, name string) (*unstru
 	return app, nil
 }
 
-// listSubApplications returns all ArgoCD Applications labelled with the cluster's name.
-// Sub-applications are created by ArgoCD when it applies the root Application's Helm chart.
-// The chart names them as "{cluster.name}-{component}" and attaches the ClusterLabel so they
-// can be listed unambiguously without colliding with sub-applications from other clusters.
+// listSubApplications returns the ArgoCD Applications labelled with the cluster's name, except the
+// root Application (which carries the label too). Sub-applications are created by ArgoCD when it
+// applies the root Application's Helm chart. The chart names them as "{cluster.name}-{component}"
+// and attaches the ClusterLabel so they can be listed without colliding with other clusters'.
 func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv1alpha1.Cluster) ([]unstructured.Unstructured, error) {
 	appList := &unstructured.UnstructuredList{}
 	appList.SetGroupVersionKind(argocd.ApplicationListGVK)
@@ -140,7 +141,9 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 		return nil, fmt.Errorf("failed to list sub-applications for cluster %s: %w", cluster.Name, err)
 	}
 
-	return appList.Items, nil
+	return slices.DeleteFunc(appList.Items, func(app unstructured.Unstructured) bool {
+		return app.GetName() == cluster.Name
+	}), nil
 }
 
 // triggerApplicationSync sets .operation.sync on the Application, the programmatic equivalent of

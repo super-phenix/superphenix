@@ -61,7 +61,7 @@ func (v *ProjectValidator) validate(ctx context.Context, oldObj, newObj *operato
 	// Organization reference: warning only.
 	if oldObj == nil || oldObj.Spec.OrganizationRef != newObj.Spec.OrganizationRef {
 		ref := newObj.Spec.OrganizationRef
-		key := types.NamespacedName{Name: ref.Name, Namespace: defaultNamespace(ref.Namespace, newObj.Namespace)}
+		key := ref.Key(newObj.Namespace)
 		err := v.Reader.Get(ctx, key, &operatorv1alpha1.Organization{})
 		switch {
 		case apierrors.IsNotFound(err):
@@ -76,14 +76,14 @@ func (v *ProjectValidator) validate(ctx context.Context, oldObj, newObj *operato
 	existing := map[types.NamespacedName]bool{}
 	if oldObj != nil {
 		for _, az := range oldObj.Spec.AvailabilityZones {
-			existing[types.NamespacedName{Name: az.Name, Namespace: defaultNamespace(az.Namespace, oldObj.Namespace)}] = true
+			existing[az.Key(oldObj.Namespace)] = true
 		}
 	}
 
 	var errs field.ErrorList
 	azPath := field.NewPath("spec", "availabilityZones")
 	for i, az := range newObj.Spec.AvailabilityZones {
-		key := types.NamespacedName{Name: az.Name, Namespace: defaultNamespace(az.Namespace, newObj.Namespace)}
+		key := az.Key(newObj.Namespace)
 		if existing[key] {
 			continue
 		}
@@ -101,11 +101,4 @@ func (v *ProjectValidator) validate(ctx context.Context, oldObj, newObj *operato
 		return warnings, apierrors.NewInvalid(operatorv1alpha1.GroupVersion.WithKind("Project").GroupKind(), newObj.Name, errs)
 	}
 	return warnings, nil
-}
-
-func defaultNamespace(ns, fallback string) string {
-	if ns == "" {
-		return fallback
-	}
-	return ns
 }

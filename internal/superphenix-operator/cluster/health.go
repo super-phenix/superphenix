@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -90,14 +89,8 @@ func (r *Reconciler) getRESTConfigForCluster(ctx context.Context, cluster *opera
 	}
 
 	// Fetch the Secret
-	secretName := cluster.Spec.Connection.SecretRef.Name
-	secretNamespace := cluster.Spec.Connection.SecretRef.Namespace
-	if secretNamespace == "" {
-		secretNamespace = cluster.Namespace
-	}
-
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: secretNamespace}, secret)
+	err := r.Get(ctx, cluster.Spec.Connection.SecretRef.Key(cluster.Namespace), secret)
 	if err != nil {
 		reason := operatorv1alpha1.ReasonConnectionFailed
 		if apierrors.IsNotFound(err) {
@@ -134,36 +127,27 @@ func (r *Reconciler) setUnreachable(cluster *operatorv1alpha1.Cluster, reason, m
 }
 
 func (r *Reconciler) buildRESTConfig(url string, secret *corev1.Secret) (*rest.Config, error) {
-	config := &rest.Config{
-		Host: url,
-	}
-
 	connData := r.extractConnectionData(secret)
-
-	if connData.insecureDenied {
-		return nil, fmt.Errorf("%w: %s", errInvalidSecret, errInsecureDenied)
+	if err := connData.validate(); err != nil {
+		return nil, err
 	}
 
-	if !connData.hasAuth {
-		return nil, fmt.Errorf("%w: secret must contain authentication credentials (username/password, bearerToken or certData/keyData)", errInvalidSecret)
+	config := &rest.Config{
+		Host:        url,
+		Username:    connData.username,
+		Password:    connData.password,
+		BearerToken: connData.bearerToken,
+		TLSClientConfig: rest.TLSClientConfig{
+			CertData:   connData.certData,
+			KeyData:    connData.keyData,
+			Insecure:   connData.insecure,
+			ServerName: connData.serverName,
+		},
 	}
-
-	config.Username = connData.username
-	config.Password = connData.password
-	config.BearerToken = connData.bearerToken
-
-	// TLS Config
-	config.TLSClientConfig = rest.TLSClientConfig{
-		CertData:   connData.certData,
-		KeyData:    connData.keyData,
-		Insecure:   connData.insecure,
-		ServerName: connData.serverName,
-	}
-
+	// client-go refuses a CA together with Insecure.
 	if !connData.insecure {
 		config.CAData = connData.caData
 	}
-
 	return config, nil
 }
 

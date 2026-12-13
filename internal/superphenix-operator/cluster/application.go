@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -22,97 +23,77 @@ import (
 func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operatorv1alpha1.Cluster) (*unstructured.Unstructured, error) {
 	log := logf.FromContext(ctx)
 
-	app := r.initApplication(cluster)
-
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, app, func() error {
-		// Ensure labels are up to date
-		r.setApplicationLabels(app, cluster)
-
-		// Set ownership and finalizers
-		if err := r.setApplicationOwnership(cluster, app); err != nil {
-			return err
-		}
-
-		// Handle finalizers based on CleanupOnDeletion
-		// This finalizer propagates the deletion of the app to the resources it manages
-		argocd.SetResourcesFinalizer(app, cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion)
-
-		// Define and set Application Spec
-		spec, err := r.buildApplicationSpec(cluster)
-		if err != nil {
-			return err
-		}
-		return unstructured.SetNestedMap(app.Object, spec, "spec")
-	})
-
+	spec, err := r.buildApplicationSpec(cluster)
+	if err != nil {
+		return nil, err
+	}
+	app, err := r.applyApplication(ctx, cluster, cluster.Name, map[string]string{
+		version.ClusterLabel:         cluster.Name,
+		version.ManagedLabel:         "true",
+		version.RootApplicationLabel: "true",
+	}, spec)
 	if err != nil {
 		log.Error(err, "Failed to reconcile ArgoCD Application")
 		return nil, err
 	}
 
 	log.Info("Successfully reconciled ArgoCD Application", "Application.Name", app.GetName())
-
 	return app, nil
 }
 
-// initApplication creates the template of the cluster application.
-func (r *Reconciler) initApplication(cluster *operatorv1alpha1.Cluster) *unstructured.Unstructured {
+// applyApplication creates or updates an ArgoCD Application of the cluster in the operator
+// namespace, owned by the Cluster, with the given labels (other labels are kept) and spec.
+func (r *Reconciler) applyApplication(
+	ctx context.Context, cluster *operatorv1alpha1.Cluster, name string, labels map[string]string, spec map[string]any,
+) (*unstructured.Unstructured, error) {
 	app := &unstructured.Unstructured{}
-	app.SetName(cluster.Name)
-	app.SetNamespace(r.OperatorNamespace)
 	app.SetGroupVersionKind(argocd.ApplicationGVK)
+	app.SetName(name)
+	app.SetNamespace(r.OperatorNamespace)
 
-	return app
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, app, func() error {
+		merged := app.GetLabels()
+		if merged == nil {
+			merged = map[string]string{}
+		}
+		maps.Copy(merged, labels)
+		app.SetLabels(merged)
+
+		if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
+			return err
+		}
+		// The finalizer makes ArgoCD delete what the Application deployed when it is deleted.
+		argocd.SetResourcesFinalizer(app, lifecycleOf(cluster).CleanupOnDeletion)
+		return unstructured.SetNestedMap(app.Object, spec, "spec")
+	})
+	return app, err
 }
 
-// setApplicationLabels sets the required labels on the ArgoCD Application.
-func (r *Reconciler) setApplicationLabels(app *unstructured.Unstructured, cluster *operatorv1alpha1.Cluster) {
-	labels := app.GetLabels()
-	if labels == nil {
-		labels = make(map[string]string)
+// lifecycleOf returns the cluster's lifecycle settings, all disabled when unset.
+func lifecycleOf(cluster *operatorv1alpha1.Cluster) operatorv1alpha1.ClusterLifecycleSpec {
+	if cluster.Spec.Lifecycle == nil {
+		return operatorv1alpha1.ClusterLifecycleSpec{}
 	}
-
-	labels[version.ClusterLabel] = cluster.Name
-	labels[version.ManagedLabel] = "true"
-	labels[version.RootApplicationLabel] = "true"
-	app.SetLabels(labels)
+	return *cluster.Spec.Lifecycle
 }
 
-// setApplicationOwnership ensures the application is owned by the Cluster CRD.
-func (r *Reconciler) setApplicationOwnership(cluster *operatorv1alpha1.Cluster, app *unstructured.Unstructured) error {
-	// Set the ownership reference back to the Cluster CRD
-	if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
-		return err
-	}
-
-	return nil
+// systemChartVersion returns the superphenix-system chart version to deploy on the cluster.
+func (r *Reconciler) systemChartVersion(cluster *operatorv1alpha1.Cluster) string {
+	return cmp.Or(cluster.Spec.Version, r.SystemChartVersion)
 }
 
 // buildApplicationSpec creates the specs of the cluster application.
 func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (map[string]any, error) {
-	repoURL := r.SystemChartURL
-	if cluster.Spec.SystemLocation != nil && cluster.Spec.SystemLocation.RepoURL != "" {
-		repoURL = cluster.Spec.SystemLocation.RepoURL
+	repoURL, chartName := r.SystemChartURL, r.SystemChartName
+	if loc := cluster.Spec.SystemLocation; loc != nil {
+		repoURL = cmp.Or(loc.RepoURL, repoURL)
+		chartName = cmp.Or(loc.ChartName, chartName)
 	}
-
-	chartName := r.SystemChartName
-	if cluster.Spec.SystemLocation != nil && cluster.Spec.SystemLocation.ChartName != "" {
-		chartName = cluster.Spec.SystemLocation.ChartName
-	}
-
-	targetRevision := r.SystemChartVersion
-	if cluster.Spec.Version != "" {
-		targetRevision = cluster.Spec.Version
-	}
-
-	enabled := true
-	if cluster.Spec.Lifecycle != nil {
-		enabled = !cluster.Spec.Lifecycle.Pause && !cluster.Spec.Lifecycle.Manual
-	}
+	lifecycle := lifecycleOf(cluster)
 
 	syncPolicy := map[string]any{
 		"automated": map[string]any{
-			"enabled":  enabled,
+			"enabled":  !lifecycle.Pause && !lifecycle.Manual,
 			"prune":    true,
 			"selfHeal": true,
 		},
@@ -142,7 +123,7 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 		"source": map[string]any{
 			"repoURL":        repoURL,
 			"chart":          chartName,
-			"targetRevision": targetRevision,
+			"targetRevision": r.systemChartVersion(cluster),
 			"helm": map[string]any{
 				"valuesObject": values,
 			},
@@ -169,18 +150,13 @@ func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster
 		maps.Copy(values, systemConfig)
 	}
 
-	chartVersion := r.SystemChartVersion
-	if cluster.Spec.Version != "" {
-		chartVersion = cluster.Spec.Version
-	}
-
 	clusterValues := map[string]any{
 		"name":               cluster.Name,
 		"local":              cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal,
 		"region":             cluster.Spec.Region,
 		"availabilityZone":   cluster.Spec.AvailabilityZone,
 		"deploymentTopology": string(cluster.Spec.DeploymentTopology),
-		"chartVersion":       chartVersion,
+		"chartVersion":       r.systemChartVersion(cluster),
 	}
 	if cluster.Spec.Type != nil {
 		clusterValues["type"] = string(*cluster.Spec.Type)
@@ -193,8 +169,8 @@ func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster
 		"namespace": r.OperatorNamespace,
 		"project":   cluster.Name,
 	})
-	values["forceManual"] = cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Manual
-	values["cleanupOnDeletion"] = cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.CleanupOnDeletion
+	values["forceManual"] = lifecycleOf(cluster).Manual
+	values["cleanupOnDeletion"] = lifecycleOf(cluster).CleanupOnDeletion
 
 	return values, nil
 }

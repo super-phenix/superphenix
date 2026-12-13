@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+
 	"github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg"
 	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"
 	"github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1/entity"

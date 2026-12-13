@@ -6,7 +6,6 @@ import (
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -18,14 +17,14 @@ import (
 func (r *Reconciler) reconcileAppProject(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 
-	project := r.initAppProject(cluster)
+	project := &unstructured.Unstructured{}
+	project.SetGroupVersionKind(argocd.AppProjectGVK)
+	project.SetName(cluster.Name)
+	project.SetNamespace(r.OperatorNamespace)
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, project, func() error {
-		// Ensure finalizers
 		controllerutil.AddFinalizer(project, argocd.ResourcesFinalizer)
-
-		// Set ownership
-		if err := r.setAppProjectOwnership(cluster, project); err != nil {
+		if err := controllerutil.SetControllerReference(cluster, project, r.Scheme); err != nil {
 			return err
 		}
 
@@ -43,25 +42,8 @@ func (r *Reconciler) reconcileAppProject(ctx context.Context, cluster *operatorv
 	return nil
 }
 
-// initAppProject creates the template of the cluster AppProject.
-func (r *Reconciler) initAppProject(cluster *operatorv1alpha1.Cluster) *unstructured.Unstructured {
-	project := &unstructured.Unstructured{}
-	project.SetName(cluster.Name)
-	project.SetNamespace(r.OperatorNamespace)
-	project.SetGroupVersionKind(schema.GroupVersionKind{
-		Group:   "argoproj.io",
-		Version: "v1alpha1",
-		Kind:    "AppProject",
-	})
-
-	return project
-}
-
-// setAppProjectOwnership ensures the AppProject is owned by the Cluster CRD.
-func (r *Reconciler) setAppProjectOwnership(cluster *operatorv1alpha1.Cluster, project *unstructured.Unstructured) error {
-	return controllerutil.SetControllerReference(cluster, project, r.Scheme)
-}
-
+// buildAppProjectSpec restricts the cluster's Applications to the cluster itself (and the
+// management cluster for the root Application), and blocks syncs while the cluster is paused.
 func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[string]any {
 	destName := cluster.Name
 	if cluster.Spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal {
@@ -102,7 +84,7 @@ func (r *Reconciler) buildAppProjectSpec(cluster *operatorv1alpha1.Cluster) map[
 		},
 	}
 
-	if cluster.Spec.Lifecycle != nil && cluster.Spec.Lifecycle.Pause {
+	if lifecycleOf(cluster).Pause {
 		spec["syncWindows"] = []any{
 			map[string]any{
 				"kind":         "deny",

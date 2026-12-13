@@ -10,12 +10,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -83,14 +81,8 @@ type Reconciler struct {
 // SetupWithManager sets up the controller with the Manager.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	c, err := ctrl.NewControllerManagedBy(mgr).
-		For(&operatorv1alpha1.Cluster{}, builder.WithPredicates(predicate.Funcs{
-			UpdateFunc: func(e event.UpdateEvent) bool {
-				// Only reconcile if the generation has changed
-				// (e.g. spec changes, labels, annotations)
-				// This avoids reconciliation loops when the status is updated.
-				return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
-			},
-		})).
+		For(&operatorv1alpha1.Cluster{}, // Status updates do not bump the generation: skipping them avoids reconcile loops.
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(
 			&metav1.PartialObjectMetadata{
 				TypeMeta: metav1.TypeMeta{
@@ -121,22 +113,13 @@ func (r *Reconciler) findClustersForSecret(ctx context.Context, secret client.Ob
 	}
 
 	var requests []reconcile.Request
-	for _, cluster := range clusterList.Items {
-		if cluster.Spec.Connection != nil && cluster.Spec.Connection.SecretRef != nil {
-			secretName := cluster.Spec.Connection.SecretRef.Name
-			secretNamespace := cluster.Spec.Connection.SecretRef.Namespace
-			if secretNamespace == "" {
-				secretNamespace = cluster.Namespace
-			}
-
-			if secretName == secret.GetName() && secretNamespace == secret.GetNamespace() {
-				requests = append(requests, reconcile.Request{
-					NamespacedName: types.NamespacedName{
-						Name:      cluster.Name,
-						Namespace: cluster.Namespace,
-					},
-				})
-			}
+	for i := range clusterList.Items {
+		cluster := &clusterList.Items[i]
+		if cluster.Spec.Connection == nil || cluster.Spec.Connection.SecretRef == nil {
+			continue
+		}
+		if cluster.Spec.Connection.SecretRef.Key(cluster.Namespace) == client.ObjectKeyFromObject(secret) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 		}
 	}
 	return requests
@@ -248,7 +231,7 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 // paused or in manual mode. It runs after a successful reconcile, and also while the cluster is not
 // Ready (ArgoCD drift, health issues, connectivity errors) since a sync may be what fixes it.
 func (r *Reconciler) periodicSync(ctx context.Context, cluster *operatorv1alpha1.Cluster, update statusUpdate) {
-	if lc := cluster.Spec.Lifecycle; lc != nil && (lc.Pause || lc.Manual) {
+	if lc := lifecycleOf(cluster); lc.Pause || lc.Manual {
 		return
 	}
 	if update.Err != nil && meta.IsStatusConditionTrue(cluster.Status.Conditions, operatorv1alpha1.ConditionTypeReady) {

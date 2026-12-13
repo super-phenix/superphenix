@@ -144,71 +144,59 @@ func (r *Reconciler) configMapPredicate() predicate.Predicate {
 // reconcileManagementArgoCD deploys the management ArgoCD instance that bootstraps the rest of the stack.
 // It resolves the chicken-and-egg problem: first a plain Helm installation gets ArgoCD running,
 // then an ArgoCD Application hands its lifecycle back to ArgoCD itself.
+// In CNI-less mode ArgoCD is always installed with Helm and must not manage itself, as its
+// Application might apply settings that require a CNI.
 func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 	log := logf.FromContext(ctx)
 
-	// Install ArgoCD using Helm.
-	if err := r.ensureInitialHelmInstall(ctx); err != nil {
-		return fmt.Errorf("failed to ensure initial ArgoCD install: %w", err)
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(argocd.ApplicationGVK)
+	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, existing)
+	if err != nil && !apierrors.IsNotFound(err) {
+		if r.InstallWithoutCNI {
+			return fmt.Errorf("failed to check for ArgoCD Application in CNI-less mode: %w", err)
+		}
+		log.Info("Could not verify if ArgoCD Application exists, proceeding with Helm install anyway", "error", err)
+	}
+	selfManaged := err == nil
+
+	values, err := r.mergeArgoCDValues(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to merge ArgoCD values: %w", err)
 	}
 
-	// Give back control to ArgoCD itself.
-	if !r.InstallWithoutCNI {
-		if err := r.ensureArgoCDSelfManaged(ctx); err != nil {
-			return fmt.Errorf("failed to ensure ArgoCD is self-managed: %w", err)
+	// The initial Helm install is skipped once ArgoCD manages itself.
+	if !selfManaged || r.InstallWithoutCNI {
+		log.Info("Performing initial ArgoCD Helm upgrade+install", "chart", argoCDChartName, "version", r.ArgoCDChartVersion)
+		if err := r.helm().UpgradeInstall(ctx, HelmRelease{
+			Name:       ArgoCDApp,
+			Namespace:  r.OperatorNamespace,
+			RepoURL:    r.ArgoCDChartURL,
+			Chart:      argoCDChartName,
+			Version:    r.ArgoCDChartVersion,
+			Values:     values,
+			MaxHistory: argoCDHelmMaxHistory,
+		}); err != nil {
+			return fmt.Errorf("failed to ensure initial ArgoCD install: %w", err)
 		}
 	} else {
-		// In CNI-less mode, we must ensure the ArgoCD Application is NOT present,
-		// as it might try to manage ArgoCD with settings that require a CNI.
-		app := &unstructured.Unstructured{}
-		app.SetGroupVersionKind(argocd.ApplicationGVK)
-		err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
-		if err == nil {
-			log.Info("Deleting ArgoCD Application in CNI-less mode", "name", ArgoCDApp)
-			if err := r.Delete(ctx, app); err != nil {
-				return fmt.Errorf("failed to delete ArgoCD Application in CNI-less mode: %w", err)
-			}
-		} else if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to check for ArgoCD Application in CNI-less mode: %w", err)
+		log.Info("ArgoCD is already self-managed (Application exists), skipping initial Helm install")
+	}
+
+	switch {
+	case !r.InstallWithoutCNI:
+		if err := r.applyArgoCDApplication(ctx, existing, selfManaged, values); err != nil {
+			return fmt.Errorf("failed to ensure ArgoCD is self-managed: %w", err)
+		}
+	case selfManaged:
+		log.Info("Deleting ArgoCD Application in CNI-less mode", "name", ArgoCDApp)
+		if err := r.Delete(ctx, existing); err != nil {
+			return fmt.Errorf("failed to delete ArgoCD Application in CNI-less mode: %w", err)
 		}
 	}
 
 	log.Info("Successfully reconciled ArgoCD")
 	return nil
-}
-
-// ensureInitialHelmInstall performs a default Helm upgrade+install of ArgoCD.
-// It is a no-op when the ArgoCD Application is already present (self-managed).
-func (r *Reconciler) ensureInitialHelmInstall(ctx context.Context) error {
-	log := logf.FromContext(ctx)
-
-	// We do not do the initial install if the argo is self managed (the app is present)
-	app := &unstructured.Unstructured{}
-	app.SetGroupVersionKind(argocd.ApplicationGVK)
-	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, app)
-	if err == nil && !r.InstallWithoutCNI {
-		log.Info("ArgoCD is already self-managed (Application exists), skipping initial Helm install")
-		return nil
-	}
-	if err != nil && !apierrors.IsNotFound(err) {
-		log.Info("Could not verify if ArgoCD Application exists, proceeding with Helm install anyway", "error", err)
-	}
-
-	values, err := r.mergeArgoCDValues(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to merge ArgoCD values for initial install: %w", err)
-	}
-
-	log.Info("Performing initial ArgoCD Helm upgrade+install", "chart", argoCDChartName, "version", r.ArgoCDChartVersion)
-	return r.helm().UpgradeInstall(ctx, HelmRelease{
-		Name:       ArgoCDApp,
-		Namespace:  r.OperatorNamespace,
-		RepoURL:    r.ArgoCDChartURL,
-		Chart:      argoCDChartName,
-		Version:    r.ArgoCDChartVersion,
-		Values:     values,
-		MaxHistory: argoCDHelmMaxHistory,
-	})
 }
 
 // helm returns the configured HelmInstaller, defaulting to the Helm SDK.
@@ -219,14 +207,17 @@ func (r *Reconciler) helm() HelmInstaller {
 	return r.Helm
 }
 
-// buildApplication constructs a self-syncing ArgoCD Application manifest backed by a Helm chart.
-func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion string, vals map[string]any) *unstructured.Unstructured {
-	return &unstructured.Unstructured{
+// applyArgoCDApplication creates the ArgoCD Application that configures ArgoCD to manage itself,
+// or updates the existing one when its spec drifted.
+func (r *Reconciler) applyArgoCDApplication(
+	ctx context.Context, existing *unstructured.Unstructured, exists bool, vals map[string]any,
+) error {
+	log := logf.FromContext(ctx)
+
+	app := &unstructured.Unstructured{
 		Object: map[string]any{
-			"apiVersion": "argoproj.io/v1alpha1",
-			"kind":       "Application",
 			"metadata": map[string]any{
-				"name":      name,
+				"name":      ArgoCDApp,
 				"namespace": r.OperatorNamespace,
 				"labels": map[string]any{
 					version.ManagedLabel: "true",
@@ -235,9 +226,9 @@ func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion str
 			"spec": map[string]any{
 				"project": "default",
 				"source": map[string]any{
-					"repoURL":        repoURL,
-					"targetRevision": chartVersion,
-					"chart":          chartName,
+					"repoURL":        r.ArgoCDChartURL,
+					"targetRevision": r.ArgoCDChartVersion,
+					"chart":          argoCDChartName,
 					"helm": map[string]any{
 						"valuesObject": vals,
 					},
@@ -255,30 +246,12 @@ func (r *Reconciler) buildApplication(name, repoURL, chartName, chartVersion str
 			},
 		},
 	}
-}
+	app.SetGroupVersionKind(argocd.ApplicationGVK)
 
-// buildArgoCDApplication constructs the ArgoCD Application manifest that configures ArgoCD to manage itself.
-func (r *Reconciler) buildArgoCDApplication(vals map[string]any) *unstructured.Unstructured {
-	return r.buildApplication(ArgoCDApp, r.ArgoCDChartURL, argoCDChartName, r.ArgoCDChartVersion, vals)
-}
-
-// createOrUpdateArgoCDApplication creates the ArgoCD Application if it does not exist, or updates it otherwise.
-// The application name is derived from app.GetName().
-func (r *Reconciler) createOrUpdateArgoCDApplication(ctx context.Context, app *unstructured.Unstructured) error {
-	log := logf.FromContext(ctx)
-	name := app.GetName()
-
-	existing := &unstructured.Unstructured{}
-	existing.SetGroupVersionKind(argocd.ApplicationGVK)
-
-	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: r.OperatorNamespace}, existing)
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to get ArgoCD Application %s: %w", name, err)
-		}
-		log.Info("Creating ArgoCD Application", "name", name)
+	if !exists {
+		log.Info("Creating ArgoCD Application", "name", ArgoCDApp)
 		if err := r.Create(ctx, app); err != nil {
-			return fmt.Errorf("failed to create ArgoCD Application %s: %w", name, err)
+			return fmt.Errorf("failed to create ArgoCD Application %s: %w", ArgoCDApp, err)
 		}
 		return nil
 	}
@@ -287,27 +260,16 @@ func (r *Reconciler) createOrUpdateArgoCDApplication(ctx context.Context, app *u
 	existingSpec, _, _ := unstructured.NestedMap(existing.Object, "spec")
 	desiredSpec, _, _ := unstructured.NestedMap(app.Object, "spec")
 	if reflect.DeepEqual(existingSpec, desiredSpec) {
-		log.Info("ArgoCD Application spec unchanged, skipping update", "name", name)
+		log.Info("ArgoCD Application spec unchanged, skipping update", "name", ArgoCDApp)
 		return nil
 	}
 
-	log.Info("Updating ArgoCD Application", "name", name)
+	log.Info("Updating ArgoCD Application", "name", ArgoCDApp)
 	app.SetResourceVersion(existing.GetResourceVersion())
 	if err := r.Update(ctx, app); err != nil {
-		return fmt.Errorf("failed to update ArgoCD Application %s: %w", name, err)
+		return fmt.Errorf("failed to update ArgoCD Application %s: %w", ArgoCDApp, err)
 	}
-
 	return nil
-}
-
-// ensureArgoCDSelfManaged creates or updates the ArgoCD Application that hands ArgoCD's lifecycle to itself.
-func (r *Reconciler) ensureArgoCDSelfManaged(ctx context.Context) error {
-	values, err := r.mergeArgoCDValues(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to merge ArgoCD values: %w", err)
-	}
-
-	return r.createOrUpdateArgoCDApplication(ctx, r.buildArgoCDApplication(values))
 }
 
 // loadYAMLFileValues reads the YAML file at path and unmarshals it into a map.

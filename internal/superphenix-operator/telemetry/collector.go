@@ -159,14 +159,10 @@ func (c *Collector) getInstallationUID(ctx context.Context) string {
 }
 
 func topologyLabel(t operatorv1alpha1.DeploymentTopology) string {
-	switch t {
-	case operatorv1alpha1.DeploymentTopologyHyperconverged:
-		return TopologyHyperconverged
-	case operatorv1alpha1.DeploymentTopologyDecoupled:
+	if t == operatorv1alpha1.DeploymentTopologyDecoupled {
 		return TopologyDecoupled
-	default:
-		return TopologyHyperconverged
 	}
+	return TopologyHyperconverged
 }
 
 func typeLabel(topo operatorv1alpha1.DeploymentTopology, t *operatorv1alpha1.ClusterType) string {
