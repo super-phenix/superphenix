@@ -71,17 +71,18 @@ func init() {
 	)
 }
 
-// ObserveReconcile records the duration and outcome of a Reconcile call started at start.
+// ObserveReconcile records the duration and result (ResultSuccess, ResultRequeue or ResultError) of
+// a Reconcile call started at start.
+func ObserveReconcile(controller string, start time.Time, result string) {
+	ReconcileDuration.WithLabelValues(controller, result).Observe(time.Since(start).Seconds())
+}
+
+// Result classifies a reconcile outcome for the "result" label.
 //
 // resync is the controller's normal periodic requeue interval (0 if it has none). A reconcile that
 // returns no error but asks to run again sooner than that hit a recoverable failure and is
-// reported as "requeue"; the operator's controllers report most failures that way rather than
-// returning errors.
-func ObserveReconcile(controller string, start time.Time, res ctrl.Result, err error, resync time.Duration) {
-	ReconcileDuration.WithLabelValues(controller, Result(res, err, resync)).Observe(time.Since(start).Seconds())
-}
-
-// Result classifies a reconcile outcome for the "result" label. See ObserveReconcile.
+// reported as "requeue". Controllers that know the outcome explicitly can pass it to
+// ObserveReconcile directly instead.
 func Result(res ctrl.Result, err error, resync time.Duration) string {
 	switch {
 	case err != nil:
@@ -95,14 +96,15 @@ func Result(res ctrl.Result, err error, resync time.Duration) string {
 	}
 }
 
-// RegisterDatabaseConnected exports superphenix_operator_database_connected, evaluated at
-// scrape time. Call it only when a database is configured, so that an operator running
-// without one does not report a permanently disconnected database.
+// RegisterDatabaseConnected exports superphenix_operator_database_connected from connected,
+// evaluated at scrape time, so connected must be cheap (e.g. a cached health check). Call it only
+// when a database is configured, so that an operator running without one does not report a
+// permanently disconnected database.
 func RegisterDatabaseConnected(connected func() bool) error {
 	return crmetrics.Registry.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Name:      "database_connected",
-		Help:      "Whether the operator is connected to the Superphenix database (1) or not (0).",
+		Help:      "Whether the Superphenix database answered the operator's last health check (1) or not (0).",
 	}, func() float64 {
 		if connected() {
 			return 1

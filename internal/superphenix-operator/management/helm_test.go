@@ -13,9 +13,11 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/super-phenix/superphenix/pkg/argocd"
@@ -187,6 +189,26 @@ var _ = Describe("Management Controller Helm installation", func() {
 		Expect(apierrors.IsNotFound(getArgoCDApplication(argoNamespace))).To(BeTrue())
 	})
 
+	It("should install with Helm in CNI-less mode before the Application CRD exists", func() {
+		const argoNamespace = "argocd-helm-no-crd"
+		createNamespace(argoNamespace)
+
+		noCRD := noApplicationCRDClient{Client: k8sClient}
+		helm := &fakeHelmInstaller{}
+		r := &Reconciler{
+			Client:             noCRD,
+			Scheme:             k8sClient.Scheme(),
+			OperatorNamespace:  argoNamespace,
+			ArgoCDChartURL:     "https://argoproj.github.io/argo-helm",
+			ArgoCDChartVersion: "7.7.12",
+			InstallWithoutCNI:  true,
+			Helm:               helm,
+		}
+
+		Expect(r.reconcileManagementArgoCD(ctx)).To(Succeed())
+		Expect(helm.Calls()).To(HaveLen(1))
+	})
+
 	It("should pass the release settings and merged values to the installer", func() {
 		const argoNamespace = "argocd-helm-values"
 		const cmName = "argocd-helm-values-cm"
@@ -233,3 +255,15 @@ var _ = Describe("Management Controller Helm installation", func() {
 		}))
 	})
 })
+
+// noApplicationCRDClient behaves as if the ArgoCD Application CRD was not installed.
+type noApplicationCRDClient struct {
+	client.Client
+}
+
+func (c noApplicationCRDClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if u, ok := obj.(*unstructured.Unstructured); ok && u.GroupVersionKind() == argocd.ApplicationGVK {
+		return &meta.NoKindMatchError{GroupKind: argocd.ApplicationGVK.GroupKind()}
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}

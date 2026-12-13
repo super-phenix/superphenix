@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -108,7 +109,8 @@ func TestAdmission(t *testing.T) {
 		cl.Spec.Connection = &operatorv1alpha1.ClusterConnectionSpec{
 			Mode: operatorv1alpha1.ConnectionModeRemote, SecretRef: &operatorv1alpha1.SecretReference{Name: "s"},
 		}
-		expectInvalid(t, c.Create(ctx, cl), "url is required when mode is Remote")
+		// A Remote cluster may wait for its URL (e.g. while talos-operator installs it).
+		require.NoError(t, c.Create(ctx, cl))
 
 		cl = newCluster("remote-empty-secret-name")
 		cl.Spec.Connection = &operatorv1alpha1.ClusterConnectionSpec{
@@ -181,6 +183,23 @@ func TestAdmission(t *testing.T) {
 		org.Spec.OrganizationID = "6ba7b811-9dad-41d1-80b4-00c04fd430c8"
 		expectInvalid(t, c.Update(ctx, org), "organizationID is immutable")
 
+		// Removing the spec would bypass the immutability rule.
+		org.Spec.OrganizationID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+		expectInvalid(t, c.Patch(ctx, org.DeepCopy(), client.RawPatch(types.MergePatchType, []byte(`{"spec":null}`))), "spec cannot be removed")
+		// Restoring the same spec while updating metadata is allowed.
+		restore := []byte(`{"metadata":{"labels":{"team":"a"}},"spec":{"organizationID":"6ba7b810-9dad-41d1-80b4-00c04fd430c8","name":"again"}}`)
+		require.NoError(t, c.Patch(ctx, org, client.RawPatch(types.MergePatchType, restore)))
+		assert.Equal(t, "again", org.Spec.Name)
+		assert.Equal(t, "a", org.Labels["team"])
+
+		// An Organization created without a spec (allowed before) can still have its finalizer removed.
+		legacy := &operatorv1alpha1.Organization{ObjectMeta: metav1.ObjectMeta{
+			Name: "legacy", Namespace: ns, Finalizers: []string{"operator.superphenix.net/finalizer"},
+		}}
+		require.NoError(t, c.Create(ctx, legacy))
+		require.NoError(t, c.Delete(ctx, legacy))
+		require.NoError(t, c.Patch(ctx, legacy, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`))))
+
 		proj := &operatorv1alpha1.Project{
 			ObjectMeta: metav1.ObjectMeta{Name: "proj", Namespace: ns},
 			Spec: operatorv1alpha1.ProjectSpec{
@@ -193,6 +212,7 @@ func TestAdmission(t *testing.T) {
 		require.NoError(t, c.Update(ctx, proj))
 		proj.Spec.ProjectID = "6ba7b813-9dad-41d1-80b4-00c04fd430c8"
 		expectInvalid(t, c.Update(ctx, proj), "projectID is immutable")
+		expectInvalid(t, c.Patch(ctx, proj.DeepCopy(), client.RawPatch(types.MergePatchType, []byte(`{"spec":null}`))), "spec")
 	})
 
 	t.Run("project availability zones via webhook", func(t *testing.T) {

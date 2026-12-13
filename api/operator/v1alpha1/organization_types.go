@@ -47,6 +47,9 @@ type OrganizationStatus struct {
 // +kubebuilder:printcolumn:name="Display Name",type=string,JSONPath=`.status.displayName`
 // +kubebuilder:printcolumn:name="Bound",type=string,JSONPath=`.status.conditions[?(@.type=="Bound")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// The spec cannot be removed once set: that would bypass the organizationID immutability rule.
+// Organizations created without a spec stay updatable (e.g. to remove their finalizer).
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || has(self.spec)",message="spec cannot be removed"
 
 // Organization represents a Superphenix organization onboarded via GitOps.
 type Organization struct {

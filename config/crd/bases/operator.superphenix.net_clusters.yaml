@@ -110,9 +110,6 @@ spec:
                 - mode
                 type: object
                 x-kubernetes-validations:
-                - message: url is required when mode is Remote
-                  rule: '!has(self.mode) || self.mode != ''Remote'' || (has(self.url)
-                    && size(self.url) > 0)'
                 - message: secretRef is required when mode is Remote
                   rule: '!has(self.mode) || self.mode != ''Remote'' || has(self.secretRef)'
               deploymentTopology:

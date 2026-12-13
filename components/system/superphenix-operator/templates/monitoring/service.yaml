@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "superphenix-operator.fullname" . }}-metrics
+  name: {{ include "superphenix-operator.metricsServiceName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}

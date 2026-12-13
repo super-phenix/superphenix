@@ -156,7 +156,7 @@ func (r *Reconciler) generateApplicationValues(cluster *operatorv1alpha1.Cluster
 		"region":             cluster.Spec.Region,
 		"availabilityZone":   cluster.Spec.AvailabilityZone,
 		"deploymentTopology": string(cluster.Spec.DeploymentTopology),
-		"chartVersion":       r.systemChartVersion(cluster),
+		"version":            r.systemChartVersion(cluster),
 	}
 	if cluster.Spec.Type != nil {
 		clusterValues["type"] = string(*cluster.Spec.Type)

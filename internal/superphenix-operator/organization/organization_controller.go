@@ -82,7 +82,7 @@ func (r *Reconciler) findOrganizationsForProject(ctx context.Context, obj client
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	start := time.Now()
 	res, err := r.reconcile(ctx, req)
-	metrics.ObserveReconcile("organization", start, res, err, 0)
+	metrics.ObserveReconcile("organization", start, metrics.Result(res, err, 0))
 	return res, err
 }
 

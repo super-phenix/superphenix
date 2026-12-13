@@ -2,10 +2,12 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -59,9 +61,19 @@ type argoResult struct {
 	Err error
 }
 
-// talosResult is the outcome of the Talos phase, PXE setup included.
+// talosResult is the outcome of the Talos phase, PXE setup included. Err wraps errTalos.
 type talosResult struct {
 	Err error
+}
+
+// errTalos marks the errors of the Talos phase, so they are reported with ReasonTalosManagerFailed.
+var errTalos = errors.New("talos-manager")
+
+func talosError(err error) talosResult {
+	if err == nil {
+		return talosResult{}
+	}
+	return talosResult{Err: fmt.Errorf("%w: %w", errTalos, err)}
 }
 
 // timePhase records how long a phase took.
@@ -143,7 +155,7 @@ func (r *Reconciler) runTalosPhase(ctx context.Context, cluster *operatorv1alpha
 	log := logf.FromContext(ctx)
 
 	if cluster.Spec.TalosManagementMode == operatorv1alpha1.TalosManagementUnmanaged {
-		return talosResult{Err: r.removeTalosManager(ctx, cluster)}
+		return talosError(r.removeTalosManager(ctx, cluster))
 	}
 
 	var err error
@@ -158,7 +170,7 @@ func (r *Reconciler) runTalosPhase(ctx context.Context, cluster *operatorv1alpha
 			err = csErr
 		}
 	}
-	return talosResult{Err: err}
+	return talosError(err)
 }
 
 // runPXEPhase configures PXE boot on the nodes that still need it.
@@ -168,7 +180,8 @@ func (r *Reconciler) runPXEPhase(ctx context.Context, config TalosManagerConfigu
 }
 
 // removeTalosManager deletes the cluster's talos-manager Application, if any. It is used when the
-// cluster switched to the Unmanaged Talos mode.
+// cluster switched to the Unmanaged Talos mode. An Application with that name that is not controlled
+// by the cluster is left alone.
 func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 	name := fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name)
@@ -181,6 +194,10 @@ func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1
 		}
 		log.Error(err, "Failed to get ArgoCD Application", "name", name)
 		return err
+	}
+	if !metav1.IsControlledBy(existing, cluster) {
+		log.Info("Not deleting talos-manager Application controlled by another owner", "name", name)
+		return nil
 	}
 
 	if err := r.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {

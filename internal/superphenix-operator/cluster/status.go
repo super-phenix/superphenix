@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ type statusUpdate struct {
 	App *unstructured.Unstructured
 	// Health is what the connection phase observed. Zero values leave the status untouched.
 	Health clusterHealth
-	// Err is the first error of the connection and argo phases.
+	// Err is the first error of the connection, argo and talos phases.
 	Err error
 	// LastSync, when set, replaces Status.LastSync.
 	LastSync *metav1.Time
@@ -169,6 +170,8 @@ func (r *Reconciler) refreshSuperphenixVersion(ctx context.Context, cluster *ope
 func classifyReconcileError(err error) (condType, reason string) {
 	msg := err.Error()
 	switch {
+	case errors.Is(err, errTalos):
+		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonTalosManagerFailed
 	case strings.Contains(msg, "not supported"):
 		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonInvalidVersion
 	case strings.Contains(msg, "connection.secretRef is required"):

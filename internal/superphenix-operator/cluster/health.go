@@ -31,6 +31,7 @@ func (r *Reconciler) reconcileHealth(ctx context.Context, cluster *operatorv1alp
 	version, err := r.checkReachability(config)
 	if err != nil {
 		log.Error(err, "Cluster unreachable")
+		r.setUnreachable(cluster, operatorv1alpha1.ReasonConnectionFailed, err.Error())
 		return clusterHealth{}, err
 	}
 

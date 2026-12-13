@@ -57,6 +57,9 @@ const (
 	ReasonConfigMapReconcileFailed = "ConfigMapReconcileFailed"
 	// ReasonConfigMapCleanupFailed is used when removing the cluster from the clusters ConfigMap fails.
 	ReasonConfigMapCleanupFailed = "ConfigMapCleanupFailed"
+	// ReasonTalosManagerFailed is used when the talos-manager Application, its removal, PXE setup or the
+	// generated connection Secret fails.
+	ReasonTalosManagerFailed = "TalosManagerFailed"
 
 	// ConditionTypePaused represents the status when the cluster synchronization is paused.
 	ConditionTypePaused = "Paused"
@@ -233,7 +236,6 @@ const (
 )
 
 // ClusterConnectionSpec defines the parameters to connect to the remote cluster.
-// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Remote' || (has(self.url) && size(self.url) > 0)",message="url is required when mode is Remote"
 // +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Remote' || has(self.secretRef)",message="secretRef is required when mode is Remote"
 type ClusterConnectionSpec struct {
 	// Mode specifies the connection mode (Remote or Local).

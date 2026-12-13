@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 
 var (
 	errConfig        = fmt.Errorf("configuration error")
+	errPhaseFailed   = errors.New("reconciliation phase failed")
 	errInvalidSecret = fmt.Errorf("invalid secret")
 
 	errInsecureDenied = "insecure=true is not allowed (TLS verification cannot be disabled); provide caData or start the operator with --allow-insecure-cluster-connections"
@@ -132,7 +134,12 @@ func (r *Reconciler) findClustersForSecret(ctx context.Context, secret client.Ob
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	start := time.Now()
 	res, err := r.reconcile(ctx, req)
-	metrics.ObserveReconcile("cluster", start, res, err, r.SyncPeriod)
+	result := metrics.Result(res, err, r.SyncPeriod)
+	if errors.Is(err, errPhaseFailed) {
+		// Already recorded in the status and retried on RequeueAfter, not through controller-runtime's backoff.
+		result, err = metrics.ResultRequeue, nil
+	}
+	metrics.ObserveReconcile("cluster", start, result)
 	return res, err
 }
 
@@ -198,20 +205,21 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 // The work is split into phases, each returning its own result:
 //  1. connection: credentials and reachability;
 //  2. argo: AppProject, spec validation, root Application, clusters ConfigMap;
-//  3. status: conditions and phase are written from the results above, then sub-applications
-//     are periodically re-synced;
-//  4. talos (and pxe): talos-manager Application and generated connection Secret.
+//  3. talos (and pxe): talos-manager Application and generated connection Secret;
+//  4. status: conditions and phase are written from the results above, then sub-applications
+//     are periodically re-synced.
 //
-// A failed phase never returns an error to controller-runtime: the failure is recorded in the
-// status and the cluster is retried after a minute.
+// A failed phase is recorded in the status and the cluster is retried after a minute. Reconcile
+// does not return it to controller-runtime (errPhaseFailed only classifies the metric).
 func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1alpha1.Cluster) (ctrl.Result, error) {
 	conn := r.runConnectionPhase(ctx, cluster)
 	argo := r.runArgoPhase(ctx, cluster, conn.Err)
+	talos := r.runTalosPhase(ctx, cluster)
 
 	// Try to start the ArgoCD Application watch if not already started.
 	r.ArgoCDWatcher.EnsureWatch(ctx, &operatorv1alpha1.Cluster{})
 
-	update := statusUpdate{App: argo.App, Health: conn.Health, Err: argo.Err}
+	update := statusUpdate{App: argo.App, Health: conn.Health, Err: firstError(argo.Err, talos.Err)}
 	if res, err := r.syncStatus(ctx, cluster, update); err != nil || !res.IsZero() {
 		return res, err
 	}
@@ -219,10 +227,8 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 
 	r.periodicSync(ctx, cluster, update)
 
-	talos := r.runTalosPhase(ctx, cluster)
-
-	if firstError(argo.Err, talos.Err) != nil {
-		return ctrl.Result{RequeueAfter: time.Minute}, nil
+	if update.Err != nil {
+		return ctrl.Result{RequeueAfter: time.Minute}, fmt.Errorf("%w: %w", errPhaseFailed, update.Err)
 	}
 	return ctrl.Result{RequeueAfter: r.SyncPeriod}, nil
 }

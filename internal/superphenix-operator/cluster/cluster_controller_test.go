@@ -442,7 +442,7 @@ var _ = Describe("Cluster Controller", func() {
 			}, 10, 0.5).Should(BeTrue())
 		})
 
-		It("should reject a Remote connection missing url and secretRef at admission", func() {
+		It("should reject a Remote connection missing secretRef at admission", func() {
 			// The API server rejects this via CEL rules on ClusterConnectionSpec, so the
 			// controller's ConnectionConfigError path can no longer be reached through the API.
 			By("Creating a cluster with an empty Remote connection")
@@ -463,7 +463,6 @@ var _ = Describe("Cluster Controller", func() {
 			}
 			err := k8sClient.Create(ctx, cluster)
 			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected Invalid error, got %v", err)
-			Expect(err.Error()).To(ContainSubstring("url is required when mode is Remote"))
 			Expect(err.Error()).To(ContainSubstring("secretRef is required when mode is Remote"))
 		})
 

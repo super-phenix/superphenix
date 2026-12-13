@@ -18,7 +18,8 @@ import (
 // (semantic version ordering needs the CEL semver library, which older API servers lack).
 //
 // Rules, all skipped when DisableVersionValidation is set:
-//   - spec.version must not decrease compared to the previous object.
+//   - spec.version must be a valid semantic version and must not decrease compared to the
+//     previous object (an unparseable previous version can be replaced by any valid one).
 //   - spec.version must not be cleared once set: an empty version falls back to the
 //     operator default, which may be lower than the version currently requested.
 //
@@ -54,12 +55,11 @@ func (v *ClusterValidator) ValidateUpdate(_ context.Context, oldObj, newObj *ope
 		errs = append(errs, field.Forbidden(path, fmt.Sprintf(
 			"version cannot be cleared once set (was %q): an empty version falls back to the operator default, which could downgrade the cluster; set it explicitly",
 			oldVersion)))
-	} else {
-		downgrade, err := version.IsDowngrade(oldVersion, newVersion)
-		switch {
-		case err != nil:
-			errs = append(errs, field.Invalid(path, newVersion, err.Error()))
-		case downgrade:
+	} else if err := version.Validate(newVersion); err != nil {
+		errs = append(errs, field.Invalid(path, newVersion, err.Error()))
+	} else if version.Validate(oldVersion) == nil {
+		// An unparseable stored version can only be replaced by a valid one, never compared.
+		if downgrade, _ := version.IsDowngrade(oldVersion, newVersion); downgrade {
 			errs = append(errs, field.Forbidden(path, fmt.Sprintf(
 				"downgrading from %s to %s is not supported", oldVersion, newVersion)))
 		}

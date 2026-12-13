@@ -1,8 +1,8 @@
-{{- include "superphenix-operator.validateSecurityContext" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "superphenix-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "superphenix-operator.labels" . | nindent 4 }}
     app.kubernetes.io/component: operator

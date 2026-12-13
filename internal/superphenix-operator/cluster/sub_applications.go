@@ -8,6 +8,7 @@ import (
 
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -89,15 +90,19 @@ func (r *Reconciler) runPeriodicSync(ctx context.Context, cluster *operatorv1alp
 }
 
 // listAllApplications returns the root Application followed by the cluster's child Applications.
-// A missing root Application is non-fatal.
+// A missing root Application is non-fatal; any other error reading it is returned, as the root may
+// be running an operation that must hold back the children's sync.
 func (r *Reconciler) listAllApplications(ctx context.Context, cluster *operatorv1alpha1.Cluster) ([]unstructured.Unstructured, error) {
 	subApps, err := r.listSubApplications(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
 	rootApp, err := r.fetchApplication(ctx, cluster.Name)
-	if err != nil {
+	if apierrors.IsNotFound(err) {
 		return subApps, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return append([]unstructured.Unstructured{*rootApp}, subApps...), nil
 }

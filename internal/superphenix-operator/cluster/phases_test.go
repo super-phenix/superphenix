@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -57,12 +58,29 @@ func talosManagerApp(cluster string) *unstructured.Unstructured {
 
 func TestRunTalosPhaseUnmanagedRemovesTalosManager(t *testing.T) {
 	cluster := &operatorv1alpha1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "c1", Namespace: testNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "c1", Namespace: testNamespace, UID: "c1-uid"},
 		Spec:       operatorv1alpha1.ClusterSpec{TalosManagementMode: operatorv1alpha1.TalosManagementUnmanaged},
 	}
+	owned := func(uid types.UID) *unstructured.Unstructured {
+		app := talosManagerApp("c1")
+		app.SetOwnerReferences([]metav1.OwnerReference{{
+			APIVersion: operatorv1alpha1.GroupVersion.String(), Kind: "Cluster", Name: "c1", UID: uid, Controller: ptr.To(true),
+		}})
+		return app
+	}
+
+	t.Run("keeps an Application controlled by another owner", func(t *testing.T) {
+		r := newPhaseTestReconciler(t, interceptor.Funcs{}, owned("other-uid"))
+		if res := r.runTalosPhase(context.Background(), cluster); res.Err != nil {
+			t.Fatalf("unexpected error: %v", res.Err)
+		}
+		if err := r.Get(context.Background(), types.NamespacedName{Name: TalosManagerApp + "-c1", Namespace: testNamespace}, talosManagerApp("c1")); err != nil {
+			t.Fatalf("foreign talos-manager Application was deleted (err=%v)", err)
+		}
+	})
 
 	t.Run("deletes an existing Application", func(t *testing.T) {
-		r := newPhaseTestReconciler(t, interceptor.Funcs{}, talosManagerApp("c1"))
+		r := newPhaseTestReconciler(t, interceptor.Funcs{}, owned(cluster.UID))
 		if res := r.runTalosPhase(context.Background(), cluster); res.Err != nil {
 			t.Fatalf("unexpected error: %v", res.Err)
 		}
@@ -90,7 +108,7 @@ func TestRunTalosPhaseUnmanagedRemovesTalosManager(t *testing.T) {
 				deleted = true
 				return c.Delete(ctx, obj, opts...)
 			},
-		}, talosManagerApp("c1"))
+		}, owned(cluster.UID))
 		if res := r.runTalosPhase(context.Background(), cluster); !errors.Is(res.Err, boom) {
 			t.Fatalf("err = %v, want %v", res.Err, boom)
 		}
@@ -203,5 +221,18 @@ func TestFirstError(t *testing.T) {
 	}
 	if err := firstError(nil, nil); err != nil {
 		t.Fatalf("got %v, want nil", err)
+	}
+}
+
+// Talos failures are reported on Ready with their own reason, even when the message mentions a
+// missing object (which would otherwise be classified as a connection Secret problem).
+func TestClassifyTalosError(t *testing.T) {
+	res := talosError(errors.New(`secrets "c1-kubeconfig" not found`))
+	condType, reason := classifyReconcileError(res.Err)
+	if condType != operatorv1alpha1.ConditionTypeReady || reason != operatorv1alpha1.ReasonTalosManagerFailed {
+		t.Fatalf("got %s/%s, want Ready/%s", condType, reason, operatorv1alpha1.ReasonTalosManagerFailed)
+	}
+	if talosError(nil).Err != nil {
+		t.Fatal("talosError(nil) must not report an error")
 	}
 }

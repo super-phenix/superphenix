@@ -103,6 +103,14 @@ func IsClusterUpgradeSupported(current, target string) error {
 	return nil
 }
 
+// Validate reports whether v is a valid semantic version. "0.0.0" (development builds) is valid.
+func Validate(v string) error {
+	if _, err := semver.NewVersion(v); err != nil {
+		return fmt.Errorf("invalid version %q: %w", v, err)
+	}
+	return nil
+}
+
 // IsDowngrade reports whether target is a strictly lower semantic version than current.
 //
 // Empty versions and "0.0.0" (development builds) are never considered a downgrade,

@@ -10,6 +10,7 @@ import (
 	"github.com/super-phenix/superphenix/pkg/utils"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -152,7 +153,9 @@ func (r *Reconciler) reconcileManagementArgoCD(ctx context.Context) error {
 	existing := &unstructured.Unstructured{}
 	existing.SetGroupVersionKind(argocd.ApplicationGVK)
 	err := r.Get(ctx, types.NamespacedName{Name: ArgoCDApp, Namespace: r.OperatorNamespace}, existing)
-	if err != nil && !apierrors.IsNotFound(err) {
+	// Before the first install the Application CRD itself is missing: the Application is absent too.
+	absent := apierrors.IsNotFound(err) || meta.IsNoMatchError(err)
+	if err != nil && !absent {
 		if r.InstallWithoutCNI {
 			return fmt.Errorf("failed to check for ArgoCD Application in CNI-less mode: %w", err)
 		}

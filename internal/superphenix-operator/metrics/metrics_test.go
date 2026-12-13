@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	ctrl "sigs.k8s.io/controller-runtime"
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -38,9 +39,9 @@ func TestResult(t *testing.T) {
 func TestObserveReconcile(t *testing.T) {
 	ReconcileDuration.Reset()
 	start := time.Now()
-	ObserveReconcile("test", start, ctrl.Result{}, nil, 0)
-	ObserveReconcile("test", start, ctrl.Result{}, nil, 0)
-	ObserveReconcile("test", start, ctrl.Result{}, errors.New("boom"), 0)
+	ObserveReconcile("test", start, ResultSuccess)
+	ObserveReconcile("test", start, ResultSuccess)
+	ObserveReconcile("test", start, ResultError)
 
 	if n := testutil.CollectAndCount(ReconcileDuration); n != 2 {
 		t.Fatalf("series = %d, want 2 (success, error)", n)
@@ -74,6 +75,11 @@ func TestClusterGaugesLifecycle(t *testing.T) {
 }
 
 func TestDatabaseConnectedGauge(t *testing.T) {
+	// Register into a test-local registry so repeated runs (-count=N) do not hit AlreadyRegistered.
+	orig := crmetrics.Registry
+	crmetrics.Registry = prometheus.NewRegistry()
+	t.Cleanup(func() { crmetrics.Registry = orig })
+
 	connected := false
 	if err := RegisterDatabaseConnected(func() bool { return connected }); err != nil {
 		t.Fatal(err)
@@ -81,7 +87,7 @@ func TestDatabaseConnectedGauge(t *testing.T) {
 	const name = "superphenix_operator_database_connected"
 	expect := func(v string) {
 		t.Helper()
-		want := "# HELP " + name + " Whether the operator is connected to the Superphenix database (1) or not (0).\n" +
+		want := "# HELP " + name + " Whether the Superphenix database answered the operator's last health check (1) or not (0).\n" +
 			"# TYPE " + name + " gauge\n" + name + " " + v + "\n"
 		if err := testutil.GatherAndCompare(crmetrics.Registry, strings.NewReader(want), name); err != nil {
 			t.Fatal(err)

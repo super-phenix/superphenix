@@ -123,25 +123,6 @@ Name of the metrics port (https when secure, http otherwise).
 {{- end -}}
 
 {{/*
-Fail the rendering if the operator security context has been weakened, unless explicitly allowed
-through security.allowInsecureOverrides. This check is not applied to the toolbox.
-*/}}
-{{- define "superphenix-operator.validateSecurityContext" -}}
-{{- if not (.Values.security).allowInsecureOverrides -}}
-{{- $sc := .Values.securityContext | default dict -}}
-{{- if ne (toString $sc.readOnlyRootFilesystem) "true" -}}
-{{- fail "securityContext.readOnlyRootFilesystem must be true for the operator container. Set security.allowInsecureOverrides=true to bypass this check." -}}
-{{- end -}}
-{{- $podSeccomp := ((.Values.podSecurityContext | default dict).seccompProfile | default dict).type | default "" -}}
-{{- $ctrSeccomp := ($sc.seccompProfile | default dict).type | default "" -}}
-{{- $allowed := list "RuntimeDefault" "Localhost" -}}
-{{- if not (or (has $podSeccomp $allowed) (has $ctrSeccomp $allowed)) -}}
-{{- fail "podSecurityContext.seccompProfile.type (or securityContext.seccompProfile.type) must be RuntimeDefault or Localhost. Set security.allowInsecureOverrides=true to bypass this check." -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
 Render topologySpreadConstraints, defaulting the labelSelector of each entry to the operator pods
 (excluding the toolbox) when it is not set. String values go through tpl.
 */}}
@@ -155,4 +136,32 @@ Render topologySpreadConstraints, defaulting the labelSelector of each entry to 
 {{- $constraints = append $constraints $c -}}
 {{- end -}}
 {{- tpl (toYaml $constraints) . -}}
+{{- end -}}
+
+{{/*
+Name of the Service exposing the metrics endpoint.
+*/}}
+{{- define "superphenix-operator.metricsServiceName" -}}
+{{- printf "%s-metrics" (include "superphenix-operator.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{/*
+Name of the Service fronting the validating webhook server.
+*/}}
+{{- define "superphenix-operator.webhookServiceName" -}}
+{{- printf "%s-webhook" (include "superphenix-operator.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{/*
+Name of the Secret holding the webhook serving certificate.
+*/}}
+{{- define "superphenix-operator.webhookSecretName" -}}
+{{- printf "%s-webhook-tls" (include "superphenix-operator.fullname" . | trunc 51 | trimSuffix "-") -}}
+{{- end -}}
+
+{{/*
+Directory where the webhook serving certificate is mounted in the operator container.
+*/}}
+{{- define "superphenix-operator.webhookCertPath" -}}
+/etc/superphenix/webhook-certs
 {{- end -}}

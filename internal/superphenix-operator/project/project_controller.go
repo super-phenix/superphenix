@@ -115,7 +115,7 @@ func (r *Reconciler) findProjectsForSecret(ctx context.Context, obj client.Objec
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	start := time.Now()
 	res, err := r.reconcile(ctx, req)
-	metrics.ObserveReconcile("project", start, res, err, 0)
+	metrics.ObserveReconcile("project", start, metrics.Result(res, err, 0))
 	return res, err
 }
 

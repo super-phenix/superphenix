@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -43,6 +45,9 @@ type Project struct {
 type Client struct {
 	mu sync.RWMutex
 	db *gorm.DB
+
+	// healthy is the result of the last ping made by MonitorHealth.
+	healthy atomic.Bool
 }
 
 var _ Store = (*Client)(nil)
@@ -64,6 +69,43 @@ func (c *Client) Connect(host, user, password, dbname, port string) error {
 // Connected reports whether the database connection has been established.
 func (c *Client) Connected() bool {
 	return c.get() != nil
+}
+
+// Healthy reports whether the database answered the last ping made by MonitorHealth.
+func (c *Client) Healthy() bool {
+	return c.healthy.Load()
+}
+
+// Ping checks that the database answers. The connection pool is kept on failure: database/sql
+// opens new connections on later queries, so the client recovers once the database is back.
+func (c *Client) Ping(ctx context.Context) error {
+	conn := c.get()
+	if conn == nil {
+		return ErrNotConnected
+	}
+	sqlDB, err := conn.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
+}
+
+// MonitorHealth pings the database every interval, each ping bounded by timeout, and caches the
+// result for Healthy. It returns when ctx is cancelled.
+func (c *Client) MonitorHealth(ctx context.Context, interval, timeout time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		pingCtx, cancel := context.WithTimeout(ctx, timeout)
+		c.healthy.Store(c.Ping(pingCtx) == nil)
+		cancel()
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // OrganizationExists checks if an organization exists in the database.

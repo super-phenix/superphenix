@@ -267,7 +267,10 @@ func (r *Reconciler) injectLinkAliases(config *TalosManagerConfigurationSpec) er
 		linkAliasesFinal := fmt.Sprintf("talos.config.inline=%s", base64.StdEncoding.EncodeToString(linkAliasesZstd.Bytes()))
 
 		// Prepend to the kernel command line arguments:
-		config.Nodes[i].KernelCmdlineArgs = strings.TrimSuffix(linkAliasesFinal+" "+node.KernelCmdlineArgs, " ")
+		config.Nodes[i].KernelCmdlineArgs = linkAliasesFinal
+		if node.KernelCmdlineArgs != "" {
+			config.Nodes[i].KernelCmdlineArgs += " " + node.KernelCmdlineArgs
+		}
 	}
 	return nil
 }
@@ -325,11 +328,32 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 		}
 	}
 
+	// Updating Cluster's status to add nodes that have been set up (skip if no node has been added or removed from the list):
+	saveDoneList := func() error {
+		if !doneListUpdate {
+			return nil
+		}
+		// Patch a copy: the patch response would overwrite the conditions this reconcile already set
+		// in memory and has not written yet (syncStatus writes them after the Talos phase).
+		patched := cluster.DeepCopy()
+		patch := client.MergeFrom(cluster.DeepCopy())
+		patched.Status.PXESetupDone = doneList
+		if err := r.Status().Patch(ctx, patched, patch); err != nil {
+			return err
+		}
+		cluster.Status.PXESetupDone = doneList
+		return nil
+	}
+
 	// Setting up nodes:
 	for _, node := range config.Nodes {
 		// Skip node if PXE setup is not requested or if it is already set up:
 		if node.PxeSetup && !slices.Contains(doneList, node.Hostname) {
 			if err := r.pxeSetupNode(ctx, config, node); err != nil {
+				// Record the nodes already set up (and rebooted), so the retry does not reboot them again.
+				if saveErr := saveDoneList(); saveErr != nil {
+					logf.FromContext(ctx).Error(saveErr, "Failed to record the nodes whose PXE setup is done")
+				}
 				return fmt.Errorf("PXE setup of node %s failed: %w", node.Hostname, err)
 			}
 
@@ -339,16 +363,7 @@ func (r *Reconciler) pxeSetup(ctx context.Context, config TalosManagerConfigurat
 		}
 	}
 
-	// Updating Cluster's status to add nodes that have been set up (skip if no node has been added or removed from the list):
-	if doneListUpdate {
-		patch := client.MergeFrom(cluster.DeepCopy())
-		cluster.Status.PXESetupDone = doneList
-		if err := r.Status().Patch(ctx, cluster, patch); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return saveDoneList()
 }
 
 // pxeSetupNode configures a single node's BIOS for PXE boot through its Redfish endpoint and

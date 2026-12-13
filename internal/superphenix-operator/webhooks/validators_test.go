@@ -37,6 +37,9 @@ func TestClusterValidatorUpdate(t *testing.T) {
 		{name: "setting a version allowed", old: "", new: "1.0.0"},
 		{name: "clearing rejected", old: "1.2.0", new: "", wantReject: true, wantMsg: "cannot be cleared"},
 		{name: "dev version allowed", old: "1.2.0", new: "0.0.0"},
+		{name: "invalid new version rejected", old: "1.2.0", new: "not-a-version", wantReject: true, wantMsg: "invalid version"},
+		{name: "invalid stored version replaceable", old: "not-a-version", new: "1.0.0"},
+		{name: "invalid stored version not replaceable by invalid", old: "bad", new: "worse", wantReject: true, wantMsg: "invalid version"},
 		{name: "disable flag skips downgrade", old: "1.2.0", new: "1.1.0", disable: true},
 		{name: "disable flag skips clearing", old: "1.2.0", new: "", disable: true},
 	}

@@ -1,8 +1,11 @@
 package db
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestDSN(t *testing.T) {
@@ -28,5 +31,24 @@ func TestDSN(t *testing.T) {
 				t.Errorf("credentials or path corrupted: %v", u)
 			}
 		})
+	}
+}
+
+func TestHealthWithoutConnection(t *testing.T) {
+	var c Client
+	if err := c.Ping(t.Context()); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Ping() = %v, want ErrNotConnected", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		c.MonitorHealth(ctx, time.Hour, time.Second)
+		close(done)
+	}()
+	cancel()
+	<-done
+	if c.Healthy() {
+		t.Fatal("Healthy() = true without a connection")
 	}
 }

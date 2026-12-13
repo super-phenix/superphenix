@@ -197,7 +197,8 @@ func main() {
 	dbCfg.Namespace = operatorNamespace
 	initDatabase(ctx, cfg, dbClient, dbCfg)
 	if dbCfg.enabled() {
-		if err := metrics.RegisterDatabaseConnected(dbClient.Connected); err != nil {
+		go dbClient.MonitorHealth(ctx, 30*time.Second, 5*time.Second)
+		if err := metrics.RegisterDatabaseConnected(dbClient.Healthy); err != nil {
 			setupLog.Error(err, "Failed to register database metrics")
 			os.Exit(1)
 		}
@@ -400,6 +401,13 @@ func main() {
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "Failed to set up ready check")
 		os.Exit(1)
+	}
+	if enableWebhooks {
+		// Not ready until the webhook server serves, so the API server is not sent to a pod that cannot answer.
+		if err := mgr.AddReadyzCheck("webhook", mgr.GetWebhookServer().StartedChecker()); err != nil {
+			setupLog.Error(err, "Failed to set up webhook ready check")
+			os.Exit(1)
+		}
 	}
 
 	setupLog.Info("Starting manager")

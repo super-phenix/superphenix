@@ -149,6 +149,9 @@ spec:
         required:
         - metadata
         type: object
+        x-kubernetes-validations:
+        - message: spec cannot be removed
+          rule: '!has(oldSelf.spec) || has(self.spec)'
     served: true
     storage: true
     subresources:
