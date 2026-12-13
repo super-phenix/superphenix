@@ -1697,6 +1697,7 @@ apps:
       deployment:
         enabled: true
         kind: DaemonSet
+        terminationGracePeriodSeconds: 240 # Give Traefik 4m to shutdown gracefully
 
       # ClusterIP instead of LoadBalancer, we run on bare-metal without a cloud LB.
       service:
@@ -1744,6 +1745,18 @@ apps:
         # HTTPS
         websecure:
           port: 443
+          transport:
+            respondingTimeouts:
+              # Give the client 1h to send the entire response. This is useful for big uploads, slow connections
+              # and clients that are actively sending a lot of batched data (such as S3 clients).
+              readTimeout: 1h
+            lifeCycle:
+              # Keep serving active connections for 3m after receiving a request to shutdown.
+              # This reduces the number of broken connections caused by pod restarts by
+              # letting them naturally close when they're finished.
+              # 1 minutes later, the termination grace period will kill the pod forcefully.
+              # Keep this value lower than .deployment.terminationGracePeriodSeconds
+              graceTimeOut: 3m
         # KaaS HTTPS API server
         kaas-https:
           port: 7443
@@ -1800,6 +1813,9 @@ apps:
         kubernetesIngressNGINX:
           enabled: true
           watchIngressWithoutClass: true
+          proxyReadTimeout: 36000
+          proxySendTimeout: 36000
+          proxyBodySize: 104857600
         kubernetesGateway:
           enabled: true
 
