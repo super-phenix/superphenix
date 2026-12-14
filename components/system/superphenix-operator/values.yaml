@@ -125,8 +125,9 @@ metrics:
         enabled: true
         for: 10m
         severity: critical
-      # -- The operator is disconnected from its database (only exported when a database is configured).
-      databaseDisconnected:
+      # -- The operator cannot use the admin server of the Superphenix API (unreachable or wrong admin secret),
+      # so Organizations and Projects are not bound.
+      apiUnreachable:
         enabled: true
         for: 10m
         severity: critical
@@ -298,8 +299,24 @@ config:
     # -- Default target revision for project GitOps applications.
     targetRevision: "HEAD"
 
+  # -- Superphenix API, through which the operator creates the organizations and projects declared by the
+  # Organization and Project resources. The operator deploys the API: it starts without it, and binds the
+  # resources once the API answers.
+  api:
+    # -- Root URL of the API admin server. Defaults to http://superphenix-api.<operator namespace>.svc:7000.
+    adminURL: ""
+    adminSecret:
+      # -- Secret, in the operator namespace, holding the API admin secret. The superphenix-api chart generates it.
+      name: superphenix-api-admin
+      # -- Key of the admin secret in the Secret.
+      key: admin-secret
+    # -- How often bound Organizations and Projects are checked again, to create them again if they were deleted
+    # through the API.
+    resyncPeriod: 10m
+
+  # -- Superphenix Database, used by the toolbox only (see `toolbox.injectDatabaseCredentials`).
   database:
-    # -- Automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret.
+    # -- Use the default deployed PostgreSQL, through the 'postgres' secret.
     autoConnect: false
     # -- The host of the Superphenix Database.
     host: ""

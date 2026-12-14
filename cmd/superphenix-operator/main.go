@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
 	"time"
 
@@ -32,8 +33,8 @@ import (
 
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/cluster"
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/management"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/organization"
@@ -86,7 +87,8 @@ func main() {
 	var telemetryEndpoint string
 	var disableVersionValidation bool
 	var installWithoutCNI bool
-	var dbCfg databaseConfig
+	var apiCfg apiConfig
+	var resyncPeriod time.Duration
 	var toolboxEnabled bool
 	var gitopsRepoURL string
 	var gitopsPath string
@@ -153,15 +155,19 @@ func main() {
 	flag.BoolVar(&installWithoutCNI, "install-without-cni", false,
 		"Whether to install components without a CNI. Necessary when deploying the operator on a cluster "+
 			"without a CNI.")
-	flag.StringVar(&dbCfg.Host, "database-host", os.Getenv("DATABASE_HOST"), "The host of the Superphenix Database")
-	flag.StringVar(&dbCfg.Port, "database-port", os.Getenv("DATABASE_PORT"), "The port of the Superphenix Database")
-	flag.StringVar(&dbCfg.User, "database-user", os.Getenv("DATABASE_USER"), "The user of the Superphenix Database")
-	flag.StringVar(&dbCfg.Password, "database-password", os.Getenv("DATABASE_PASSWORD"),
-		"The password of the Superphenix Database")
-	flag.StringVar(&dbCfg.Name, "database-name", os.Getenv("DATABASE_NAME"), "The name of the Superphenix Database")
-	flag.BoolVar(&dbCfg.AutoConnect, "auto-database-connect", false,
-		"Whether to automatically connect to the default deployed PostgreSQL by probing the 'postgres' "+
-			"secret")
+	flag.StringVar(&apiCfg.URL, "api-admin-url", os.Getenv("SUPERPHENIX_API_ADMIN_URL"),
+		"Root URL of the Superphenix API admin server, used to create the Organizations and Projects "+
+			"(defaults to http://superphenix-api.<operator-namespace>.svc:7000)")
+	flag.StringVar(&apiCfg.SecretName, "api-admin-secret-name", "superphenix-api-admin",
+		"Name of the Secret, in the operator namespace, holding the Superphenix API admin secret. It "+
+			"may be created after the operator starts.")
+	flag.StringVar(&apiCfg.SecretKey, "api-admin-secret-key", "admin-secret",
+		"Key of the Superphenix API admin secret in its Secret")
+	flag.StringVar(&apiCfg.Secret, "api-admin-secret", os.Getenv("SUPERPHENIX_API_ADMIN_SECRET"),
+		"Superphenix API admin secret. When set, it is used instead of the Secret.")
+	flag.DurationVar(&resyncPeriod, "organization-resync-period", 10*time.Minute,
+		"How often bound Organizations and Projects are checked again against the Superphenix API, "+
+			"to create them again if they were deleted there")
 	flag.BoolVar(&toolboxEnabled, "toolbox-enabled", false,
 		"Enable the toolbox deployment and reconcile kubeconfig secrets for all managed clusters")
 	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"),
@@ -193,18 +199,15 @@ func main() {
 
 	cfg := ctrl.GetConfigOrDie()
 
-	// Initialize Database connection. The controllers share the client, which reports itself
-	// as not connected until the background connection succeeds.
-	dbClient := &db.Client{}
-	dbCfg.Namespace = operatorNamespace
-	initDatabase(ctx, cfg, dbClient, dbCfg)
-	if dbCfg.enabled() {
-		go dbClient.MonitorHealth(ctx, 30*time.Second, 5*time.Second)
-		if err := metrics.RegisterDatabaseConnected(dbClient.Healthy); err != nil {
-			setupLog.Error(err, "Failed to register database metrics")
-			os.Exit(1)
-		}
+	// The Superphenix API is deployed by the operator itself: its admin secret is read in the
+	// background, and the Organizations and Projects stay unbound until it is available.
+	apiProvider := &apiclient.SecretProvider{
+		URL:          cmp.Or(apiCfg.URL, fmt.Sprintf("http://superphenix-api.%s.svc:7000", operatorNamespace)),
+		Secret:       types.NamespacedName{Name: apiCfg.SecretName, Namespace: operatorNamespace},
+		SecretKey:    apiCfg.SecretKey,
+		StaticSecret: apiCfg.Secret,
 	}
+	setupLog.Info("Using the Superphenix API admin server", "url", apiProvider.URL, "secret", apiProvider.Secret)
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -298,6 +301,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Uncached: the operator does not cache Secrets.
+	apiProvider.Reader = mgr.GetAPIReader()
+	go apiProvider.MonitorHealth(ctx, 30*time.Second, 5*time.Second)
+	if err := metrics.RegisterAPIReachable(apiProvider.Healthy); err != nil {
+		setupLog.Error(err, "Failed to register Superphenix API metrics")
+		os.Exit(1)
+	}
+
 	if err := (&cluster.Reconciler{
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
@@ -328,7 +339,8 @@ func main() {
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
 		OperatorNamespace: operatorNamespace,
-		DB:                dbClient,
+		API:               apiProvider,
+		ResyncPeriod:      resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Organization")
 		os.Exit(1)
@@ -343,7 +355,8 @@ func main() {
 			Path:           gitopsPath,
 			TargetRevision: gitopsTargetRevision,
 		},
-		DB: dbClient,
+		API:          apiProvider,
+		ResyncPeriod: resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Project")
 		os.Exit(1)
@@ -481,71 +494,11 @@ func argoCDCRDsPresent(cfg *rest.Config) bool {
 	return argocd.CheckCRDs(context.Background(), mapper) == nil
 }
 
-// databaseConfig holds the Superphenix Database connection flags.
-type databaseConfig struct {
-	Host, Port, User, Password, Name string
-	// AutoConnect reads the connection parameters from the 'postgres' Secret in Namespace.
-	AutoConnect bool
-	Namespace   string
-}
-
-// enabled reports whether a database connection was configured at all.
-func (c databaseConfig) enabled() bool {
-	return c.Host != "" || c.AutoConnect
-}
-
-// initDatabase connects to the Superphenix Database in the background, retrying every 30 seconds
-// until it succeeds or ctx is cancelled.
-func initDatabase(ctx context.Context, cfg *rest.Config, dbClient *db.Client, dbCfg databaseConfig) {
-	if !dbCfg.enabled() {
-		setupLog.Info("Superphenix Database connection parameters not provided; database-related features will be disabled")
-		return
-	}
-
-	setupLog.Info("Initializing Superphenix Database connection",
-		"host", dbCfg.Host, "port", dbCfg.Port, "database", dbCfg.Name, "autoConnect", dbCfg.AutoConnect)
-	const retryInterval = 30 * time.Second
-
-	go func() {
-		var k8sClient client.Client
-		for {
-			host, user, password, name, port := dbCfg.Host, dbCfg.User, dbCfg.Password, dbCfg.Name, dbCfg.Port
-			if dbCfg.AutoConnect {
-				var err error
-				if k8sClient == nil {
-					k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
-				}
-				var secret corev1.Secret
-				if err == nil {
-					err = k8sClient.Get(ctx, types.NamespacedName{Name: "postgres", Namespace: dbCfg.Namespace}, &secret)
-				}
-				if err != nil {
-					setupLog.Error(err, "Failed to read the 'postgres' secret for Database auto-connect, retrying",
-						"namespace", dbCfg.Namespace, "retryIn", retryInterval)
-					if !sleep(ctx, retryInterval) {
-						return
-					}
-					continue
-				}
-
-				name = string(secret.Data["database"])
-				host = string(secret.Data["host"])
-				port = string(secret.Data["port"])
-				password = string(secret.Data["postgres-password"])
-				user = string(secret.Data["username"])
-			}
-
-			if err := dbClient.Connect(host, user, password, name, port); err != nil {
-				setupLog.Error(err, "Failed to initialize database connection, retrying", "retryIn", retryInterval)
-				if !sleep(ctx, retryInterval) {
-					return
-				}
-				continue
-			}
-			setupLog.Info("Successfully connected to Superphenix Database")
-			return
-		}
-	}()
+// apiConfig holds the Superphenix API admin access flags.
+type apiConfig struct {
+	URL                   string
+	SecretName, SecretKey string
+	Secret                string
 }
 
 // sleep waits for d and reports false if ctx was cancelled first.

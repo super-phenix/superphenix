@@ -11,6 +11,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/super-phenix/superphenix/pkg/chi-helper v0.0.0
 	github.com/super-phenix/superphenix/pkg/permify-wrapper v0.0.0
+	github.com/super-phenix/superphenix/pkg/superphenix-admin-client v0.0.0
 	github.com/super-phenix/superphenix/pkg/superphenix-id v0.0.0
 	github.com/super-phenix/superphenix/pkg/utils v0.0.0
 	github.com/swaggo/swag v1.16.6
@@ -26,6 +27,7 @@ require (
 	github.com/go-gormigrate/gormigrate/v2 v2.1.5
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/google/uuid v1.6.1-0.20241114170450-2d3c2a9cc518
+	github.com/jackc/pgx/v5 v5.6.0
 	github.com/stretchr/testify v1.11.1
 	github.com/swaggo/http-swagger v1.3.4
 	golang.org/x/crypto v0.54.0
@@ -122,7 +124,6 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.6.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
@@ -238,3 +239,4 @@ replace (
 	// Avoid CVE-2022-28948
 	gopkg.in/yaml.v3 => gopkg.in/yaml.v3 v3.0.1
 )
+replace github.com/super-phenix/superphenix/pkg/superphenix-admin-client => ../../pkg/superphenix-admin-client

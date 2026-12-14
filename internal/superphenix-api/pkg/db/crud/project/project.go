@@ -161,3 +161,41 @@ func IsQuotaCreationReached(ctx context.Context, orgaId uuid.UUID) (bool, error)
 
 	return count >= limit, nil
 }
+
+// FindByIdIncludingDeleted returns the project with the given id, soft-deleted or not, whatever
+// its organization.
+func FindByIdIncludingDeleted(ctx context.Context, projectId uuid.UUID) (model.Project, error) {
+	var p model.Project
+	err := db.Client.WithContext(ctx).Unscoped().Where("id = ?", projectId).First(&p).Error
+	return p, err
+}
+
+// CreateProjectWithID inserts a new project, keeping the id set by the caller.
+//
+// DO NOT USE OUTSIDE OF PROJECT INITIALIZATION - data.InitializeProjectWithID
+func CreateProjectWithID(ctx context.Context, projectId, orgaId uuid.UUID, name string) (model.Project, error) {
+	newProject := model.Project{
+		Model:  model.Model{ID: projectId},
+		Name:   name,
+		OrgaId: orgaId,
+	}
+	err := db.Client.WithContext(ctx).Create(&newProject).Error
+	return newProject, err
+}
+
+// RestoreProject revives a soft-deleted project of the given organization with a new name. It
+// returns gorm.ErrRecordNotFound when no soft-deleted project of this organization has this id.
+//
+// DO NOT USE OUTSIDE OF PROJECT INITIALIZATION - data.InitializeProjectWithID
+func RestoreProject(ctx context.Context, projectId, orgaId uuid.UUID, name string) (model.Project, error) {
+	result := db.Client.WithContext(ctx).Unscoped().Model(&model.Project{}).
+		Where("id = ? AND orga_id = ? AND deleted_at IS NOT NULL", projectId, orgaId).
+		Updates(map[string]any{"deleted_at": nil, "name": name})
+	if result.Error != nil {
+		return model.Project{}, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return model.Project{}, gorm.ErrRecordNotFound
+	}
+	return FindByIdIncludingDeleted(ctx, projectId)
+}

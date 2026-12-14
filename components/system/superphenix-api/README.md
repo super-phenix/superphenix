@@ -8,6 +8,8 @@ Helm chart to deploy the Superphenix API
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| adminSecret.generate | bool | `true` | Whether to generate a random secret for the admin HTTP server (`containerPorts.adminHttp`) using a Kubernetes Job, with the image of `jwtSecret.image`. The Superphenix operator reads it to create the organizations and projects declared by its Organization and Project resources. |
+| adminSecret.secretName | string | `""` | The name of the secret to create/use, holding the secret under the `admin-secret` key. Defaults to `{{ include "superphenix-api.fullname" . }}-admin`, the name the operator reads by default. |
 | affinity | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |
 | autoscaling.maxReplicas | int | `100` |  |
@@ -34,6 +36,7 @@ Helm chart to deploy the Superphenix API
 | jwtSecret.image.tag | string | `"1.35.0"` | The image tag to use for the JWT secret generation job. |
 | jwtSecret.secretName | string | `""` | The name of the secret to create/use. Defaults to `{{ include "superphenix-api.fullname" . }}-jwt`. |
 | nameOverride | string | `""` |  |
+| networkPolicy.adminFrom | list | `[]` | Peers allowed to call the admin port, e.g. the Superphenix operator. Empty means any source. |
 | networkPolicy.allowedFrom | list | `[]` | Peers allowed to call the API port. Empty means any source (e.g. Ingress controller). |
 | networkPolicy.enabled | bool | `false` | Restrict ingress to the API. Disabled by default: validate it on your CNI first (kubelet probes, ingress controller reaching the API). |
 | networkPolicy.metricsFrom | list | `[]` | Peers allowed to scrape metrics. Empty means any source. |

@@ -11,6 +11,8 @@ import (
 
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
+	"github.com/google/uuid"
+
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
@@ -29,9 +31,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
+	adminclient "github.com/super-phenix/superphenix/pkg/superphenix-admin-client"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
 
@@ -63,9 +66,13 @@ type Reconciler struct {
 	// GitOpsConfig is the default GitOps configuration for projects.
 	GitOpsConfig GitOpsConfig
 
-	// DB checks that Projects exist in the Superphenix database. A nil DB is treated as not
-	// connected.
-	DB db.Store
+	// API creates the Projects in Superphenix and checks they exist. A nil API is treated as not
+	// configured.
+	API apiclient.Provider
+
+	// ResyncPeriod is how often a bound Project is checked again, so that a project deleted
+	// through the API is created again. Zero uses 10 minutes.
+	ResyncPeriod time.Duration
 }
 
 // GitOpsConfig defines the default GitOps configuration for projects.
@@ -115,7 +122,7 @@ func (r *Reconciler) findProjectsForSecret(ctx context.Context, obj client.Objec
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	start := time.Now()
 	res, err := r.reconcile(ctx, req)
-	metrics.ObserveReconcile("project", start, metrics.Result(res, err, 0))
+	metrics.ObserveReconcile("project", start, metrics.Result(res, err, r.resyncPeriod()))
 	return res, err
 }
 
@@ -142,6 +149,21 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return res, err
 	}
 
+	if err := apiclient.EnsureRestoreStatus(ctx, r.Client, proj); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	// The id is persisted before the project is created, so that a retry after a failure does
+	// not create a second project.
+	if proj.ID() == "" {
+		proj.Status.ProjectID = uuid.NewString()
+		if err := r.Status().Update(ctx, proj); err != nil {
+			return ctrl.Result{}, err
+		}
+		log.Info("Generated a project id", "projectID", proj.Status.ProjectID)
+	}
+	proj.Status.ProjectID = proj.ID()
+
 	// Reconcile Organization reference
 	org, err := r.reconcileOrganization(ctx, proj)
 	if err != nil || org == nil {
@@ -153,14 +175,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile Database Binding
-	if err := r.reconcileDatabaseBinding(ctx, proj); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if !meta.IsStatusConditionTrue(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound) {
-		log.Info("Project is not bound to the database, skipping business logic", "name", proj.Name)
-		setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, "Project is not bound to the Superphenix Database")
+	// Reconcile the binding to the Superphenix API
+	if !r.reconcileAPIBinding(ctx, proj, org) {
+		log.Info("Project is not bound to Superphenix, skipping business logic", "name", proj.Name)
+		setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectNotBound, "Project is not bound to Superphenix")
 		return r.notBound(ctx, proj, nil)
 	}
 
@@ -174,7 +192,11 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, r.updateStatus(ctx, proj)
+	return ctrl.Result{RequeueAfter: r.resyncPeriod()}, r.updateStatus(ctx, proj)
+}
+
+func (r *Reconciler) resyncPeriod() time.Duration {
+	return cmp.Or(r.ResyncPeriod, 10*time.Minute)
 }
 
 // updateStatus writes the Project status, refreshing the fields derived from the spec.
@@ -204,7 +226,13 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, proj *operatorv1al
 			return true, ctrl.Result{}, nil
 		}
 
-		reason, message, err := r.cleanupGitOps(ctx, proj)
+		// Deleting a Project never deletes it in Superphenix, only its GitOps resources. Without
+		// an id, none were created.
+		var reason, message string
+		var err error
+		if proj.ID() != "" {
+			reason, message, err = r.cleanupGitOps(ctx, proj)
+		}
 		if reason != "" {
 			log.Info("Project deletion pending", "reason", reason, "message", message)
 			changed := setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectDeleting, "Project is being deleted")
@@ -324,15 +352,15 @@ func (r *Reconciler) reconcileOrganization(ctx context.Context, proj *operatorv1
 	if err := r.Get(ctx, key, org); err != nil {
 		if apierrors.IsNotFound(err) {
 			log.Info("Referenced Organization not found", "organization", key)
-			notBound("OrganizationNotFound", "Referenced Organization not found")
+			notBound(operatorv1alpha1.ReasonOrganizationNotFound, "Referenced Organization not found")
 			return nil, nil
 		}
 		return nil, err
 	}
 
-	if !meta.IsStatusConditionTrue(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound) {
-		log.Info("Referenced Organization is not bound to the database", "organization", key)
-		notBound("OrganizationNotBound", "Referenced Organization is not bound to the database")
+	if !meta.IsStatusConditionTrue(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound) || org.ID() == "" {
+		log.Info("Referenced Organization is not bound to Superphenix", "organization", key)
+		notBound(operatorv1alpha1.ReasonOrganizationNotBound, "Referenced Organization is not bound to Superphenix")
 		return nil, nil
 	}
 
@@ -401,33 +429,55 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 	return nil
 }
 
-func (r *Reconciler) reconcileDatabaseBinding(ctx context.Context, proj *operatorv1alpha1.Project) error {
-	status := metav1.ConditionFalse
-	reason := operatorv1alpha1.ReasonBoundFailed
-	message := "Project not found in Superphenix Database"
-
-	if r.DB != nil && r.DB.Connected() {
-		found, err := r.DB.ProjectExists(ctx, proj.Spec.ProjectID)
-		if err != nil {
-			return err
-		}
-		if found {
-			status = metav1.ConditionTrue
-			reason = operatorv1alpha1.ReasonBoundFound
-			message = "Project is bound to the Superphenix Database"
-		}
-	} else {
-		message = "Superphenix Database connection not initialized"
+// reconcileAPIBinding creates the project in Superphenix when it does not exist, and records the
+// outcome in the Bound condition. It reports whether the project is bound.
+func (r *Reconciler) reconcileAPIBinding(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) bool {
+	log := logf.FromContext(ctx)
+	setBound := func(status metav1.ConditionStatus, reason, message string) bool {
+		meta.SetStatusCondition(&proj.Status.Conditions, metav1.Condition{
+			Type:               operatorv1alpha1.ConditionTypeBound,
+			Status:             status,
+			Reason:             reason,
+			Message:            message,
+			ObservedGeneration: proj.Generation,
+		})
+		return status == metav1.ConditionTrue
+	}
+	failed := func(err error) bool {
+		log.Error(err, "Failed to bind the Project to the Superphenix API")
+		return setBound(metav1.ConditionFalse, apiclient.Reason(err), err.Error())
 	}
 
-	meta.SetStatusCondition(&proj.Status.Conditions, metav1.Condition{
-		Type:               operatorv1alpha1.ConditionTypeBound,
-		Status:             status,
-		Reason:             reason,
-		Message:            message,
-		ObservedGeneration: proj.Generation,
-	})
-	return nil
+	if r.API == nil {
+		return failed(apiclient.ErrNotConfigured)
+	}
+	api, err := r.API.Client(ctx)
+	if err != nil {
+		return failed(err)
+	}
+
+	orgaID, projectID := org.ID(), proj.ID()
+	if _, err := api.GetProject(ctx, orgaID, projectID); err == nil {
+		return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound, "Project is bound to Superphenix")
+	} else if !errors.Is(err, adminclient.ErrNotFound) {
+		return failed(err)
+	}
+
+	// The project does not exist in this organization, or was deleted through the API: create it.
+	_, err = api.CreateProject(ctx, orgaID, projectID, adminclient.CreateProjectRequest{Name: cmp.Or(proj.Spec.Name, proj.Name)})
+	switch {
+	case errors.Is(err, adminclient.ErrConflict):
+		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonIDConflict,
+			fmt.Sprintf("Project id %s is used by another Superphenix organization", projectID))
+	case errors.Is(err, adminclient.ErrNotFound):
+		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonOrganizationNotBound,
+			fmt.Sprintf("Organization %s does not exist in Superphenix", orgaID))
+	case err != nil:
+		return failed(err)
+	}
+
+	log.Info("Created the project in Superphenix", "organizationID", orgaID, "projectID", projectID)
+	return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated, "Project was created in Superphenix")
 }
 
 // reconcileGitOps ensures the project namespace, repository Secret and ArgoCD Application,
@@ -442,7 +492,7 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 	}
 
 	// Ensure Namespace exists
-	if err := r.ensureNamespace(ctx, namespaceName, org.Spec.OrganizationID, proj.Spec.ProjectID); err != nil {
+	if err := r.ensureNamespace(ctx, namespaceName, org.ID(), proj.ID()); err != nil {
 		return fail(operatorv1alpha1.ReasonNamespaceReconcileFailed, err)
 	}
 
@@ -481,7 +531,7 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 
 // gitopsApplicationKey locates the project's GitOps Application, which lives in the project namespace.
 func gitopsApplicationKey(proj *operatorv1alpha1.Project) types.NamespacedName {
-	projectSPXID := spxId.ToSPXID(proj.Spec.ProjectID)
+	projectSPXID := spxId.ToSPXID(proj.ID())
 	return types.NamespacedName{Name: "gitops-" + projectSPXID, Namespace: projectSPXID}
 }
 
@@ -494,7 +544,7 @@ func getValuesLocation(proj *operatorv1alpha1.Project) *operatorv1alpha1.Project
 }
 
 func repositorySecretName(proj *operatorv1alpha1.Project) string {
-	return repositorySecretPrefix + proj.Spec.ProjectID
+	return repositorySecretPrefix + proj.ID()
 }
 
 // repositorySecretKey locates the project's repository Secret. It always lives in the
@@ -686,11 +736,11 @@ func buildHelmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organ
 
 	values := helmValues{
 		Organization: organizationValues{
-			OrganizationID: org.Spec.OrganizationID,
+			OrganizationID: org.ID(),
 			Name:           cmp.Or(org.Spec.Name, org.Name),
 		},
 		Project: projectValues{
-			ProjectID:         proj.Spec.ProjectID,
+			ProjectID:         proj.ID(),
 			Name:              cmp.Or(proj.Spec.Name, proj.Name),
 			AvailabilityZones: azs,
 			GitOps:            gitopsValues{ValuesLocation: valuesLoc},

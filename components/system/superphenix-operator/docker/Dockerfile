@@ -11,6 +11,7 @@ COPY internal/superphenix-api/go.mod* internal/superphenix-api/go.sum* ./interna
 COPY internal/superphenix-controller/go.mod* internal/superphenix-controller/go.sum* ./internal/superphenix-controller/
 COPY pkg/chi-helper/go.mod* pkg/chi-helper/go.sum* ./pkg/chi-helper/
 COPY pkg/permify-wrapper/go.mod* pkg/permify-wrapper/go.sum* ./pkg/permify-wrapper/
+COPY pkg/superphenix-admin-client/go.mod* pkg/superphenix-admin-client/go.sum* ./pkg/superphenix-admin-client/
 COPY pkg/superphenix-id/go.mod* pkg/superphenix-id/go.sum* ./pkg/superphenix-id/
 COPY pkg/utils/go.mod* pkg/utils/go.sum* ./pkg/utils/
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -21,6 +22,7 @@ COPY api/operator ./api/operator
 COPY cmd/superphenix-operator ./cmd/superphenix-operator
 COPY internal/superphenix-operator ./internal/superphenix-operator
 COPY pkg/argocd ./pkg/argocd
+COPY pkg/superphenix-admin-client ./pkg/superphenix-admin-client
 COPY pkg/superphenix-id ./pkg/superphenix-id
 COPY pkg/utils ./pkg/utils
 

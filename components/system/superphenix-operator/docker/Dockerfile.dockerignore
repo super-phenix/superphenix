@@ -14,12 +14,14 @@
 !pkg/chi-helper/go.sum
 !pkg/permify-wrapper/go.mod
 !pkg/permify-wrapper/go.sum
+!pkg/superphenix-admin-client/go.mod
 
 # Sources
 !api/operator
 !cmd/superphenix-operator
 !internal/superphenix-operator
 !pkg/argocd
+!pkg/superphenix-admin-client
 !pkg/superphenix-id
 !pkg/utils
 

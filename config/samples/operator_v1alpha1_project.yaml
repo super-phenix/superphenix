@@ -7,6 +7,7 @@ metadata:
   name: project-sample
   namespace: spx
 spec:
+  # Optional: when empty, the operator generates an id and records it in status.projectID.
   projectID: 6ba7b810-9dad-41d1-80b4-00c04fd430c8
   name: proj-sample-override
   organizationRef:

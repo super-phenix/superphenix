@@ -46,6 +46,14 @@ The Superphenix Operator is the core component responsible for managing the life
 			<td><pre lang="json">
 {
   "allowInsecureClusterConnections": false,
+  "api": {
+    "adminSecret": {
+      "key": "admin-secret",
+      "name": "superphenix-api-admin"
+    },
+    "adminURL": "",
+    "resyncPeriod": "10m"
+  },
   "argocd": {
     "chart": {
       "url": "",
@@ -106,6 +114,58 @@ false
 			<td>Allow cluster connection Secrets to set `insecure: "true"`, which disables TLS verification of the remote cluster API server (`--allow-insecure-cluster-connections`). When false, such Secrets are rejected and the cluster is reported with an InvalidSecret condition: provide `caData` instead. Not recommended.</td>
 		</tr>
 		<tr>
+			<td>config.api</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "adminSecret": {
+    "key": "admin-secret",
+    "name": "superphenix-api-admin"
+  },
+  "adminURL": "",
+  "resyncPeriod": "10m"
+}
+</pre>
+</td>
+			<td>Superphenix API, through which the operator creates the organizations and projects declared by the Organization and Project resources. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminSecret.key</td>
+			<td>string</td>
+			<td><pre lang="json">
+"admin-secret"
+</pre>
+</td>
+			<td>Key of the admin secret in the Secret.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminSecret.name</td>
+			<td>string</td>
+			<td><pre lang="json">
+"superphenix-api-admin"
+</pre>
+</td>
+			<td>Secret, in the operator namespace, holding the API admin secret. The superphenix-api chart generates it.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminURL</td>
+			<td>string</td>
+			<td><pre lang="json">
+""
+</pre>
+</td>
+			<td>Root URL of the API admin server. Defaults to http://superphenix-api.<operator namespace>.svc:7000.</td>
+		</tr>
+		<tr>
+			<td>config.api.resyncPeriod</td>
+			<td>string</td>
+			<td><pre lang="json">
+"10m"
+</pre>
+</td>
+			<td>How often bound Organizations and Projects are checked again, to create them again if they were deleted through the API.</td>
+		</tr>
+		<tr>
 			<td>config.argocd.chart</td>
 			<td>object</td>
 			<td><pre lang="json">
@@ -147,13 +207,29 @@ false
 			<td>Arbitrary Helm values merged under the "argocd" ConfigMap key.</td>
 		</tr>
 		<tr>
+			<td>config.database</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "autoConnect": false,
+  "host": "",
+  "name": "",
+  "password": "",
+  "port": "",
+  "user": ""
+}
+</pre>
+</td>
+			<td>Superphenix Database, used by the toolbox only (see `toolbox.injectDatabaseCredentials`).</td>
+		</tr>
+		<tr>
 			<td>config.database.autoConnect</td>
 			<td>bool</td>
 			<td><pre lang="json">
 false
 </pre>
 </td>
-			<td>Automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret.</td>
+			<td>Use the default deployed PostgreSQL, through the 'postgres' secret.</td>
 		</tr>
 		<tr>
 			<td>config.database.host</td>
@@ -590,6 +666,11 @@ false
     "annotations": {},
     "enabled": false,
     "rules": {
+      "apiUnreachable": {
+        "enabled": true,
+        "for": "10m",
+        "severity": "critical"
+      },
       "argocdSyncLag": {
         "enabled": true,
         "for": "15m",
@@ -602,11 +683,6 @@ false
         "severity": "warning"
       },
       "clusterUnreachable": {
-        "enabled": true,
-        "for": "10m",
-        "severity": "critical"
-      },
-      "databaseDisconnected": {
         "enabled": true,
         "for": "10m",
         "severity": "critical"
@@ -660,6 +736,11 @@ false
   "annotations": {},
   "enabled": false,
   "rules": {
+    "apiUnreachable": {
+      "enabled": true,
+      "for": "10m",
+      "severity": "critical"
+    },
     "argocdSyncLag": {
       "enabled": true,
       "for": "15m",
@@ -672,11 +753,6 @@ false
       "severity": "warning"
     },
     "clusterUnreachable": {
-      "enabled": true,
-      "for": "10m",
-      "severity": "critical"
-    },
-    "databaseDisconnected": {
       "enabled": true,
       "for": "10m",
       "severity": "critical"
@@ -734,6 +810,11 @@ false
 			<td>object</td>
 			<td><pre lang="json">
 {
+  "apiUnreachable": {
+    "enabled": true,
+    "for": "10m",
+    "severity": "critical"
+  },
   "argocdSyncLag": {
     "enabled": true,
     "for": "15m",
@@ -750,11 +831,6 @@ false
     "for": "10m",
     "severity": "critical"
   },
-  "databaseDisconnected": {
-    "enabled": true,
-    "for": "10m",
-    "severity": "critical"
-  },
   "reconcileErrors": {
     "enabled": true,
     "for": "30m",
@@ -764,6 +840,19 @@ false
 </pre>
 </td>
 			<td>Built-in alerts. Each can be disabled or tuned individually.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.apiUnreachable</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "10m",
+  "severity": "critical"
+}
+</pre>
+</td>
+			<td>The operator cannot use the admin server of the Superphenix API (unreachable or wrong admin secret), so Organizations and Projects are not bound.</td>
 		</tr>
 		<tr>
 			<td>metrics.prometheusRule.rules.argocdSyncLag</td>
@@ -804,19 +893,6 @@ false
 </pre>
 </td>
 			<td>The operator cannot reach the API server of a cluster.</td>
-		</tr>
-		<tr>
-			<td>metrics.prometheusRule.rules.databaseDisconnected</td>
-			<td>object</td>
-			<td><pre lang="json">
-{
-  "enabled": true,
-  "for": "10m",
-  "severity": "critical"
-}
-</pre>
-</td>
-			<td>The operator is disconnected from its database (only exported when a database is configured).</td>
 		</tr>
 		<tr>
 			<td>metrics.prometheusRule.rules.reconcileErrors</td>

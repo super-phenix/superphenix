@@ -45,16 +45,16 @@ spec:
             description: The Superphenix operator has not been able to reach the API server of cluster {{ "{{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.cluster }}" }} for more than {{ .for }}.
         {{- end }}
         {{- end }}
-        {{- with $rules.databaseDisconnected }}
+        {{- with $rules.apiUnreachable }}
         {{- if .enabled }}
-        - alert: SuperphenixDatabaseDisconnected
-          expr: superphenix_operator_database_connected{ {{- $sel -}} } == 0
+        - alert: SuperphenixAPIUnreachable
+          expr: superphenix_operator_api_reachable{ {{- $sel -}} } == 0
           for: {{ .for }}
           labels:
             severity: {{ .severity }}
           annotations:
-            summary: The Superphenix operator is disconnected from its database.
-            description: The Superphenix operator pod {{ "{{ $labels.pod }}" }} has been disconnected from the Superphenix database for more than {{ .for }}.
+            summary: The Superphenix operator cannot use the Superphenix API.
+            description: The Superphenix operator pod {{ "{{ $labels.pod }}" }} has not been able to use the admin server of the Superphenix API for more than {{ .for }}, so Organizations and Projects are not bound.
         {{- end }}
         {{- end }}
         {{- with $rules.argocdSyncLag }}

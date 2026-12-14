@@ -20,6 +20,14 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+    # Admin HTTP: only the allowed callers, e.g. the Superphenix operator (empty allows any caller).
+    - ports:
+        - port: {{ .Values.containerPorts.adminHttp }}
+          protocol: TCP
+      {{- with .Values.networkPolicy.adminFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     # Prometheus metrics.
     - ports:
         - port: {{ .Values.containerPorts.metrics }}

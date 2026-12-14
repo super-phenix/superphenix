@@ -11,6 +11,7 @@ import (
 	"time"
 
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"github.com/google/uuid"
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 	"gopkg.in/yaml.v3"
@@ -29,14 +30,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/db"
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/db/dbtest"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient/apiclienttest"
 	"github.com/super-phenix/superphenix/pkg/argocd"
+	adminclient "github.com/super-phenix/superphenix/pkg/superphenix-admin-client"
 )
 
 const (
-	testProjectID     = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
-	msgDBNotConnected = "Superphenix Database connection not initialized"
+	testProjectID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+	testOrgaID    = "6ba7b811-9dad-41d1-80b4-00c04fd430c8"
 )
 
 func newTestReconciler(t *testing.T, objects ...client.Object) *Reconciler {
@@ -603,8 +604,16 @@ func TestReconcileOrganization(t *testing.T) {
 	t.Run("not bound", func(t *testing.T) {
 		expectNotBound(t, newTestReconciler(t, project, org.DeepCopy()), "OrganizationNotBound")
 	})
+	t.Run("bound without id", func(t *testing.T) {
+		boundOrg := org.DeepCopy()
+		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
+			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
+		})
+		expectNotBound(t, newTestReconciler(t, project, boundOrg), operatorv1alpha1.ReasonOrganizationNotBound)
+	})
 	t.Run("bound", func(t *testing.T) {
 		boundOrg := org.DeepCopy()
+		boundOrg.Status.OrganizationID = testOrgaID
 		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
 			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
 		})
@@ -868,73 +877,122 @@ func assertValuesSourceHasNoPath(t *testing.T, rendered string) {
 	}
 }
 
-func TestReconcileDatabaseBinding(t *testing.T) {
-	storeErr := errors.New("db down")
+// boundOrganization returns an Organization bound to testOrgaID, in the namespace of newTestProject.
+func boundOrganization() *operatorv1alpha1.Organization {
+	return &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: "spx"},
+		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: testOrgaID},
+		Status: operatorv1alpha1.OrganizationStatus{
+			OrganizationID: testOrgaID,
+			Conditions: []metav1.Condition{{
+				Type:               operatorv1alpha1.ConditionTypeBound,
+				Status:             metav1.ConditionTrue,
+				Reason:             operatorv1alpha1.ReasonBoundFound,
+				Message:            "bound",
+				LastTransitionTime: metav1.Now(),
+			}},
+		},
+	}
+}
+
+// newTestAPI returns a fake API knowing the organization of boundOrganization.
+func newTestAPI() *apiclienttest.Fake {
+	api := &apiclienttest.Fake{}
+	api.AddOrganization(adminclient.Organization{ID: testOrgaID, Name: "org"})
+	return api
+}
+
+func TestReconcileAPIBinding(t *testing.T) {
 	tests := []struct {
 		name        string
-		store       func() db.Store
+		api         func() *apiclienttest.Fake
+		nilAPI      bool
 		wantStatus  metav1.ConditionStatus
 		wantReason  string
 		wantMessage string
-		wantErr     error
+		wantCreated bool
 	}{
 		{
 			name: "found",
-			store: func() db.Store {
-				f := dbtest.NewConnected()
-				f.AddProject(testProjectID)
+			api: func() *apiclienttest.Fake {
+				f := newTestAPI()
+				f.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID, Name: "remote"})
 				return f
 			},
 			wantStatus:  metav1.ConditionTrue,
 			wantReason:  operatorv1alpha1.ReasonBoundFound,
-			wantMessage: "Project is bound to the Superphenix Database",
+			wantMessage: "Project is bound to Superphenix",
 		},
 		{
-			name:        "not found",
-			store:       func() db.Store { return dbtest.NewConnected() },
-			wantStatus:  metav1.ConditionFalse,
-			wantReason:  operatorv1alpha1.ReasonBoundFailed,
-			wantMessage: "Project not found in Superphenix Database",
+			name:        "created",
+			api:         newTestAPI,
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  operatorv1alpha1.ReasonBoundCreated,
+			wantMessage: "Project was created in Superphenix",
+			wantCreated: true,
 		},
 		{
-			name:        "not connected",
-			store:       func() db.Store { return &dbtest.Fake{} },
-			wantStatus:  metav1.ConditionFalse,
-			wantReason:  operatorv1alpha1.ReasonBoundFailed,
-			wantMessage: msgDBNotConnected,
-		},
-		{
-			name:        "nil store",
-			store:       func() db.Store { return nil },
-			wantStatus:  metav1.ConditionFalse,
-			wantReason:  operatorv1alpha1.ReasonBoundFailed,
-			wantMessage: msgDBNotConnected,
-		},
-		{
-			name: "store error",
-			store: func() db.Store {
-				f := dbtest.NewConnected()
-				f.SetError(storeErr)
+			name: "id used by another organization",
+			api: func() *apiclienttest.Fake {
+				f := newTestAPI()
+				f.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: "another"})
 				return f
 			},
-			wantErr: storeErr,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonIDConflict,
+			wantMessage: "Project id " + testProjectID + " is used by another Superphenix organization",
+		},
+		{
+			name:        "organization missing in Superphenix",
+			api:         func() *apiclienttest.Fake { return &apiclienttest.Fake{} },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonOrganizationNotBound,
+			wantMessage: "Organization " + testOrgaID + " does not exist in Superphenix",
+		},
+		{
+			name: "not configured",
+			api: func() *apiclienttest.Fake {
+				f := newTestAPI()
+				f.SetConfigured(false)
+				return f
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonAPIUnavailable,
+			wantMessage: "superphenix API admin access is not configured",
+		},
+		{
+			name:        "nil API",
+			nilAPI:      true,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonAPIUnavailable,
+			wantMessage: "superphenix API admin access is not configured",
+		},
+		{
+			name: "API error",
+			api: func() *apiclienttest.Fake {
+				f := newTestAPI()
+				f.SetError(&adminclient.Error{Method: "GET", Path: "/p", StatusCode: 500})
+				return f
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonAPIError,
+			wantMessage: "superphenix admin API: GET /p: 500 Internal Server Error",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newTestReconciler(t)
-			r.DB = tt.store()
-			proj := newTestProject()
-
-			err := r.reconcileDatabaseBinding(context.Background(), proj)
-			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("err = %v, want %v", err, tt.wantErr)
-				}
-				return
+			var api *apiclienttest.Fake
+			if !tt.nilAPI {
+				api = tt.api()
+				r.API = api
 			}
-			if err != nil {
-				t.Fatal(err)
+			proj := newTestProject()
+			proj.Spec.Name = "web"
+
+			bound := r.reconcileAPIBinding(context.Background(), proj, boundOrganization())
+			if bound != (tt.wantStatus == metav1.ConditionTrue) {
+				t.Errorf("bound = %t, want %s", bound, tt.wantStatus)
 			}
 			cond := meta.FindStatusCondition(proj.Status.Conditions, operatorv1alpha1.ConditionTypeBound)
 			if cond == nil {
@@ -943,25 +1001,30 @@ func TestReconcileDatabaseBinding(t *testing.T) {
 			if cond.Status != tt.wantStatus || cond.Reason != tt.wantReason || cond.Message != tt.wantMessage {
 				t.Errorf("Bound = %s/%s/%q, want %s/%s/%q", cond.Status, cond.Reason, cond.Message, tt.wantStatus, tt.wantReason, tt.wantMessage)
 			}
+			if api == nil {
+				return
+			}
+			if created := len(api.Created) > 0; created != tt.wantCreated {
+				t.Errorf("created = %t, want %t", created, tt.wantCreated)
+			}
+			if tt.wantCreated {
+				remote, _ := api.Project(testProjectID)
+				if remote != (adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID, Name: "web"}) {
+					t.Errorf("created project = %+v", remote)
+				}
+			}
 		})
 	}
 }
 
-func TestReconcileRequeuesWhileDatabaseNotConnected(t *testing.T) {
-	org := &operatorv1alpha1.Organization{
-		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: "spx"},
-		Status: operatorv1alpha1.OrganizationStatus{Conditions: []metav1.Condition{{
-			Type:               operatorv1alpha1.ConditionTypeBound,
-			Status:             metav1.ConditionTrue,
-			Reason:             operatorv1alpha1.ReasonBoundFound,
-			Message:            "bound",
-			LastTransitionTime: metav1.Now(),
-		}}},
-	}
+func TestReconcileRequeuesWhileAPINotConfigured(t *testing.T) {
+	org := boundOrganization()
 	project := newTestProject()
 	project.Spec.OrganizationRef.Name = org.Name
 	r := newTestReconciler(t, org, project)
-	r.DB = &dbtest.Fake{}
+	api := newTestAPI()
+	api.SetConfigured(false)
+	r.API = api
 
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(project)})
 	if err != nil {
@@ -971,11 +1034,123 @@ func TestReconcileRequeuesWhileDatabaseNotConnected(t *testing.T) {
 		t.Fatalf("RequeueAfter = %v, want 30s", res.RequeueAfter)
 	}
 	cond := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeBound)
-	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Message != msgDBNotConnected {
-		t.Fatalf("Bound condition = %+v, want False with the not-initialized message", cond)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != operatorv1alpha1.ReasonAPIUnavailable {
+		t.Fatalf("Bound condition = %+v, want False/%s", cond, operatorv1alpha1.ReasonAPIUnavailable)
 	}
 	gitOps := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeGitOpsReady)
 	if gitOps == nil || gitOps.Reason != operatorv1alpha1.ReasonGitOpsProjectNotBound {
 		t.Fatalf("GitOpsReady condition = %+v, want reason %s", gitOps, operatorv1alpha1.ReasonGitOpsProjectNotBound)
+	}
+}
+
+func TestReconcileGeneratesProjectIDAndUsesIt(t *testing.T) {
+	ctx := context.Background()
+	org := boundOrganization()
+	org.Spec.OrganizationID = ""
+	project := newTestProject()
+	project.Spec.ProjectID = ""
+	project.Spec.OrganizationRef.Name = org.Name
+	r := newTestReconciler(t, org, project)
+	api := newTestAPI()
+	r.API = api
+	key := client.ObjectKeyFromObject(project)
+
+	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != 10*time.Minute {
+		t.Fatalf("RequeueAfter = %v, want the resync period", res.RequeueAfter)
+	}
+
+	stored := &operatorv1alpha1.Project{}
+	if err := r.Get(ctx, key, stored); err != nil {
+		t.Fatal(err)
+	}
+	id := stored.Status.ProjectID
+	if _, err := uuid.Parse(id); err != nil {
+		t.Fatalf("status.projectID = %q, want a generated uuid", id)
+	}
+	if stored.Annotations[operatorv1alpha1.RestoreStatusAnnotation] != "true" {
+		t.Errorf("annotations = %v, want %s", stored.Annotations, operatorv1alpha1.RestoreStatusAnnotation)
+	}
+	if len(api.Created) != 1 || api.Created[0] != id {
+		t.Fatalf("created = %v, want [%s]", api.Created, id)
+	}
+	if cond := meta.FindStatusCondition(stored.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady); cond == nil || cond.Status != metav1.ConditionTrue {
+		t.Fatalf("GitOpsReady = %+v, want True", cond)
+	}
+
+	// The GitOps resources are named after the generated id and the organization status id.
+	spxID := spxId.ToSPXID(id)
+	app := &argov1alpha1.Application{}
+	if err := r.Get(ctx, types.NamespacedName{Name: "gitops-" + spxID, Namespace: spxID}, app); err != nil {
+		t.Fatalf("GitOps Application not found: %v", err)
+	}
+	ns := &corev1.Namespace{}
+	if err := r.Get(ctx, types.NamespacedName{Name: spxID}, ns); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ns.Labels[spxId.SpxLabelOrganizationID], spxId.ToSPXID(testOrgaID); got != want {
+		t.Errorf("namespace organization label = %q, want %q", got, want)
+	}
+
+	const step = "reconciling again keeps the id"
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(step, err)
+	}
+	if err := r.Get(ctx, key, stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status.ProjectID != id || len(api.Created) != 1 {
+		t.Fatalf("%s: status.projectID = %q, created = %v", step, stored.Status.ProjectID, api.Created)
+	}
+}
+
+func TestReconcileCreatesAgainAProjectDeletedThroughTheAPI(t *testing.T) {
+	ctx := context.Background()
+	org := boundOrganization()
+	project := newTestProject()
+	project.Spec.OrganizationRef.Name = org.Name
+	r := newTestReconciler(t, org, project)
+	api := newTestAPI()
+	api.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID})
+	r.API = api
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(project)}
+
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.Created) != 0 {
+		t.Fatalf("created = %v, want none for an existing project", api.Created)
+	}
+
+	api.DeleteProject(testProjectID)
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := api.Project(testProjectID); !ok {
+		t.Fatal("project was not created again")
+	}
+	if cond := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeBound); cond == nil || cond.Reason != operatorv1alpha1.ReasonBoundCreated {
+		t.Fatalf("Bound = %+v, want %s", cond, operatorv1alpha1.ReasonBoundCreated)
+	}
+}
+
+func TestProjectDeletionWithoutIDOnlyRemovesTheFinalizer(t *testing.T) {
+	ctx := context.Background()
+	project := newTestProject()
+	project.Spec.ProjectID = ""
+	project.Finalizers = []string{FinalizerName}
+	deletionTimestamp := metav1.NewTime(time.Now())
+	project.DeletionTimestamp = &deletionTimestamp
+	r := newTestReconciler(t, project)
+
+	stop, result, err := r.reconcileFinalizers(ctx, project)
+	if err != nil || !stop || result.RequeueAfter != 0 {
+		t.Fatalf("reconcileFinalizers() = %t, %+v, %v; want deletion to complete", stop, result, err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(project), &operatorv1alpha1.Project{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("Get after the finalizer removal = %v, want NotFound", err)
 	}
 }

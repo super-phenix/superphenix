@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authorization"
 	httpModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/user"
 	groupsvc "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/group"
@@ -221,30 +223,13 @@ func (e *Service) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	orga := model.Organization{
-		Name:    body.Name,
-		OwnerId: userUuid,
+	orga, err := Initialize(r.Context(), InitParams{Name: body.Name, OwnerID: userUuid})
+	if orga.ID != uuid.Nil {
+		audit.SetOrganization(r.Context(), orga.ID)
+		audit.SetResource(r.Context(), orga.ID.String())
 	}
-	orga, err = organization.Save(orga)
 	if err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Any("body", body).Msg("Failed save organization")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-
-	audit.SetOrganization(r.Context(), orga.ID)
-	audit.SetResource(r.Context(), orga.ID.String())
-
-	// Organization initialization in Permify
-	if err := InitOrganization(r.Context(), orga, userUuid); err != nil {
-		log.Error().Err(err).Msg("Failed to init organization")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-
-	// Init default project (DB and Permify)
-	if _, err = project.InitializeProject(r.Context(), userUuid, orga.ID, "default"); err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Any("body", body).Msg("Failed init default project for organization")
+		log.Error().Err(err).Str("orgaId", orgaId).Any("body", body).Msg("Failed to create organization")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
@@ -255,6 +240,86 @@ func (e *Service) Create(w http.ResponseWriter, r *http.Request) {
 		log.Error().Err(err).Msg("Error marshalling response")
 	}
 	_, _ = w.Write(marshal)
+}
+
+// InitParams describes the organization to create with Initialize.
+type InitParams struct {
+	// ID is the id of the organization. When nil, the database generates it.
+	ID      uuid.UUID
+	Name    string
+	OwnerID uuid.UUID
+}
+
+// Errors returned by Initialize.
+var (
+	// ErrOrganizationExists is returned when an organization with the requested id exists.
+	ErrOrganizationExists = errors.New("organization already exists")
+	// ErrOwnerNotFound is returned when the owner is not a known user.
+	ErrOwnerNotFound = errors.New("owner not found")
+)
+
+// Initialize creates an organization with its permissions, default groups and default project.
+//
+// With an id, a deleted organization with this id is restored and initialized again, and the
+// owner must be a known user. The returned organization holds its id as soon as it is saved, even
+// when a later step fails.
+func Initialize(ctx context.Context, p InitParams) (model.Organization, error) {
+	orga := model.Organization{
+		Model:   model.Model{ID: p.ID},
+		Name:    p.Name,
+		OwnerId: p.OwnerID,
+	}
+
+	var err error
+	if p.ID == uuid.Nil {
+		orga, err = organization.Save(orga)
+	} else {
+		ctx = context.WithoutCancel(ctx)
+		orga, err = createWithID(ctx, orga)
+	}
+	if err != nil {
+		return orga, err
+	}
+
+	// Organization initialization in Permify
+	if err := InitOrganization(ctx, orga, p.OwnerID); err != nil {
+		return orga, fmt.Errorf("failed to init organization: %w", err)
+	}
+
+	// Init default project (DB and Permify)
+	if _, err := project.InitializeProject(ctx, p.OwnerID, orga.ID, "default"); err != nil {
+		return orga, fmt.Errorf("failed to init default project for organization: %w", err)
+	}
+	return orga, nil
+}
+
+// createWithID saves a new organization with the id set by the caller, or restores the deleted
+// organization holding this id.
+func createWithID(ctx context.Context, orga model.Organization) (model.Organization, error) {
+	ownerExists, err := user.ExistsById(ctx, orga.OwnerId)
+	if err != nil {
+		return model.Organization{}, err
+	}
+	if !ownerExists {
+		return model.Organization{}, ErrOwnerNotFound
+	}
+
+	existing, err := organization.FindByIdIncludingDeleted(ctx, orga.ID)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		orga, err = organization.Create(ctx, orga)
+	case err != nil:
+		return model.Organization{}, err
+	case existing.DeletedAt.Valid:
+		orga, err = organization.Restore(ctx, orga)
+	default:
+		return model.Organization{}, ErrOrganizationExists
+	}
+	if db.IsUniqueViolation(err) {
+		// Created concurrently.
+		return model.Organization{}, ErrOrganizationExists
+	}
+	return orga, err
 }
 
 // InitOrganization initialize an organization in Permify

@@ -4,6 +4,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/router"
 	adminBilling "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/admin/billing"
+	adminOrganization "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/admin/organization"
 	adminPermission "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/admin/permission"
 	adminQuota "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/admin/quota"
 	apiToken "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/auth/apitoken"
@@ -77,9 +78,10 @@ type Providers struct {
 	Argo          RegisterFunc
 
 	// admin
-	AdminPermission RegisterFunc
-	AdminBilling    RegisterFunc
-	AdminQuota      RegisterFunc
+	AdminPermission   RegisterFunc
+	AdminBilling      RegisterFunc
+	AdminQuota        RegisterFunc
+	AdminOrganization RegisterFunc
 
 	// health
 	Health RegisterFunc
@@ -122,9 +124,10 @@ func DefaultProviders() Providers {
 		Quota:         quotaService.ProvideService,
 		Argo:          argoApp.ProvideService,
 
-		AdminPermission: adminPermission.ProvideService,
-		AdminBilling:    adminBilling.ProvideService,
-		AdminQuota:      adminQuota.ProvideService,
+		AdminPermission:   adminPermission.ProvideService,
+		AdminBilling:      adminBilling.ProvideService,
+		AdminQuota:        adminQuota.ProvideService,
+		AdminOrganization: adminOrganization.ProvideService,
 
 		Health: health.ProvideService,
 	}
@@ -151,7 +154,7 @@ func (p Providers) registerPublic(cfg *config.Config, reg *router.Registry) {
 // field is skipped, so a caller can drop a service by zeroing its slot.
 func (p Providers) registerAdmin(cfg *config.Config, reg *router.Registry) {
 	for _, register := range append([]RegisterFunc{
-		p.AdminPermission, p.AdminBilling, p.AdminQuota,
+		p.AdminPermission, p.AdminBilling, p.AdminQuota, p.AdminOrganization,
 	}, p.ExtraAdmin...) {
 		if register == nil {
 			log.Debug().Msg("server: skipping nil admin provider")

@@ -7,5 +7,9 @@ metadata:
   name: organization-sample
   namespace: spx
 spec:
+  # Optional: when empty, the operator generates an id and records it in status.organizationID.
   organizationID: 550e8400-e29b-41d4-a716-446655440000
+  # Initial name in Superphenix when the operator creates the organization; also used in the GitOps resources.
   name: org-sample-override
+  # Required to create the organization when it does not exist yet: an email or a user id.
+  owner: admin@example.com
