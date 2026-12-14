@@ -177,9 +177,11 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: resourceName, Namespace: "default"}, argoCDApp)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(argoCDApp.GetName()).To(Equal(resourceName))
-			Expect(argoCDApp.GetOwnerReferences()).To(HaveLen(1))
-			Expect(argoCDApp.GetOwnerReferences()[0].Name).To(Equal(resourceName))
-			Expect(argoCDApp.GetFinalizers()).NotTo(ContainElement("resources-finalizer.argocd.argoproj.io"))
+			// Tied to the Cluster by label only, so the garbage collector never deletes it.
+			Expect(argoCDApp.GetOwnerReferences()).To(BeEmpty())
+			Expect(argoCDApp.GetLabels()).To(HaveKeyWithValue(version.ClusterLabel, resourceName))
+			// Always set: deleting the root Application deletes the child Applications.
+			Expect(argoCDApp.GetFinalizers()).To(ContainElement("resources-finalizer.argocd.argoproj.io"))
 
 			spec, found, err := unstructured.NestedMap(argoCDApp.Object, "spec")
 			Expect(err).NotTo(HaveOccurred())
@@ -982,6 +984,8 @@ var _ = Describe("Cluster Controller", func() {
 			var config map[string]any
 			Expect(json.Unmarshal(argoCDSecret.Data["config"], &config)).To(Succeed())
 			Expect(config["bearerToken"]).To(Equal("initial-token"))
+			// Kept until the Cluster deletion is done with it, even under foreground deletion.
+			Expect(argoCDSecret.Finalizers).To(ContainElement(FinalizerName))
 
 			// Update the secret
 			triggerSecret.Data["bearerToken"] = []byte("updated-token")
@@ -1156,6 +1160,7 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(found).To(BeTrue())
 			automated, automatedFound, _ := unstructured.NestedMap(syncPolicy, "automated")
 			Expect(automatedFound).To(BeTrue())
+			// Disabled in the same write as the spec, on top of the AppProject's sync window.
 			Expect(automated["enabled"]).To(BeEquivalentTo(false))
 
 			retry, found, _ := unstructured.NestedMap(syncPolicy, "retry")
@@ -1246,12 +1251,18 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(found).To(BeTrue())
 			Expect(forceManual).To(BeTrue())
 
+			// The root Application keeps syncing automatically, but only prunes on manual syncs.
+			automated, found, _ := unstructured.NestedMap(app.Object, "spec", "syncPolicy", "automated")
+			Expect(found).To(BeTrue())
+			Expect(automated["enabled"]).To(BeEquivalentTo(true))
+			Expect(automated["prune"]).To(BeEquivalentTo(false))
+
 			isLocal, found, _ := unstructured.NestedBool(app.Object, "spec", "source", "helm", "valuesObject", "cluster", "local")
 			Expect(found).To(BeTrue())
 			Expect(isLocal).To(BeTrue())
 		})
 
-		It("should set cleanupOnDeletion to true in Helm values and add finalizer when CleanupOnDeletion is true", func() {
+		It("should pass cleanupOnDeletion to the Helm values and always set the ArgoCD finalizer on the root Application", func() {
 			clusterName := "cleanup-cluster"
 			clusterNamespace := "default"
 			clusterNamespacedName := types.NamespacedName{
@@ -1307,7 +1318,7 @@ var _ = Describe("Cluster Controller", func() {
 			})
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: "default"}, app)).To(Succeed())
 
-			// Verify finalizer
+			// The root Application only deploys the child Applications: it always cascades to them.
 			Expect(app.GetFinalizers()).To(ContainElement("resources-finalizer.argocd.argoproj.io"))
 
 			// Verify Helm values
@@ -1326,7 +1337,7 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: "default"}, app)).To(Succeed())
-			Expect(app.GetFinalizers()).NotTo(ContainElement("resources-finalizer.argocd.argoproj.io"))
+			Expect(app.GetFinalizers()).To(ContainElement("resources-finalizer.argocd.argoproj.io"))
 			cleanupOnDeletion, found, _ = unstructured.NestedBool(app.Object, "spec", "source", "helm", "valuesObject", "cleanupOnDeletion")
 			Expect(found).To(BeTrue())
 			Expect(cleanupOnDeletion).To(BeFalse())

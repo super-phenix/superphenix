@@ -7,20 +7,17 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
 // Watcher handles dynamic watching of ArgoCD Applications.
 type Watcher struct {
-	client.Client
-	Scheme     *runtime.Scheme
 	RestMapper meta.RESTMapper
 	Controller controller.Controller
 	Cache      cache.Cache
@@ -29,21 +26,19 @@ type Watcher struct {
 }
 
 // NewWatcher creates a new ArgoCD watcher.
-func NewWatcher(
-	c client.Client, scheme *runtime.Scheme, mapper meta.RESTMapper, ctrl controller.Controller, informers cache.Cache,
-) *Watcher {
+func NewWatcher(mapper meta.RESTMapper, ctrl controller.Controller, informers cache.Cache) *Watcher {
 	return &Watcher{
-		Client:     c,
-		Scheme:     scheme,
 		RestMapper: mapper,
 		Controller: ctrl,
 		Cache:      informers,
 	}
 }
 
-// EnsureWatch checks if the ArgoCD CRDs are available and registers a watch for Applications.
-// owner is the object type that owns the Applications (e.g., &operatorv1alpha1.Cluster{} or &corev1.ConfigMap{}).
-func (w *Watcher) EnsureWatch(ctx context.Context, owner client.Object) {
+// EnsureWatch checks if the ArgoCD CRDs are available and registers a watch for Applications,
+// whose events h maps to reconcile requests.
+func (w *Watcher) EnsureWatch(
+	ctx context.Context, h handler.TypedEventHandler[*metav1.PartialObjectMetadata, reconcile.Request],
+) {
 	if w == nil || w.Controller == nil || w.Cache == nil || w.watchStarted.Load() {
 		return
 	}
@@ -55,9 +50,7 @@ func (w *Watcher) EnsureWatch(ctx context.Context, owner client.Object) {
 	}
 
 	err := w.Controller.Watch(
-		source.Kind(w.Cache, ApplicationMetadata(), handler.TypedEnqueueRequestForOwner[*metav1.PartialObjectMetadata](
-			w.Scheme, w.RestMapper, owner,
-		)),
+		source.Kind(w.Cache, ApplicationMetadata(), h),
 	)
 	if err != nil {
 		log.Error(err, "Failed to start ArgoCD Application watch")
@@ -68,8 +61,8 @@ func (w *Watcher) EnsureWatch(ctx context.Context, owner client.Object) {
 	log.Info("Successfully started ArgoCD Application watch")
 }
 
-// ApplicationMetadata returns an empty metadata-only ArgoCD Application. Owner-based
-// watches only need metadata, so the informer does not store spec or status.
+// ApplicationMetadata returns an empty metadata-only ArgoCD Application. Watches only need
+// metadata, so the informer does not store spec or status.
 func ApplicationMetadata() *metav1.PartialObjectMetadata {
 	app := &metav1.PartialObjectMetadata{}
 	app.SetGroupVersionKind(ApplicationGVK)

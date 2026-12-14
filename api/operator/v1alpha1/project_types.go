@@ -45,7 +45,7 @@ const (
 	ReasonHelmValuesFailed = "HelmValuesFailed"
 	// ReasonApplicationReconcileFailed (shared with Cluster) is used when the ArgoCD Application reconciliation fails.
 
-	// ConditionTypeDeleting represents the progress of the project deletion. Only set while the project is being deleted.
+	// ConditionTypeDeleting represents the progress of the deletion of a Project or a Cluster. Only set while the resource is being deleted.
 	ConditionTypeDeleting = "Deleting"
 
 	// ReasonWaitingForApplication is used while waiting for ArgoCD to delete the GitOps Application and its resources.

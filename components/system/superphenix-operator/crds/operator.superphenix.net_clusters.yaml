@@ -129,22 +129,30 @@ spec:
                   cleanupOnDeletion:
                     default: false
                     description: |-
-                      CleanupOnDeletion allows the cleanup of the cluster when it gets deleted.
-                      When set to true, deleting the cluster resource will automatically propagate the deletion
-                      to the target, with every application getting cascade deleted. This option is dangerous
-                      and should usually be set to true only before a deletion is planned to avoid any accident.
+                      CleanupOnDeletion makes the deletion of the cluster also delete what Superphenix deployed on it.
+                      Deleting a Cluster always removes its ArgoCD Applications, AppProject and cluster Secret.
+                      When false, what is running on the cluster is left in place, except for the applications that
+                      opted in individually with "apps.<name>.automation.cleanupOnDeletion" in systemConfiguration.
+                      When true, the ArgoCD resources finalizer is set on all the cluster's child Applications
+                      (through the system chart's "cleanupOnDeletion" value) and on its talos-manager Application, so
+                      their deletion is cascaded to the cluster. Child Applications no longer rendered by the chart
+                      follow this field only. This option is dangerous and should usually be set to true only before
+                      a deletion is planned to avoid any accident.
                     type: boolean
                   manual:
                     default: false
                     description: |-
                       Manual allows to disable the autosync of all applications on this cluster.
-                      When set to true, "forceManual" is passed to the Superphenix system chart.
+                      When set to true, "forceManual" is passed to the Superphenix system chart. The root Application,
+                      which only deploys the child Applications, keeps syncing automatically but only prunes the child
+                      Applications removed from the chart on a manual sync.
                     type: boolean
                   pause:
                     default: false
                     description: |-
                       Pause allows to temporarily pause the synchronization of the Superphenix stack on this cluster.
                       When set to true, an ArgoCD sync window is added to the cluster's project to prevent any automated or manual sync.
+                      The deletion of a paused cluster waits until it is unpaused, so ArgoCD can first apply cleanupOnDeletion.
                     type: boolean
                 type: object
               region:
@@ -354,6 +362,8 @@ spec:
                 - Error
                 - Paused
                 - Unknown
+                - Deleting
+                - DeletionBlocked
                 type: string
               pxeSetupDone:
                 description: |-

@@ -118,8 +118,10 @@ func main() {
 	flag.StringVar(&valuesConfigMapName, "values-configmap-name", "superphenix-mgmt-values",
 		"The name of the general management ConfigMap holding Helm values for each component under "+
 			"dedicated sub-keys")
-	flag.StringVar(&clustersConfigMapName, "clusters-configmap-name", "superphenix-clusters-config",
-		"The name of the ConfigMap where all clusters will append their configuration")
+	// Deprecated: the clusters ConfigMap is no longer written, only deleted at startup (see
+	// cluster.LegacyClustersConfigMapName). The flag can be removed in a future version.
+	flag.StringVar(&clustersConfigMapName, "clusters-configmap-name", cluster.LegacyClustersConfigMapName,
+		"Deprecated: the name of the legacy clusters ConfigMap, deleted when the operator starts")
 	flag.StringVar(&argocdDefaultConfig, "argocd-default-config", "/etc/superphenix/argocd/default/values.yaml",
 		"Path to the default ArgoCD configuration file")
 	flag.StringVar(&argocdHAConfig, "argocd-ha-config", "/etc/superphenix/argocd/ha/values.yaml",
@@ -300,7 +302,6 @@ func main() {
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
 		OperatorNamespace:        operatorNamespace,
-		ClustersConfigMapName:    clustersConfigMapName,
 		SystemChartURL:           systemChartURL,
 		SystemChartName:          systemChartName,
 		SystemChartVersion:       systemChartVersion,
@@ -315,6 +316,11 @@ func main() {
 		RedfishInsecureSkipVerify:       redfishInsecureSkipVerify,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Cluster")
+		os.Exit(1)
+	}
+	legacyCleanup := cluster.LegacyClustersConfigMapCleanup(mgr.GetClient(), operatorNamespace, clustersConfigMapName)
+	if err := mgr.Add(legacyCleanup); err != nil {
+		setupLog.Error(err, "Failed to add the legacy clusters ConfigMap cleanup")
 		os.Exit(1)
 	}
 

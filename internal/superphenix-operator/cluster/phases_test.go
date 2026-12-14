@@ -23,6 +23,7 @@ import (
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/metrics"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
 var appProjectGVK = schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "AppProject"}
@@ -79,8 +80,11 @@ func TestRunTalosPhaseUnmanagedRemovesTalosManager(t *testing.T) {
 		}
 	})
 
-	t.Run("deletes an existing Application", func(t *testing.T) {
-		r := newPhaseTestReconciler(t, interceptor.Funcs{}, owned(cluster.UID))
+	t.Run("deletes an existing Application without its ArgoCD finalizer", func(t *testing.T) {
+		app := owned(cluster.UID)
+		// With the finalizer kept, the fake client would only mark it as being deleted.
+		app.SetFinalizers([]string{argocd.ResourcesFinalizer})
+		r := newPhaseTestReconciler(t, interceptor.Funcs{}, app)
 		if res := r.runTalosPhase(context.Background(), cluster); res.Err != nil {
 			t.Fatalf("unexpected error: %v", res.Err)
 		}

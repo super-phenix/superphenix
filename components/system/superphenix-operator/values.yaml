@@ -239,10 +239,6 @@ config:
   valuesConfigMap:
     name: superphenix-mgmt-values
 
-  # -- ConfigMap where all clusters will append their configuration.
-  clustersConfigMap:
-    name: superphenix-clusters-config
-
   # -- Interval at which to periodically resync sub-applications.
   syncPeriod: 5m
   # -- Duration after which an in-progress sub-application sync is considered stuck.
@@ -494,8 +490,9 @@ clusters: {}
 #      # pause: false
 #      # Manual allows to disable the autosync of all applications on this cluster.
 #      # manual: false
-#      # CleanupOnDeletion allows the cleanup of the cluster when it gets deleted.
-#      # cleanupOnDeletion: true
+#      # CleanupOnDeletion makes the deletion of the Cluster also delete what Superphenix deployed on it.
+#      # Dangerous: only set it to true right before a planned deletion.
+#      # cleanupOnDeletion: false
 #
 #    # Optional labels and annotations for the Cluster resource
 #    # labels: {}

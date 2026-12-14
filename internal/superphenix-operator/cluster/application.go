@@ -27,11 +27,14 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 	if err != nil {
 		return nil, err
 	}
+	// The root Application always cascades: it only deploys the child Applications, so deleting it
+	// deletes them. Whether that reaches the cluster depends on the children's own finalizers, which
+	// the system chart only sets when cleanupOnDeletion is requested.
 	app, err := r.applyApplication(ctx, cluster, cluster.Name, map[string]string{
 		version.ClusterLabel:         cluster.Name,
 		version.ManagedLabel:         "true",
 		version.RootApplicationLabel: "true",
-	}, spec)
+	}, spec, true)
 	if err != nil {
 		log.Error(err, "Failed to reconcile ArgoCD Application")
 		return nil, err
@@ -42,9 +45,12 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 }
 
 // applyApplication creates or updates an ArgoCD Application of the cluster in the operator
-// namespace, owned by the Cluster, with the given labels (other labels are kept) and spec.
+// namespace, with the given labels (other labels are kept) and spec. It is tied to the cluster by
+// the ClusterLabel, without owner reference (see claimApplication). With cascade set, it carries
+// the ArgoCD resources finalizer: deleting it deletes what it deployed.
 func (r *Reconciler) applyApplication(
 	ctx context.Context, cluster *operatorv1alpha1.Cluster, name string, labels map[string]string, spec map[string]any,
+	cascade bool,
 ) (*unstructured.Unstructured, error) {
 	app := &unstructured.Unstructured{}
 	app.SetGroupVersionKind(argocd.ApplicationGVK)
@@ -52,18 +58,18 @@ func (r *Reconciler) applyApplication(
 	app.SetNamespace(r.OperatorNamespace)
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, app, func() error {
+		if err := claimApplication(app, cluster); err != nil {
+			return err
+		}
 		merged := app.GetLabels()
 		if merged == nil {
 			merged = map[string]string{}
 		}
 		maps.Copy(merged, labels)
+		merged[version.ClusterLabel] = cluster.Name
 		app.SetLabels(merged)
 
-		if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
-			return err
-		}
-		// The finalizer makes ArgoCD delete what the Application deployed when it is deleted.
-		argocd.SetResourcesFinalizer(app, lifecycleOf(cluster).CleanupOnDeletion)
+		argocd.SetResourcesFinalizer(app, cascade)
 		return unstructured.SetNestedMap(app.Object, spec, "spec")
 	})
 	return app, err
@@ -91,10 +97,16 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 	}
 	lifecycle := lifecycleOf(cluster)
 
+	// The root Application syncs automatically, manual mode included: it only deploys the child
+	// Applications, which forceManual keeps manual. Keeping them up to date is what keeps their
+	// finalizers matching cleanupOnDeletion. In manual mode, child Applications removed from the
+	// chart are only pruned by a manual sync, as pruning one with the ArgoCD finalizer deletes its
+	// workloads. While paused, auto-sync is disabled in the same write as the new spec, on top of
+	// the AppProject's sync window, which ArgoCD may only see after the new spec.
 	syncPolicy := map[string]any{
 		"automated": map[string]any{
-			"enabled":  !lifecycle.Pause && !lifecycle.Manual,
-			"prune":    true,
+			"enabled":  !lifecycle.Pause,
+			"prune":    !lifecycle.Manual,
 			"selfHeal": true,
 		},
 		"syncOptions": []any{

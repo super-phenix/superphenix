@@ -22,6 +22,8 @@ import (
 const (
 	operationPhaseRunning     = "Running"
 	operationPhaseTerminating = "Terminating"
+	operationPhaseFailed      = "Failed"
+	operationPhaseError       = "Error"
 )
 
 // runPeriodicSync triggers a sync on the root Application and every child Application of the
@@ -57,9 +59,7 @@ func (r *Reconciler) runPeriodicSync(ctx context.Context, cluster *operatorv1alp
 			busy = true
 		case operationPhaseRunning:
 			busy = true
-			// An unparseable startedAt is treated as "just started" to avoid spurious aborts.
-			startedAtStr, _, _ := unstructured.NestedString(apps[i].Object, "status", "operationState", "startedAt")
-			if startedAt, err := time.Parse(time.RFC3339, startedAtStr); err == nil && time.Since(startedAt) >= r.SyncTimeout {
+			if r.operationStale(&apps[i]) {
 				stuck = append(stuck, &apps[i])
 			}
 		}
@@ -107,6 +107,14 @@ func (r *Reconciler) listAllApplications(ctx context.Context, cluster *operatorv
 	return append([]unstructured.Unstructured{*rootApp}, subApps...), nil
 }
 
+// operationStale reports whether the operation of app has been running for at least SyncTimeout.
+// An unparseable startedAt is treated as "just started" to avoid spurious aborts.
+func (r *Reconciler) operationStale(app *unstructured.Unstructured) bool {
+	startedAtStr, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "startedAt")
+	startedAt, err := time.Parse(time.RFC3339, startedAtStr)
+	return err == nil && time.Since(startedAt) >= r.SyncTimeout
+}
+
 // terminateOperation sets status.operationState.phase to Terminating, as `argocd app terminate-op`
 // does. .operation is kept: ArgoCD terminates the operation and clears it itself. The Application
 // CRD has no status subresource, so status is patched on the main resource. The optimistic lock
@@ -146,8 +154,9 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 		return nil, fmt.Errorf("failed to list sub-applications for cluster %s: %w", cluster.Name, err)
 	}
 
+	// The root and talos-manager Applications carry the label too, but are not deployed by the root.
 	return slices.DeleteFunc(appList.Items, func(app unstructured.Unstructured) bool {
-		return app.GetName() == cluster.Name
+		return app.GetName() == cluster.Name || app.GetName() == talosManagerAppName(cluster)
 	}), nil
 }
 

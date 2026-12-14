@@ -34,6 +34,9 @@ var (
 	errConfig        = fmt.Errorf("configuration error")
 	errPhaseFailed   = errors.New("reconciliation phase failed")
 	errInvalidSecret = fmt.Errorf("invalid secret")
+	// errSecretTerminating is returned while the ArgoCD cluster Secret waits on other finalizers
+	// before it can be re-created.
+	errSecretTerminating = errors.New("cluster Secret is terminating")
 
 	errInsecureDenied = "insecure=true is not allowed (TLS verification cannot be disabled); provide caData or start the operator with --allow-insecure-cluster-connections"
 )
@@ -49,14 +52,13 @@ var (
 // Reconciler reconciles a Cluster object.
 type Reconciler struct {
 	client.Client
-	Scheme                *runtime.Scheme
-	OperatorNamespace     string
-	ClustersConfigMapName string
-	SystemChartURL        string
-	SystemChartName       string
-	SystemChartVersion    string
-	SyncPeriod            time.Duration
-	SyncTimeout           time.Duration
+	Scheme             *runtime.Scheme
+	OperatorNamespace  string
+	SystemChartURL     string
+	SystemChartName    string
+	SystemChartVersion string
+	SyncPeriod         time.Duration
+	SyncTimeout        time.Duration
 
 	// ArgoCDWatcher handles dynamic watching of ArgoCD Applications.
 	ArgoCDWatcher *argocd.Watcher
@@ -99,7 +101,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err != nil {
 		return err
 	}
-	r.ArgoCDWatcher = argocd.NewWatcher(r.Client, r.Scheme, r.RESTMapper(), c, mgr.GetCache())
+	r.ArgoCDWatcher = argocd.NewWatcher(r.RESTMapper(), c, mgr.GetCache())
 	return nil
 }
 
@@ -165,26 +167,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 
-	// Examine DeletionTimestamp to determine if the cluster is under deletion
+	// The cluster is being deleted: remove it from ArgoCD (its workloads are only deleted with
+	// cleanupOnDeletion).
 	if !cluster.DeletionTimestamp.IsZero() {
-		// The cluster is being deleted and the finalizer is present, so clean it up
-		if controllerutil.ContainsFinalizer(cluster, FinalizerName) {
-			if err := r.cleanupCluster(ctx, cluster); err != nil {
-				// Update status with the cleanup error
-				if _, syncErr := r.syncStatus(ctx, cluster, statusUpdate{Err: err}); syncErr != nil {
-					logf.FromContext(ctx).Error(syncErr, "Failed to update status after cleanup failure")
-				}
-				return ctrl.Result{RequeueAfter: time.Minute}, err
-			}
-
-			controllerutil.RemoveFinalizer(cluster, FinalizerName)
-			if err := r.Update(ctx, cluster); err != nil {
-				return ctrl.Result{RequeueAfter: time.Minute}, err
-			}
-		}
-		metrics.DeleteCluster(cluster.Namespace, cluster.Name)
-
-		return ctrl.Result{}, nil
+		return r.reconcileDeletion(ctx, cluster)
 	}
 
 	// Add the finalizer if it doesn't exist to prevent the cluster from being deleted without cleaning up
@@ -217,7 +203,7 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 	talos := r.runTalosPhase(ctx, cluster)
 
 	// Try to start the ArgoCD Application watch if not already started.
-	r.ArgoCDWatcher.EnsureWatch(ctx, &operatorv1alpha1.Cluster{})
+	r.ArgoCDWatcher.EnsureWatch(ctx, handler.TypedEnqueueRequestsFromMapFunc(r.clusterForApplication))
 
 	update := statusUpdate{App: argo.App, Health: conn.Health, Err: firstError(argo.Err, talos.Err)}
 	if res, err := r.syncStatus(ctx, cluster, update); err != nil || !res.IsZero() {

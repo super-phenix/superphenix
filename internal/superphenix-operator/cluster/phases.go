@@ -7,7 +7,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -139,11 +138,6 @@ func (r *Reconciler) runArgoPhase(ctx context.Context, cluster *operatorv1alpha1
 	// Re-read the Application: its status may have been filled in since we wrote it.
 	_ = r.Get(ctx, types.NamespacedName{Name: app.GetName(), Namespace: app.GetNamespace()}, app)
 
-	if err := r.reconcileClustersConfigMap(ctx, cluster); err != nil {
-		log.Error(err, "Failed to reconcile clusters ConfigMap")
-		return argoResult{App: app, Err: fmt.Errorf("failed to reconcile clusters ConfigMap: %w", err)}
-	}
-
 	return argoResult{App: app}
 }
 
@@ -180,11 +174,11 @@ func (r *Reconciler) runPXEPhase(ctx context.Context, config TalosManagerConfigu
 }
 
 // removeTalosManager deletes the cluster's talos-manager Application, if any. It is used when the
-// cluster switched to the Unmanaged Talos mode. An Application with that name that is not controlled
-// by the cluster is left alone.
+// cluster switched to the Unmanaged Talos mode, without its ArgoCD finalizer. An Application with
+// that name that does not belong to the cluster is left alone.
 func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
-	name := fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name)
+	name := talosManagerAppName(cluster)
 
 	existing := &unstructured.Unstructured{}
 	existing.SetGroupVersionKind(argocd.ApplicationGVK)
@@ -195,11 +189,16 @@ func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1
 		log.Error(err, "Failed to get ArgoCD Application", "name", name)
 		return err
 	}
-	if !metav1.IsControlledBy(existing, cluster) {
-		log.Info("Not deleting talos-manager Application controlled by another owner", "name", name)
+	if !belongsToCluster(existing, cluster) {
+		log.Info("Not deleting talos-manager Application of another owner", "name", name)
 		return nil
 	}
 
+	// Switching to Unmanaged stops managing Talos from the operator: the TalosCluster that
+	// talos-manager deployed is left in place, whatever cleanupOnDeletion says.
+	if err := r.setCascadeFinalizer(ctx, existing, false); err != nil {
+		return err
+	}
 	if err := r.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
 		log.Error(err, "Failed to delete ArgoCD Application", "name", name)
 		return err

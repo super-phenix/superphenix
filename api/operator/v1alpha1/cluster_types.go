@@ -53,10 +53,6 @@ const (
 	ReasonApplicationReconcileFailed = "ApplicationReconcileFailed"
 	// ReasonAppProjectReconcileFailed is used when the ArgoCD project reconciliation fails.
 	ReasonAppProjectReconcileFailed = "AppProjectReconcileFailed"
-	// ReasonConfigMapReconcileFailed is used when the clusters ConfigMap reconciliation fails.
-	ReasonConfigMapReconcileFailed = "ConfigMapReconcileFailed"
-	// ReasonConfigMapCleanupFailed is used when removing the cluster from the clusters ConfigMap fails.
-	ReasonConfigMapCleanupFailed = "ConfigMapCleanupFailed"
 	// ReasonTalosManagerFailed is used when the talos-manager Application, its removal, PXE setup or the
 	// generated connection Secret fails.
 	ReasonTalosManagerFailed = "TalosManagerFailed"
@@ -70,6 +66,28 @@ const (
 
 	// ReasonDeleting is used when the cluster is being deleted.
 	ReasonDeleting = "Deleting"
+
+	// ReasonDeletingApplications is set on the Deleting condition while the cluster's ArgoCD
+	// Applications are being removed.
+	ReasonDeletingApplications = "DeletingApplications"
+	// ReasonDeletingAppProject is set on the Deleting condition while the cluster's ArgoCD
+	// AppProject is being removed.
+	ReasonDeletingAppProject = "DeletingAppProject"
+	// ReasonDeletingClusterSecret is set on the Deleting condition while the cluster's ArgoCD
+	// cluster Secret is held by finalizers of other controllers.
+	ReasonDeletingClusterSecret = "DeletingClusterSecret"
+	// ReasonApplyingDeletionPolicy is set on the Deleting condition while ArgoCD syncs the root
+	// Application, so the child Applications carry the finalizers matching cleanupOnDeletion
+	// before they are deleted.
+	ReasonApplyingDeletionPolicy = "ApplyingDeletionPolicy"
+	// ReasonDeletionBlockedByPause is set on the Deleting condition while the cluster is paused:
+	// ArgoCD cannot apply cleanupOnDeletion until spec.lifecycle.pause is set to false.
+	ReasonDeletionBlockedByPause = "DeletionBlockedByPause"
+	// ReasonDeletionBlockedBySyncFailure is set on the Deleting condition when ArgoCD failed to
+	// sync the root Application, which has to be fixed for the deletion to go on.
+	ReasonDeletionBlockedBySyncFailure = "DeletionBlockedBySyncFailure"
+	// ReasonDeletionFailed is set on the Deleting condition when a deletion step fails.
+	ReasonDeletionFailed = "DeletionFailed"
 )
 
 // Values of ClusterStatus.Phase.
@@ -80,6 +98,11 @@ const (
 	ClusterPhaseError     = "Error"
 	ClusterPhasePaused    = "Paused"
 	ClusterPhaseUnknown   = "Unknown"
+	// ClusterPhaseDeleting is set while the cluster is removed from ArgoCD.
+	ClusterPhaseDeleting = "Deleting"
+	// ClusterPhaseDeletionBlocked is set while the deletion waits on an action of the user, given
+	// in the Deleting condition.
+	ClusterPhaseDeletionBlocked = "DeletionBlocked"
 )
 
 // DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
@@ -204,20 +227,28 @@ type SystemLocationSpec struct {
 type ClusterLifecycleSpec struct {
 	// Pause allows to temporarily pause the synchronization of the Superphenix stack on this cluster.
 	// When set to true, an ArgoCD sync window is added to the cluster's project to prevent any automated or manual sync.
+	// The deletion of a paused cluster waits until it is unpaused, so ArgoCD can first apply cleanupOnDeletion.
 	// +optional
 	// +kubebuilder:default=false
 	Pause bool `json:"pause,omitempty"`
 
 	// Manual allows to disable the autosync of all applications on this cluster.
-	// When set to true, "forceManual" is passed to the Superphenix system chart.
+	// When set to true, "forceManual" is passed to the Superphenix system chart. The root Application,
+	// which only deploys the child Applications, keeps syncing automatically but only prunes the child
+	// Applications removed from the chart on a manual sync.
 	// +optional
 	// +kubebuilder:default=false
 	Manual bool `json:"manual,omitempty"`
 
-	// CleanupOnDeletion allows the cleanup of the cluster when it gets deleted.
-	// When set to true, deleting the cluster resource will automatically propagate the deletion
-	// to the target, with every application getting cascade deleted. This option is dangerous
-	// and should usually be set to true only before a deletion is planned to avoid any accident.
+	// CleanupOnDeletion makes the deletion of the cluster also delete what Superphenix deployed on it.
+	// Deleting a Cluster always removes its ArgoCD Applications, AppProject and cluster Secret.
+	// When false, what is running on the cluster is left in place, except for the applications that
+	// opted in individually with "apps.<name>.automation.cleanupOnDeletion" in systemConfiguration.
+	// When true, the ArgoCD resources finalizer is set on all the cluster's child Applications
+	// (through the system chart's "cleanupOnDeletion" value) and on its talos-manager Application, so
+	// their deletion is cascaded to the cluster. Child Applications no longer rendered by the chart
+	// follow this field only. This option is dangerous and should usually be set to true only before
+	// a deletion is planned to avoid any accident.
 	// +optional
 	// +kubebuilder:default=false
 	CleanupOnDeletion bool `json:"cleanupOnDeletion,omitempty"`
@@ -269,7 +300,7 @@ type SecretReference struct {
 // ClusterStatus defines the observed state of Cluster.
 type ClusterStatus struct {
 	// Phase represents the current phase of the cluster lifecycle.
-	// +kubebuilder:validation:Enum=Deployed;Deploying;OutOfSync;Error;Paused;Unknown
+	// +kubebuilder:validation:Enum=Deployed;Deploying;OutOfSync;Error;Paused;Unknown;Deleting;DeletionBlocked
 	// +optional
 	Phase string `json:"phase,omitempty"`
 
