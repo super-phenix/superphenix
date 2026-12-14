@@ -1,4 +1,4 @@
 apiVersion: v2
 name: sfs-gitops
 description: A Helm chart for Superphenix GitOps projects
-version: 0.1.0
+version: 0.1.1

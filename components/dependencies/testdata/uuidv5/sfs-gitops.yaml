@@ -1,0 +1,12 @@
+# Exercises every template computing a UUIDv5. Used by uuidv5_test.go.
+global:
+  organization: {organizationID: 5b0c7c43-6a1e-4c8f-9a39-2f2f3b9e1a10, name: org}
+  project:
+    projectID: 0e7f6a1c-3d2b-4f6e-8b9a-1c2d3e4f5a6b
+    name: proj
+    availabilityZones: [{name: az1, cluster: c1}, {name: az2, cluster: c2}]
+kubernetes:
+  k1: {name: k1, location: az1, kubeVersion: 1.35.0}
+  k2: {name: k2, location: az2, kubeVersion: 1.34.0}
+backups:
+  b1: {name: b1, location: az1}

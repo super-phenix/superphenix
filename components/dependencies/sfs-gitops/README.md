@@ -1,6 +1,6 @@
 # sfs-gitops
 
-![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square)
+![Version: 0.1.1](https://img.shields.io/badge/Version-0.1.1-informational?style=flat-square)
 
 A Helm chart for Superphenix GitOps projects
 
@@ -9,12 +9,15 @@ A Helm chart for Superphenix GitOps projects
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | backups | object | `{}` | Backups configuration |
-| global | object | `{"baas":{},"kaas":{},"organization":{"name":"","organizationID":""},"project":{"availabilityZones":[],"gitops":{"valuesLocation":{"credentials":{"enableLfs":false,"forceHttpBasicAuth":false,"insecure":false,"password":"","sshPrivateKey":"","username":""},"repoURL":"","targetRevision":""}},"name":"","projectID":""},"storageClassMapping":{}}` | Global configuration |
+| global | object | `{"baas":{},"kaas":{},"organization":{"name":"","organizationID":""},"products":{"backups":{},"kubernetes":{}},"project":{"availabilityZones":[],"gitops":{"valuesLocation":{"credentials":{"enableLfs":false,"forceHttpBasicAuth":false,"insecure":false,"password":"","sshPrivateKey":"","username":""},"repoURL":"","targetRevision":""}},"name":"","projectID":""},"storageClassMapping":{}}` | Global configuration |
 | global.baas | object | `{}` | BAAS global configuration |
 | global.kaas | object | `{}` | KAAS global configuration |
 | global.organization | object | `{"name":"","organizationID":""}` | Organization information |
 | global.organization.name | string | `""` | Name of the organization |
 | global.organization.organizationID | string | `""` | Organization ID (does not include the "spx" prefix) |
+| global.products | object | `{"backups":{},"kubernetes":{}}` | Product-specific global configuration |
+| global.products.backups | object | `{}` | Backups product global configuration |
+| global.products.kubernetes | object | `{}` | Kubernetes product global configuration |
 | global.project | object | `{"availabilityZones":[],"gitops":{"valuesLocation":{"credentials":{"enableLfs":false,"forceHttpBasicAuth":false,"insecure":false,"password":"","sshPrivateKey":"","username":""},"repoURL":"","targetRevision":""}},"name":"","projectID":""}` | Project information |
 | global.project.availabilityZones | list | `[]` | Availability zones as defined in the Project status |
 | global.project.gitops | object | `{"valuesLocation":{"credentials":{"enableLfs":false,"forceHttpBasicAuth":false,"insecure":false,"password":"","sshPrivateKey":"","username":""},"repoURL":"","targetRevision":""}}` | GitOps configuration |
