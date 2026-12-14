@@ -27,11 +27,14 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 	if err != nil {
 		return nil, err
 	}
+	// The root Application always cascades: it only deploys the child Applications, so deleting it
+	// deletes them. Whether that reaches the cluster depends on the children's own finalizers, which
+	// the system chart only sets when cleanupOnDeletion is requested.
 	app, err := r.applyApplication(ctx, cluster, cluster.Name, map[string]string{
 		version.ClusterLabel:         cluster.Name,
 		version.ManagedLabel:         "true",
 		version.RootApplicationLabel: "true",
-	}, spec)
+	}, spec, true)
 	if err != nil {
 		log.Error(err, "Failed to reconcile ArgoCD Application")
 		return nil, err
@@ -42,9 +45,11 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 }
 
 // applyApplication creates or updates an ArgoCD Application of the cluster in the operator
-// namespace, owned by the Cluster, with the given labels (other labels are kept) and spec.
+// namespace, owned by the Cluster, with the given labels (other labels are kept) and spec. With
+// cascade set, it carries the ArgoCD resources finalizer: deleting it deletes what it deployed.
 func (r *Reconciler) applyApplication(
 	ctx context.Context, cluster *operatorv1alpha1.Cluster, name string, labels map[string]string, spec map[string]any,
+	cascade bool,
 ) (*unstructured.Unstructured, error) {
 	app := &unstructured.Unstructured{}
 	app.SetGroupVersionKind(argocd.ApplicationGVK)
@@ -62,10 +67,7 @@ func (r *Reconciler) applyApplication(
 		if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
 			return err
 		}
-		// Never an ArgoCD finalizer: deleting the Cluster deletes this Application (explicitly, or
-		// through the owner reference by the garbage collector, which may come first) and that
-		// must never delete what it deployed. Finalizers set by earlier versions are removed.
-		app.SetFinalizers(argocd.WithoutFinalizers(app.GetFinalizers()))
+		argocd.SetResourcesFinalizer(app, cascade)
 		return unstructured.SetNestedMap(app.Object, spec, "spec")
 	})
 	return app, err

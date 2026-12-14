@@ -11,8 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -21,10 +21,9 @@ import (
 	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
-// envtest runs no garbage collector and no ArgoCD: owned objects are only removed if the operator
-// deletes them, and an object keeps any finalizer the operator does not remove. An Application that
-// disappears was therefore deleted by the operator without its ArgoCD finalizer, i.e. without ArgoCD
-// deleting what it deployed.
+// envtest runs neither the garbage collector nor ArgoCD: an object with a finalizer stays until the
+// test removes it, which stands for ArgoCD finishing its deletion. The Cluster is deleted with the
+// default (background) propagation, under which nothing is deleted unless the operator deletes it.
 var _ = Describe("Cluster deletion", func() {
 	const ns = "default"
 	ctx := context.Background()
@@ -36,7 +35,7 @@ var _ = Describe("Cluster deletion", func() {
 	})
 	AfterEach(func() { version.MinClusterVersion = oldMinClusterVersion })
 
-	newReconciler := func() *Reconciler {
+	r := func() *Reconciler {
 		return &Reconciler{
 			Client:             k8sClient,
 			Scheme:             k8sClient.Scheme(),
@@ -49,7 +48,21 @@ var _ = Describe("Cluster deletion", func() {
 		}
 	}
 
-	newApp := func(name string, labels map[string]string, finalizers ...string) *unstructured.Unstructured {
+	get := func(gvk schema.GroupVersionKind, name string) (*unstructured.Unstructured, error) {
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(gvk)
+		return obj, k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: ns}, obj)
+	}
+
+	// release removes the finalizers of an object, as ArgoCD does once it is done deleting it.
+	release := func(gvk schema.GroupVersionKind, name string) {
+		obj, err := get(gvk, name)
+		Expect(err).NotTo(HaveOccurred())
+		obj.SetFinalizers(nil)
+		Expect(k8sClient.Update(ctx, obj)).To(Succeed())
+	}
+
+	createApp := func(cluster *operatorv1alpha1.Cluster, name string, labels map[string]string, controlled bool, finalizers ...string) {
 		app := &unstructured.Unstructured{}
 		app.SetGroupVersionKind(argocd.ApplicationGVK)
 		app.SetName(name)
@@ -57,26 +70,19 @@ var _ = Describe("Cluster deletion", func() {
 		app.SetLabels(labels)
 		app.SetFinalizers(finalizers)
 		Expect(unstructured.SetNestedMap(app.Object, map[string]any{
-			"project":     "default",
+			"project":     cluster.Name,
 			"destination": map[string]any{"name": "in-cluster", "namespace": ns},
 			"source":      map[string]any{"repoURL": "https://example.com/repo", "path": ".", "targetRevision": "HEAD"},
 		}, "spec")).To(Succeed())
-		return app
-	}
-
-	getArgo := func(gvkKind, name string) (*unstructured.Unstructured, error) {
-		obj := &unstructured.Unstructured{}
-		if gvkKind == "AppProject" {
-			obj.SetGroupVersionKind(argocd.AppProjectGVK)
-		} else {
-			obj.SetGroupVersionKind(argocd.ApplicationGVK)
+		if controlled {
+			Expect(controllerutil.SetControllerReference(cluster, app, k8sClient.Scheme())).To(Succeed())
 		}
-		err := k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: ns}, obj)
-		return obj, err
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
 	}
 
-	It("removes the Applications, AppProject and ArgoCD Secret without cascading, then releases the Cluster", func() {
-		const name = "deletion-cluster"
+	// setup creates and reconciles a Cluster, then adds the objects ArgoCD and the system chart would
+	// have created: a child Application and the ArgoCD cluster Secret.
+	setup := func(name string, cleanupOnDeletion bool, childFinalizers ...string) (*operatorv1alpha1.Cluster, types.NamespacedName) {
 		key := types.NamespacedName{Name: name, Namespace: ns}
 		cluster := &operatorv1alpha1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
@@ -86,115 +92,134 @@ var _ = Describe("Cluster deletion", func() {
 				AvailabilityZone:   "eu-west-1a",
 				Version:            "1.0.0",
 				Connection:         &operatorv1alpha1.ClusterConnectionSpec{Mode: operatorv1alpha1.ConnectionModeLocal},
-				Lifecycle:          &operatorv1alpha1.ClusterLifecycleSpec{CleanupOnDeletion: true},
+				Lifecycle:          &operatorv1alpha1.ClusterLifecycleSpec{CleanupOnDeletion: cleanupOnDeletion},
 			},
 		}
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-
-		r := newReconciler()
-		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		_, err := r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, key, cluster)).To(Succeed())
-		Expect(cluster.Finalizers).To(ContainElement(FinalizerName))
 
-		By("simulating a root Application created by an earlier version, with the ArgoCD finalizer")
-		root, err := getArgo("Application", name)
-		Expect(err).NotTo(HaveOccurred())
-		root.SetFinalizers(append(root.GetFinalizers(), argocd.ResourcesFinalizer))
-		Expect(k8sClient.Update(ctx, root)).To(Succeed())
+		createApp(cluster, name+"-rook", map[string]string{version.ClusterLabel: name}, false, childFinalizers...)
 
-		By("adding a child Application and a talos-manager Application, both with ArgoCD finalizers")
-		child := newApp(name+"-rook", map[string]string{version.ClusterLabel: name},
-			argocd.ResourcesFinalizer, "post-delete-finalizer.argocd.argoproj.io")
-		Expect(k8sClient.Create(ctx, child)).To(Succeed())
-
-		talos := newApp(talosManagerAppName(cluster), map[string]string{version.ManagedLabel: "true"},
-			argocd.ResourcesFinalizer+"/foreground")
-		Expect(controllerutil.SetControllerReference(cluster, talos, k8sClient.Scheme())).To(Succeed())
-		Expect(k8sClient.Create(ctx, talos)).To(Succeed())
-
-		By("adding an unrelated Application, which must be left alone")
-		other := newApp("someone-else", map[string]string{version.ClusterLabel: "another-cluster"}, argocd.ResourcesFinalizer)
-		Expect(k8sClient.Create(ctx, other)).To(Succeed())
-		DeferCleanup(func() {
-			o, err := getArgo("Application", "someone-else")
-			if err == nil {
-				o.SetFinalizers(nil)
-				_ = k8sClient.Update(ctx, o)
-				_ = k8sClient.Delete(ctx, o)
-			}
-		})
-
-		By("adding the ArgoCD cluster Secret owned by the Cluster")
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: argoCDSecretName(cluster), Namespace: ns}}
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Name: argoCDSecretName(cluster), Namespace: ns, Finalizers: []string{FinalizerName},
+		}}
 		Expect(controllerutil.SetControllerReference(cluster, secret, k8sClient.Scheme())).To(Succeed())
 		Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+		return cluster, key
+	}
 
-		By("deleting the Cluster with the default (background) propagation")
-		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
-
-		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(Equal(deletionPollInterval))
-
-		for _, n := range []string{name, name + "-rook", talosManagerAppName(cluster)} {
-			_, err := getArgo("Application", n)
-			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Application %s should be deleted", n)
-		}
-		o, err := getArgo("Application", "someone-else")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(o.GetDeletionTimestamp()).To(BeNil())
-
-		By("waiting on the AppProject, whose ArgoCD finalizer is left to ArgoCD")
-		project, err := getArgo("AppProject", name)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(project.GetDeletionTimestamp()).NotTo(BeNil())
-		Expect(project.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
-
+	deletingReason := func(key types.NamespacedName) string {
+		cluster := &operatorv1alpha1.Cluster{}
 		Expect(k8sClient.Get(ctx, key, cluster)).To(Succeed())
 		cond := meta.FindStatusCondition(cluster.Status.Conditions, operatorv1alpha1.ConditionTypeDeleting)
 		Expect(cond).NotTo(BeNil())
-		Expect(cond.Reason).To(Equal(operatorv1alpha1.ReasonDeletingAppProject))
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{})).To(Succeed(),
-			"the ArgoCD Secret is removed only after the AppProject")
+		return cond.Reason
+	}
 
-		By("letting ArgoCD release the AppProject")
-		project.SetFinalizers(nil)
-		Expect(k8sClient.Update(ctx, project)).To(Succeed())
+	reconcileDeleting := func(key types.NamespacedName) {
+		res, err := r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(deletionPollInterval))
+	}
 
-		res, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	It("removes the ArgoCD objects in order and leaves the cluster's workloads when cleanupOnDeletion is false", func() {
+		cluster, key := setup("deletion-default", false)
+		createApp(cluster, talosManagerAppName(cluster), map[string]string{version.ManagedLabel: "true"}, true)
+		createApp(cluster, "unrelated", map[string]string{version.ClusterLabel: "another-cluster"}, false)
+		DeferCleanup(func() {
+			if app, err := get(argocd.ApplicationGVK, "unrelated"); err == nil {
+				_ = k8sClient.Delete(ctx, app)
+			}
+		})
+
+		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
+
+		By("deleting the root Application first, with its ArgoCD finalizer, and nothing else yet")
+		reconcileDeleting(key)
+		root, err := get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.GetDeletionTimestamp()).NotTo(BeNil())
+		Expect(root.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
+		child, err := get(argocd.ApplicationGVK, cluster.Name+"-rook")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(child.GetDeletionTimestamp()).To(BeNil())
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletingApplications))
+
+		By("deleting the remaining child and talos-manager Applications once ArgoCD released the root")
+		release(argocd.ApplicationGVK, cluster.Name)
+		reconcileDeleting(key)
+		for _, n := range []string{cluster.Name + "-rook", talosManagerAppName(cluster)} {
+			_, err := get(argocd.ApplicationGVK, n)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "Application %s should be deleted", n)
+		}
+		unrelated, err := get(argocd.ApplicationGVK, "unrelated")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unrelated.GetDeletionTimestamp()).To(BeNil())
+
+		By("waiting for ArgoCD to release the AppProject, keeping the ArgoCD Secret meanwhile")
+		project, err := get(argocd.AppProjectGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(project.GetDeletionTimestamp()).NotTo(BeNil())
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletingAppProject))
+		secretKey := types.NamespacedName{Name: argoCDSecretName(cluster), Namespace: ns}
+		Expect(k8sClient.Get(ctx, secretKey, &corev1.Secret{})).To(Succeed())
+
+		By("deleting the ArgoCD Secret and releasing the Cluster")
+		release(argocd.AppProjectGVK, cluster.Name)
+		res, err := r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(BeZero())
-
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{}))).To(BeTrue())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey, &corev1.Secret{}))).To(BeTrue())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
 	})
 
-	It("does not delete an Application that got an ArgoCD finalizer back after it was checked", func() {
-		app := newApp("readded-finalizer", nil)
-		Expect(k8sClient.Create(ctx, app)).To(Succeed())
-		DeferCleanup(func() {
-			o, err := getArgo("Application", "readded-finalizer")
-			if err == nil {
-				o.SetFinalizers(nil)
-				_ = k8sClient.Update(ctx, o)
-				_ = k8sClient.Delete(ctx, o)
-			}
-		})
-		checked := app.DeepCopy()
+	It("keeps the children's ArgoCD finalizers so their workloads are cleaned up when cleanupOnDeletion is true", func() {
+		cluster, key := setup("deletion-cleanup", true, argocd.ResourcesFinalizer)
+		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
 
-		By("having a sync of the parent re-add the finalizer after the operator read the Application")
-		live, err := getArgo("Application", "readded-finalizer")
-		Expect(err).NotTo(HaveOccurred())
-		live.SetFinalizers([]string{argocd.ResourcesFinalizer})
-		Expect(k8sClient.Update(ctx, live)).To(Succeed())
+		reconcileDeleting(key)
+		release(argocd.ApplicationGVK, cluster.Name)
 
-		gone, err := newReconciler().deleteArgoObject(ctx, checked, true)
+		By("deleting the child Application without removing its finalizer")
+		reconcileDeleting(key)
+		child, err := get(argocd.ApplicationGVK, cluster.Name+"-rook")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(gone).To(BeFalse())
+		Expect(child.GetDeletionTimestamp()).NotTo(BeNil())
+		Expect(child.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletingApplications))
 
-		live, err = getArgo("Application", "readded-finalizer")
+		By("going on once ArgoCD cleaned up the cluster and released the child")
+		release(argocd.ApplicationGVK, cluster.Name+"-rook")
+		reconcileDeleting(key)
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletingAppProject))
+		release(argocd.AppProjectGVK, cluster.Name)
+		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(live.GetDeletionTimestamp()).To(BeNil(), "the delete must be rejected, not cascade")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
+	})
+
+	It("adds the ArgoCD finalizer to a root Application created without it before deleting it", func() {
+		cluster, key := setup("deletion-legacy-root", false)
+		root, err := get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		root.SetFinalizers(nil)
+		Expect(k8sClient.Update(ctx, root)).To(Succeed())
+
+		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
+		reconcileDeleting(key)
+
+		root, err = get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.GetDeletionTimestamp()).NotTo(BeNil())
+		Expect(root.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
+
+		release(argocd.ApplicationGVK, cluster.Name)
+		reconcileDeleting(key)
+		release(argocd.AppProjectGVK, cluster.Name)
+		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
 	})
 })

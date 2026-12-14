@@ -24,10 +24,13 @@ import (
 	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
-// deletionPollInterval is how often a Cluster being deleted is checked again while some of its
-// ArgoCD objects are still present. The operator deletes them without ArgoCD finalizers, so they
-// usually disappear at once; waiting only happens when something else still holds them.
+// deletionPollInterval is how often a Cluster being deleted is checked again while ArgoCD is
+// still deleting some of its objects.
 const deletionPollInterval = 5 * time.Second
+
+// argoCDDeletionErrorCondition is the Application condition ArgoCD sets when it fails to delete
+// what the Application deployed.
+const argoCDDeletionErrorCondition = "DeletionError"
 
 // pendingDeletion describes what the deletion of a Cluster is waiting on.
 type pendingDeletion struct {
@@ -70,37 +73,39 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, cluster *operatorv1a
 		return ctrl.Result{}, err
 	}
 	metrics.DeleteCluster(cluster.Namespace, cluster.Name)
-	log.Info("Cluster removed from ArgoCD; the workloads running on it were left in place", "cluster", cluster.Name)
+	log.Info("Cluster removed from ArgoCD", "cluster", cluster.Name, "cleanupOnDeletion", lifecycleOf(cluster).CleanupOnDeletion)
 	return ctrl.Result{}, nil
 }
 
-// cleanupCluster removes, in order, the cluster's root Application, its child Applications and
-// talos-manager Application, its AppProject and its ArgoCD cluster Secret, then its entry in the
-// clusters ConfigMap. It never deletes anything deployed by those Applications: every ArgoCD
-// finalizer is removed before an Application is deleted, so ArgoCD only drops the object.
+// cleanupCluster deletes, in order, the cluster's root Application (which makes ArgoCD delete the
+// child Applications), the remaining child Applications and the talos-manager Application, the
+// AppProject and the ArgoCD cluster Secret, then removes the cluster from the clusters ConfigMap.
+//
+// Whether anything running on the cluster is deleted only depends on the finalizers of the child
+// and talos-manager Applications, which are only set when cleanupOnDeletion is requested.
 //
 // It returns a non-nil pendingDeletion while an object is still present.
 func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alpha1.Cluster) (*pendingDeletion, error) {
-	// 1. Root Application. It goes first: while it exists, its self-heal re-applies the child
-	// Applications, finalizers included, and would undo step 2.
+	// 1. Root Application. It always carries the ArgoCD resources finalizer, so ArgoCD deletes the
+	// child Applications before releasing it. It goes first: while it exists, it re-creates them.
 	root, err := r.getArgoObject(ctx, argocd.ApplicationGVK, cluster.Name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get root Application %s: %w", cluster.Name, err)
 	}
 	if root != nil {
-		gone, err := r.deleteArgoObject(ctx, root, true)
-		if err != nil {
-			return nil, fmt.Errorf("failed to delete root Application %s: %w", root.GetName(), err)
+		if err := r.deleteRootApplication(ctx, root); err != nil {
+			return nil, err
 		}
-		if !gone {
-			return &pendingDeletion{
-				reason:  operatorv1alpha1.ReasonDeletingApplications,
-				message: fmt.Sprintf("Waiting for root Application %s to be deleted%s", root.GetName(), heldBy(root)),
-			}, nil
-		}
+		return &pendingDeletion{
+			reason: operatorv1alpha1.ReasonDeletingApplications,
+			message: fmt.Sprintf("Waiting for ArgoCD to delete the root Application %s and its child Applications%s",
+				root.GetName(), deletionDetails(root)),
+		}, nil
 	}
 
-	// 2. Child Applications (created by the root Application) and talos-manager.
+	// 2. Child Applications the root Application did not delete (e.g. no longer part of its chart,
+	// or the root was removed without its finalizer) and talos-manager. They are deleted with their
+	// own finalizers, if any.
 	apps, err := r.listSubApplications(ctx, cluster)
 	if err != nil {
 		return nil, err
@@ -115,42 +120,41 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 
 	var remaining []string
 	for i := range apps {
-		gone, err := r.deleteArgoObject(ctx, &apps[i], true)
+		gone, err := r.deleteArgoObject(ctx, &apps[i])
 		if err != nil {
 			return nil, fmt.Errorf("failed to delete Application %s: %w", apps[i].GetName(), err)
 		}
 		if !gone {
-			remaining = append(remaining, apps[i].GetName()+heldBy(&apps[i]))
+			remaining = append(remaining, apps[i].GetName()+deletionDetails(&apps[i]))
 		}
 	}
 	if len(remaining) > 0 {
 		return &pendingDeletion{
 			reason:  operatorv1alpha1.ReasonDeletingApplications,
-			message: "Waiting for Applications to be deleted: " + strings.Join(remaining, ", "),
+			message: "Waiting for ArgoCD to delete Applications: " + strings.Join(remaining, ", "),
 		}, nil
 	}
 
-	// 3. AppProject. Its ArgoCD finalizer is kept: ArgoCD removes it once no Application uses the
-	// project, which protects Applications created outside the operator that still use it.
+	// 3. AppProject. ArgoCD releases it once no Application uses it.
 	project, err := r.getArgoObject(ctx, argocd.AppProjectGVK, cluster.Name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get AppProject %s: %w", cluster.Name, err)
 	}
 	if project != nil && metav1.IsControlledBy(project, cluster) {
-		gone, err := r.deleteArgoObject(ctx, project, false)
+		gone, err := r.deleteArgoObject(ctx, project)
 		if err != nil {
 			return nil, fmt.Errorf("failed to delete AppProject %s: %w", project.GetName(), err)
 		}
 		if !gone {
 			return &pendingDeletion{
 				reason: operatorv1alpha1.ReasonDeletingAppProject,
-				message: fmt.Sprintf("Waiting for AppProject %s to be deleted (ArgoCD releases it once no Application uses it)%s",
-					project.GetName(), heldBy(project)),
+				message: fmt.Sprintf("Waiting for ArgoCD to release AppProject %s once no Application uses it%s",
+					project.GetName(), deletionDetails(project)),
 			}, nil
 		}
 	}
 
-	// 4. ArgoCD cluster Secret, last: ArgoCD no longer needs to reach the cluster.
+	// 4. ArgoCD cluster Secret, last: ArgoCD needed it to reach the cluster until now.
 	if err := r.deleteArgoCDSecret(ctx, cluster); err != nil {
 		return nil, err
 	}
@@ -160,6 +164,26 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 		return nil, fmt.Errorf("failed to remove cluster from configmap: %w", err)
 	}
 	return nil, nil
+}
+
+// deleteRootApplication deletes the root Application with the ArgoCD resources finalizer, adding it
+// first if it is missing (Applications created by earlier versions only had it with cleanupOnDeletion).
+// A root Application already being deleted cannot get new finalizers and is left as is.
+func (r *Reconciler) deleteRootApplication(ctx context.Context, root *unstructured.Unstructured) error {
+	if root.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	if !controllerutil.ContainsFinalizer(root, argocd.ResourcesFinalizer) {
+		patch := client.MergeFromWithOptions(root.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		controllerutil.AddFinalizer(root, argocd.ResourcesFinalizer)
+		if err := r.Patch(ctx, root, patch); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to add the ArgoCD finalizer to root Application %s: %w", root.GetName(), err)
+		}
+	}
+	if err := r.Delete(ctx, root); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to delete root Application %s: %w", root.GetName(), err)
+	}
+	return nil
 }
 
 // getArgoObject reads an ArgoCD object of the operator namespace, returning nil if it does not exist.
@@ -175,65 +199,46 @@ func (r *Reconciler) getArgoObject(ctx context.Context, gvk schema.GroupVersionK
 	return obj, nil
 }
 
-// deleteArgoObject deletes obj and reports whether it is gone.
-//
-// With orphan set, the ArgoCD finalizers are removed first, so ArgoCD drops the object without
-// deleting what it deployed. The delete is then conditioned on the resourceVersion that was checked
-// to carry no ArgoCD finalizer: if anything adds one back in between (a sync of a parent Application),
-// the delete is rejected and retried on the next pass instead of cascading.
-func (r *Reconciler) deleteArgoObject(ctx context.Context, obj *unstructured.Unstructured, orphan bool) (bool, error) {
-	if orphan {
-		if kept := argocd.WithoutFinalizers(obj.GetFinalizers()); len(kept) != len(obj.GetFinalizers()) {
-			patch := client.MergeFromWithOptions(obj.DeepCopy(), client.MergeFromWithOptimisticLock{})
-			obj.SetFinalizers(kept)
-			if err := r.Patch(ctx, obj, patch); err != nil {
-				return deletionOutcome(err)
-			}
-		}
-	}
-
-	if obj.GetDeletionTimestamp() == nil {
-		opts := []client.DeleteOption{client.PropagationPolicy(metav1.DeletePropagationBackground)}
-		if orphan {
-			rv := obj.GetResourceVersion()
-			opts = append(opts, client.Preconditions{ResourceVersion: &rv})
-		}
-		if err := r.Delete(ctx, obj, opts...); err != nil {
-			return deletionOutcome(err)
-		}
-	}
-
-	current := &unstructured.Unstructured{}
-	current.SetGroupVersionKind(obj.GroupVersionKind())
-	if err := r.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
-		return deletionOutcome(err)
-	}
-	obj.SetFinalizers(current.GetFinalizers())
-	return false, nil
-}
-
-// deletionOutcome maps an API error met while deleting an object: NotFound means it is gone, a
-// Conflict means it changed meanwhile and is retried on the next pass.
-func deletionOutcome(err error) (bool, error) {
-	switch {
-	case apierrors.IsNotFound(err):
-		return true, nil
-	case apierrors.IsConflict(err):
+// deleteArgoObject deletes obj, keeping its finalizers, and reports whether it is gone: an object
+// without finalizers is removed at once, otherwise it stays until ArgoCD releases it.
+func (r *Reconciler) deleteArgoObject(ctx context.Context, obj *unstructured.Unstructured) (bool, error) {
+	if obj.GetDeletionTimestamp() != nil {
 		return false, nil
-	default:
+	}
+	if err := r.Delete(ctx, obj); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
 		return false, err
 	}
+	return len(obj.GetFinalizers()) == 0, nil
 }
 
-// heldBy describes the finalizers still holding obj, if any.
-func heldBy(obj client.Object) string {
-	if len(obj.GetFinalizers()) == 0 {
+// deletionDetails describes why obj is not deleted yet: the finalizers holding it and the errors
+// ArgoCD reported while deleting what it deployed.
+func deletionDetails(obj *unstructured.Unstructured) string {
+	var details []string
+	if finalizers := obj.GetFinalizers(); len(finalizers) > 0 {
+		details = append(details, "held by finalizers: "+strings.Join(finalizers, ", "))
+	}
+	conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	for _, c := range conditions {
+		cond, ok := c.(map[string]any)
+		if !ok || cond["type"] != argoCDDeletionErrorCondition {
+			continue
+		}
+		if message, ok := cond["message"].(string); ok && message != "" {
+			details = append(details, "ArgoCD deletion error: "+message)
+		}
+	}
+	if len(details) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" (held by finalizers: %s)", strings.Join(obj.GetFinalizers(), ", "))
+	return " (" + strings.Join(details, "; ") + ")"
 }
 
-// deleteArgoCDSecret deletes the Secret registering the cluster in ArgoCD, if the cluster owns it.
+// deleteArgoCDSecret deletes the Secret registering the cluster in ArgoCD, if the cluster owns it,
+// removing the operator finalizer that kept it while the cluster was being deleted.
 func (r *Reconciler) deleteArgoCDSecret(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	secret := &corev1.Secret{}
 	key := types.NamespacedName{Name: argoCDSecretName(cluster), Namespace: r.OperatorNamespace}
@@ -246,6 +251,13 @@ func (r *Reconciler) deleteArgoCDSecret(ctx context.Context, cluster *operatorv1
 	if !metav1.IsControlledBy(secret, cluster) {
 		logf.FromContext(ctx).Info("Not deleting ArgoCD cluster Secret controlled by another owner", "secret", key)
 		return nil
+	}
+	if controllerutil.ContainsFinalizer(secret, FinalizerName) {
+		patch := client.MergeFromWithOptions(secret.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		controllerutil.RemoveFinalizer(secret, FinalizerName)
+		if err := r.Patch(ctx, secret, patch); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to release ArgoCD cluster Secret %s: %w", key, err)
+		}
 	}
 	if err := r.Delete(ctx, secret); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("failed to delete ArgoCD cluster Secret %s: %w", key, err)

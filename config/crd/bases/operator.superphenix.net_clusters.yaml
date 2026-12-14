@@ -129,11 +129,13 @@ spec:
                   cleanupOnDeletion:
                     default: false
                     description: |-
-                      CleanupOnDeletion is passed to the Superphenix system chart as "cleanupOnDeletion": it adds the
-                      ArgoCD resources finalizer to the cluster's child Applications, so a child Application removed
-                      while the cluster is managed (e.g. a component being disabled) deletes what it deployed.
-                      It does not apply to the deletion of the Cluster itself: deleting a Cluster removes its ArgoCD
-                      Applications, AppProject and cluster Secret, but never anything running on the cluster.
+                      CleanupOnDeletion makes the deletion of the cluster also delete what Superphenix deployed on it.
+                      Deleting a Cluster always removes its ArgoCD Applications, AppProject and cluster Secret.
+                      When false, everything running on the cluster is left in place. When true, the ArgoCD resources
+                      finalizer is set on the cluster's child Applications (through the system chart's
+                      "cleanupOnDeletion" value) and on its talos-manager Application, so their deletion is cascaded
+                      to the cluster. This option is dangerous and should usually be set to true only before a
+                      deletion is planned to avoid any accident.
                     type: boolean
                   manual:
                     default: false

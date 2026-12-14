@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -101,6 +100,10 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 		if err := controllerutil.SetControllerReference(cluster, secret, r.Scheme); err != nil {
 			return err
 		}
+		// Keeps the Secret while the Cluster is deleted: with foreground deletion, the garbage
+		// collector would otherwise delete it right away, before ArgoCD used it to clean up the
+		// cluster. The Cluster deletion removes it last (deleteArgoCDSecret).
+		controllerutil.AddFinalizer(secret, FinalizerName)
 
 		// Prepare secret data
 		data := make(map[string][]byte)
@@ -136,8 +139,8 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 	if err != nil {
 		// An earlier reconcile may have registered this cluster with TLS verification disabled.
 		// Remove the operator-owned registration so ArgoCD stops using it.
-		if denied && metav1.IsControlledBy(secret, cluster) {
-			if delErr := r.Delete(ctx, secret); delErr != nil && !apierrors.IsNotFound(delErr) {
+		if denied {
+			if delErr := r.deleteArgoCDSecret(ctx, cluster); delErr != nil {
 				return errors.Join(err, delErr)
 			}
 			log.Info("Removed ArgoCD connection secret because insecure connections are not allowed", "Secret.Name", secretName)
