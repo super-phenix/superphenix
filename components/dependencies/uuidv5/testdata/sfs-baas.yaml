@@ -1,0 +1,7 @@
+# Exercises every template computing a UUIDv5. Used by uuidv5_test.go.
+organizationID: 5b0c7c43-6a1e-4c8f-9a39-2f2f3b9e1a10
+projectID: 0e7f6a1c-3d2b-4f6e-8b9a-1c2d3e4f5a6b
+location: az1
+backups:
+  once: {name: once, location: az1, type: Full}
+  nightly: {name: nightly, location: az1, type: Full, scheduled: true, schedule: "0 2 * * *", retention: {expiryTime: 720h}}

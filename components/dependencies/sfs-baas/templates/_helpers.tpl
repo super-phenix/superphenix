@@ -74,12 +74,6 @@ Returns the SPX effective ID of a resource
 {{- printf "spx-%s" (include "sfs-baas.getUUIDv5" (dict "NS" .projectID "NAME" .localID)) }}
 {{- end }}
 
-{{/*
-Generate UUIDv5 through external templating
-*/}}
-{{- define "sfs-baas.getUUIDv5" -}}
-{{- printf "<spx-uuidv5 %s %s>" .NS .NAME }}
-{{- end }}
 
 {{/*
 Resources to backup, grouped by type of resource

@@ -1,6 +1,6 @@
 # SFS-IAAS
 
-![Version: 1.4.0](https://img.shields.io/badge/Version-1.4.0-informational?style=flat-square)  ![Version: 1.4.0](https://img.shields.io/badge/Version-1.4.0-informational?style=flat-square)
+![Version: 1.4.1](https://img.shields.io/badge/Version-1.4.1-informational?style=flat-square)  ![Version: 1.4.1](https://img.shields.io/badge/Version-1.4.1-informational?style=flat-square)
 
 This Helm Chart is used by the self-service ArgoCDs of Superphenix to generate IaaS resources
 
@@ -111,7 +111,7 @@ false
 true
 </pre>
 </td>
-			<td>Let Kube-OVN autodetect the MTU of the subnets in this AZ. When disabled, `mtu` is used. A subnet's own `mtu` takes precedence over it. This parameter cannot be overriden by the user.</td>
+			<td>Autodetect the MTU of the subnets in this AZ. When disabled, `mtu` is used. A subnet's own `mtu` takes precedence over it. This parameter cannot be overriden by the user.</td>
 		</tr>
 		<tr>
 			<td>organizationID</td>
