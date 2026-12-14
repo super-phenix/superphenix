@@ -62,8 +62,10 @@ func (r *Reconciler) applyApplication(
 		if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
 			return err
 		}
-		// The finalizer makes ArgoCD delete what the Application deployed when it is deleted.
-		argocd.SetResourcesFinalizer(app, lifecycleOf(cluster).CleanupOnDeletion)
+		// Never an ArgoCD finalizer: deleting the Cluster deletes this Application (explicitly, or
+		// through the owner reference by the garbage collector, which may come first) and that
+		// must never delete what it deployed. Finalizers set by earlier versions are removed.
+		app.SetFinalizers(argocd.WithoutFinalizers(app.GetFinalizers()))
 		return unstructured.SetNestedMap(app.Object, spec, "spec")
 	})
 	return app, err

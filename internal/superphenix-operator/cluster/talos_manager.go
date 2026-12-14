@@ -199,7 +199,7 @@ func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operato
 		return err
 	}
 
-	name := fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name)
+	name := talosManagerAppName(cluster)
 	labels := map[string]string{version.ManagedLabel: "true"}
 	if _, err := r.applyApplication(ctx, cluster, name, labels, r.buildTalosManagerAppSpec(values)); err != nil {
 		log.Error(err, "Failed to reconcile talos-manager Application")

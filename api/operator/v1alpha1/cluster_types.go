@@ -70,6 +70,15 @@ const (
 
 	// ReasonDeleting is used when the cluster is being deleted.
 	ReasonDeleting = "Deleting"
+
+	// ReasonDeletingApplications is set on the Deleting condition while the cluster's ArgoCD
+	// Applications are being removed.
+	ReasonDeletingApplications = "DeletingApplications"
+	// ReasonDeletingAppProject is set on the Deleting condition while the cluster's ArgoCD
+	// AppProject is being removed.
+	ReasonDeletingAppProject = "DeletingAppProject"
+	// ReasonDeletionFailed is set on the Deleting condition when a deletion step fails.
+	ReasonDeletionFailed = "DeletionFailed"
 )
 
 // Values of ClusterStatus.Phase.
@@ -214,10 +223,11 @@ type ClusterLifecycleSpec struct {
 	// +kubebuilder:default=false
 	Manual bool `json:"manual,omitempty"`
 
-	// CleanupOnDeletion allows the cleanup of the cluster when it gets deleted.
-	// When set to true, deleting the cluster resource will automatically propagate the deletion
-	// to the target, with every application getting cascade deleted. This option is dangerous
-	// and should usually be set to true only before a deletion is planned to avoid any accident.
+	// CleanupOnDeletion is passed to the Superphenix system chart as "cleanupOnDeletion": it adds the
+	// ArgoCD resources finalizer to the cluster's child Applications, so a child Application removed
+	// while the cluster is managed (e.g. a component being disabled) deletes what it deployed.
+	// It does not apply to the deletion of the Cluster itself: deleting a Cluster removes its ArgoCD
+	// Applications, AppProject and cluster Secret, but never anything running on the cluster.
 	// +optional
 	// +kubebuilder:default=false
 	CleanupOnDeletion bool `json:"cleanupOnDeletion,omitempty"`

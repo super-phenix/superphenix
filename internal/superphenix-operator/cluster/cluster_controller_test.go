@@ -1251,7 +1251,7 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(isLocal).To(BeTrue())
 		})
 
-		It("should set cleanupOnDeletion to true in Helm values and add finalizer when CleanupOnDeletion is true", func() {
+		It("should pass cleanupOnDeletion to the Helm values but never add an ArgoCD finalizer to the root Application", func() {
 			clusterName := "cleanup-cluster"
 			clusterNamespace := "default"
 			clusterNamespacedName := types.NamespacedName{
@@ -1307,8 +1307,8 @@ var _ = Describe("Cluster Controller", func() {
 			})
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: "default"}, app)).To(Succeed())
 
-			// Verify finalizer
-			Expect(app.GetFinalizers()).To(ContainElement("resources-finalizer.argocd.argoproj.io"))
+			// Deleting the root Application must never delete what it deployed.
+			Expect(app.GetFinalizers()).NotTo(ContainElement("resources-finalizer.argocd.argoproj.io"))
 
 			// Verify Helm values
 			cleanupOnDeletion, found, _ := unstructured.NestedBool(app.Object, "spec", "source", "helm", "valuesObject", "cleanupOnDeletion")

@@ -184,7 +184,7 @@ func (r *Reconciler) runPXEPhase(ctx context.Context, config TalosManagerConfigu
 // by the cluster is left alone.
 func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
-	name := fmt.Sprintf("%s-%s", TalosManagerApp, cluster.Name)
+	name := talosManagerAppName(cluster)
 
 	existing := &unstructured.Unstructured{}
 	existing.SetGroupVersionKind(argocd.ApplicationGVK)

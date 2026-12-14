@@ -1,9 +1,10 @@
 package argocd
 
 import (
+	"slices"
+	"strings"
+
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 // Group and Version of the ArgoCD API.
@@ -16,6 +17,10 @@ const (
 // before the object itself is removed.
 const ResourcesFinalizer = "resources-finalizer.argocd.argoproj.io"
 
+// finalizerDomain is shared by every ArgoCD finalizer: the resources finalizer and its
+// "/foreground" and "/background" variants, and the post-delete hook finalizers.
+const finalizerDomain = "argocd.argoproj.io"
+
 var (
 	// ApplicationGVK is the GroupVersionKind of an ArgoCD Application.
 	ApplicationGVK = schema.GroupVersionKind{Group: Group, Version: Version, Kind: "Application"}
@@ -25,11 +30,11 @@ var (
 	AppProjectGVK = schema.GroupVersionKind{Group: Group, Version: Version, Kind: "AppProject"}
 )
 
-// SetResourcesFinalizer adds or removes ResourcesFinalizer on obj depending on enabled.
-func SetResourcesFinalizer(obj client.Object, enabled bool) {
-	if enabled {
-		controllerutil.AddFinalizer(obj, ResourcesFinalizer)
-	} else {
-		controllerutil.RemoveFinalizer(obj, ResourcesFinalizer)
-	}
+// WithoutFinalizers returns finalizers without the ArgoCD ones. An Application without them is
+// deleted by ArgoCD without deleting (or running post-delete hooks on) what it deployed.
+// The input slice is not modified.
+func WithoutFinalizers(finalizers []string) []string {
+	return slices.DeleteFunc(slices.Clone(finalizers), func(f string) bool {
+		return strings.Contains(f, finalizerDomain)
+	})
 }

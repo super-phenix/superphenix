@@ -129,10 +129,11 @@ spec:
                   cleanupOnDeletion:
                     default: false
                     description: |-
-                      CleanupOnDeletion allows the cleanup of the cluster when it gets deleted.
-                      When set to true, deleting the cluster resource will automatically propagate the deletion
-                      to the target, with every application getting cascade deleted. This option is dangerous
-                      and should usually be set to true only before a deletion is planned to avoid any accident.
+                      CleanupOnDeletion is passed to the Superphenix system chart as "cleanupOnDeletion": it adds the
+                      ArgoCD resources finalizer to the cluster's child Applications, so a child Application removed
+                      while the cluster is managed (e.g. a component being disabled) deletes what it deployed.
+                      It does not apply to the deletion of the Cluster itself: deleting a Cluster removes its ArgoCD
+                      Applications, AppProject and cluster Secret, but never anything running on the cluster.
                     type: boolean
                   manual:
                     default: false

@@ -80,7 +80,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 	}
 
 	// The secret used by ArgoCD to connect to the cluster.
-	secretName := fmt.Sprintf("argocd-secret-%s", cluster.Name)
+	secretName := argoCDSecretName(cluster)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      secretName,
