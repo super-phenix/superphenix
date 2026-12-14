@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,10 +94,10 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 	if err != nil {
 		return nil, fmt.Errorf("failed to get root Application %s: %w", cluster.Name, err)
 	}
-	// An Application of that name controlled by another owner (e.g. the talos-manager Application of
-	// a Cluster named "foo", for a Cluster named "talos-manager-foo") is left alone.
-	if root != nil && !metav1.IsControlledBy(root, cluster) {
-		logf.FromContext(ctx).Info("Not deleting root Application controlled by another owner", "application", root.GetName())
+	// An Application of that name that belongs to another owner (e.g. the talos-manager Application
+	// of a Cluster named "foo", for a Cluster named "talos-manager-foo") is left alone.
+	if root != nil && !belongsToCluster(root, cluster) {
+		logf.FromContext(ctx).Info("Not deleting root Application of another owner", "application", root.GetName())
 		root = nil
 	}
 	if root != nil {
@@ -117,8 +118,8 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 	}
 
 	// 2. Child Applications the root Application did not delete (e.g. no longer part of its chart,
-	// or the root was removed without its finalizer) and talos-manager. They are deleted with their
-	// own finalizers, if any.
+	// or the root was removed without its finalizer) and talos-manager. They are deleted with the
+	// ArgoCD finalizer only when cleanupOnDeletion is set.
 	apps, err := r.listSubApplications(ctx, cluster)
 	if err != nil {
 		return nil, err
@@ -127,17 +128,17 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 	if err != nil {
 		return nil, fmt.Errorf("failed to get talos-manager Application: %w", err)
 	}
-	if talosManager != nil && metav1.IsControlledBy(talosManager, cluster) {
-		// The operator sets its finalizer itself: make it match cleanupOnDeletion, which may have
-		// changed since the last reconcile.
-		if err := r.setTalosManagerFinalizer(ctx, cluster, talosManager); err != nil {
-			return nil, err
-		}
+	if talosManager != nil && belongsToCluster(talosManager, cluster) {
 		apps = append(apps, *talosManager)
 	}
 
 	var remaining []string
 	for i := range apps {
+		// No chart renders these Applications any more: the operator makes their finalizer match
+		// cleanupOnDeletion, which may have changed since they were created.
+		if err := r.setCascadeFinalizer(ctx, &apps[i], lifecycleOf(cluster).CleanupOnDeletion); err != nil {
+			return nil, err
+		}
 		gone, err := r.deleteArgoObject(ctx, &apps[i])
 		if err != nil {
 			return nil, fmt.Errorf("failed to delete Application %s: %w", apps[i].GetName(), err)
@@ -245,7 +246,7 @@ func (r *Reconciler) applyDeletionPolicy(
 				root.GetName(), lc.CleanupOnDeletion),
 		}, nil
 	}
-	return rootSyncPending(root, lc.CleanupOnDeletion), nil
+	return r.rootSyncPending(ctx, root, lc.CleanupOnDeletion)
 }
 
 // updateAppProjectForDeletion updates the spec of the cluster's AppProject, if it exists, so it no
@@ -292,11 +293,22 @@ func (r *Reconciler) updateRootApplicationForDeletion(
 	return root.GetResourceVersion() != resourceVersion, nil
 }
 
+// argoCDSpecErrorConditions are the Application conditions ArgoCD sets when it cannot compare the
+// Application with its source (e.g. an unavailable chart revision): its status no longer tells
+// whether the child Applications match the current spec.
+var argoCDSpecErrorConditions = []string{"ComparisonError", "InvalidSpecError"}
+
 // rootSyncPending reports whether ArgoCD still has to sync the root Application with its current
-// spec. It is done once ArgoCD compared the root with its current source and every child
-// Application is in sync, apart from those only waiting to be pruned: they are deleted afterwards
-// with their own finalizers.
-func rootSyncPending(root *unstructured.Unstructured, cleanupOnDeletion bool) *pendingDeletion {
+// spec. It is done once ArgoCD successfully compared the root with its current source and every
+// child Application is in sync, apart from those only waiting to be pruned: the chart no longer
+// renders them, so the operator sets their finalizer itself (setCascadeFinalizer) before the root
+// deletion cascades to them.
+//
+// A sync running for longer than SyncTimeout is terminated, as the periodic sync does: deletion
+// then waits for the next one.
+func (r *Reconciler) rootSyncPending(
+	ctx context.Context, root *unstructured.Unstructured, cleanupOnDeletion bool,
+) (*pendingDeletion, error) {
 	waiting := func(what string) *pendingDeletion {
 		return &pendingDeletion{
 			reason: operatorv1alpha1.ReasonApplyingDeletionPolicy,
@@ -304,52 +316,97 @@ func rootSyncPending(root *unstructured.Unstructured, cleanupOnDeletion bool) *p
 				what, root.GetName(), cleanupOnDeletion),
 		}
 	}
+	blocked := func(problem, details string) *pendingDeletion {
+		return &pendingDeletion{
+			reason: operatorv1alpha1.ReasonDeletionBlockedBySyncFailure,
+			message: fmt.Sprintf("ArgoCD failed to %s the root Application %s with cleanupOnDeletion=%t (%s). "+
+				"Fix the error, or sync the root Application, to go on with the deletion.",
+				problem, root.GetName(), cleanupOnDeletion, details),
+		}
+	}
 
 	phase, _, _ := unstructured.NestedString(root.Object, "status", "operationState", "phase")
-	if phase == operationPhaseRunning || phase == operationPhaseTerminating {
-		return waiting("sync")
+	switch phase {
+	case operationPhaseTerminating:
+		return waiting("terminate a stale sync of"), nil
+	case operationPhaseRunning:
+		if !r.operationStale(root) {
+			return waiting("sync"), nil
+		}
+		if err := r.terminateOperation(ctx, root); client.IgnoreNotFound(err) != nil && !apierrors.IsConflict(err) {
+			return nil, fmt.Errorf("failed to terminate the stale sync of root Application %s: %w", root.GetName(), err)
+		}
+		logf.FromContext(ctx).Info("Requested termination of stale sync", "name", root.GetName(), "syncTimeout", r.SyncTimeout)
+		return waiting("terminate a stale sync of"), nil
 	}
+
+	conditions, _, _ := unstructured.NestedSlice(root.Object, "status", "conditions")
+	for _, c := range conditions {
+		cond, ok := c.(map[string]any)
+		if ok && slices.Contains(argoCDSpecErrorConditions, fmt.Sprint(cond["type"])) {
+			return blocked("compare", fmt.Sprintf("%v: %v", cond["type"], cond["message"])), nil
+		}
+	}
+
 	source, _, _ := unstructured.NestedMap(root.Object, "spec", "source")
 	compared, found, _ := unstructured.NestedMap(root.Object, "status", "sync", "comparedTo", "source")
 	if !found || !equality.Semantic.DeepEqual(source, compared) {
-		return waiting("refresh")
+		return waiting("refresh"), nil
 	}
 
 	var outOfSync []string
 	resources, _, _ := unstructured.NestedSlice(root.Object, "status", "resources")
 	for _, res := range resources {
 		resource, ok := res.(map[string]any)
-		if !ok || resource["status"] == "Synced" || resource["requiresPruning"] == true {
+		if !ok || resource["status"] == "Synced" {
+			continue
+		}
+		if resource["requiresPruning"] == true {
+			if err := r.setPrunedChildFinalizer(ctx, resource, cleanupOnDeletion); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		outOfSync = append(outOfSync, fmt.Sprintf("%v/%v", resource["kind"], resource["name"]))
 	}
 	if len(outOfSync) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	if phase == operationPhaseFailed || phase == operationPhaseError {
 		message, _, _ := unstructured.NestedString(root.Object, "status", "operationState", "message")
-		return &pendingDeletion{
-			reason: operatorv1alpha1.ReasonDeletionBlockedBySyncFailure,
-			message: fmt.Sprintf("ArgoCD failed to sync the root Application %s with cleanupOnDeletion=%t (%s). "+
-				"Fix the error, or sync the root Application, to go on with the deletion. Out of sync: %s",
-				root.GetName(), cleanupOnDeletion, message, strings.Join(outOfSync, ", ")),
-		}
+		return blocked("sync", message+". Out of sync: "+strings.Join(outOfSync, ", ")), nil
 	}
 	return &pendingDeletion{
 		reason: operatorv1alpha1.ReasonApplyingDeletionPolicy,
 		message: fmt.Sprintf("Waiting for ArgoCD to sync the root Application %s with cleanupOnDeletion=%t. Out of sync: %s",
 			root.GetName(), cleanupOnDeletion, strings.Join(outOfSync, ", ")),
-	}
+	}, nil
 }
 
-// setTalosManagerFinalizer sets the ArgoCD finalizer of the talos-manager Application according to
-// cleanupOnDeletion, unless it is already being deleted.
-func (r *Reconciler) setTalosManagerFinalizer(
-	ctx context.Context, cluster *operatorv1alpha1.Cluster, app *unstructured.Unstructured,
-) error {
-	cascade := lifecycleOf(cluster).CleanupOnDeletion
+// setPrunedChildFinalizer sets the ArgoCD finalizer of a child Application the root Application only
+// waits to prune according to cleanupOnDeletion. Other resources are ignored.
+func (r *Reconciler) setPrunedChildFinalizer(ctx context.Context, resource map[string]any, cascade bool) error {
+	if resource["group"] != argocd.ApplicationGVK.Group || resource["kind"] != argocd.ApplicationGVK.Kind {
+		return nil
+	}
+	name, _ := resource["name"].(string)
+	if namespace, _ := resource["namespace"].(string); name == "" || (namespace != "" && namespace != r.OperatorNamespace) {
+		return nil
+	}
+	app, err := r.getArgoObject(ctx, argocd.ApplicationGVK, name)
+	if err != nil {
+		return fmt.Errorf("failed to get Application %s: %w", name, err)
+	}
+	if app == nil {
+		return nil
+	}
+	return r.setCascadeFinalizer(ctx, app, cascade)
+}
+
+// setCascadeFinalizer adds or removes the ArgoCD finalizer of an Application, unless it is already
+// being deleted.
+func (r *Reconciler) setCascadeFinalizer(ctx context.Context, app *unstructured.Unstructured, cascade bool) error {
 	if app.GetDeletionTimestamp() != nil || controllerutil.ContainsFinalizer(app, argocd.ResourcesFinalizer) == cascade {
 		return nil
 	}
@@ -447,7 +504,14 @@ func (r *Reconciler) deleteArgoCDSecret(ctx context.Context, cluster *operatorv1
 			return false, fmt.Errorf("failed to delete ArgoCD cluster Secret %s: %w", key, err)
 		}
 	}
-	return len(secret.Finalizers) == 0, nil
+	// Another controller may have added a finalizer meanwhile: only a live read tells it is gone.
+	if err := r.Get(ctx, key, &corev1.Secret{}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("failed to get ArgoCD cluster Secret %s: %w", key, err)
+	}
+	return false, nil
 }
 
 // removeFinalizer releases the Cluster. It re-reads the Cluster on conflicts: the garbage collector

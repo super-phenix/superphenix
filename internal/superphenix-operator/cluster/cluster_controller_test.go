@@ -177,8 +177,9 @@ var _ = Describe("Cluster Controller", func() {
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: resourceName, Namespace: "default"}, argoCDApp)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(argoCDApp.GetName()).To(Equal(resourceName))
-			Expect(argoCDApp.GetOwnerReferences()).To(HaveLen(1))
-			Expect(argoCDApp.GetOwnerReferences()[0].Name).To(Equal(resourceName))
+			// Tied to the Cluster by label only, so the garbage collector never deletes it.
+			Expect(argoCDApp.GetOwnerReferences()).To(BeEmpty())
+			Expect(argoCDApp.GetLabels()).To(HaveKeyWithValue(version.ClusterLabel, resourceName))
 			// Always set: deleting the root Application deletes the child Applications.
 			Expect(argoCDApp.GetFinalizers()).To(ContainElement("resources-finalizer.argocd.argoproj.io"))
 

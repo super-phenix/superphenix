@@ -45,8 +45,9 @@ func (r *Reconciler) reconcileApplication(ctx context.Context, cluster *operator
 }
 
 // applyApplication creates or updates an ArgoCD Application of the cluster in the operator
-// namespace, owned by the Cluster, with the given labels (other labels are kept) and spec. With
-// cascade set, it carries the ArgoCD resources finalizer: deleting it deletes what it deployed.
+// namespace, with the given labels (other labels are kept) and spec. It is tied to the cluster by
+// the ClusterLabel, without owner reference (see claimApplication). With cascade set, it carries
+// the ArgoCD resources finalizer: deleting it deletes what it deployed.
 func (r *Reconciler) applyApplication(
 	ctx context.Context, cluster *operatorv1alpha1.Cluster, name string, labels map[string]string, spec map[string]any,
 	cascade bool,
@@ -57,16 +58,17 @@ func (r *Reconciler) applyApplication(
 	app.SetNamespace(r.OperatorNamespace)
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, app, func() error {
+		if err := claimApplication(app, cluster); err != nil {
+			return err
+		}
 		merged := app.GetLabels()
 		if merged == nil {
 			merged = map[string]string{}
 		}
 		maps.Copy(merged, labels)
+		merged[version.ClusterLabel] = cluster.Name
 		app.SetLabels(merged)
 
-		if err := controllerutil.SetControllerReference(cluster, app, r.Scheme); err != nil {
-			return err
-		}
 		argocd.SetResourcesFinalizer(app, cascade)
 		return unstructured.SetNestedMap(app.Object, spec, "spec")
 	})

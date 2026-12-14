@@ -142,7 +142,8 @@ var _ = Describe("Cluster deletion", func() {
 	}
 
 	It("removes the ArgoCD objects in order and leaves the cluster's workloads when cleanupOnDeletion is false", func() {
-		cluster, key := setup("deletion-default", false)
+		// The child carries a stale ArgoCD finalizer, from an earlier cleanupOnDeletion=true.
+		cluster, key := setup("deletion-default", false, argocd.ResourcesFinalizer)
 		createApp(cluster, talosManagerAppName(cluster), map[string]string{version.ManagedLabel: "true"}, true)
 		createApp(cluster, "unrelated", map[string]string{version.ClusterLabel: "another-cluster"}, false)
 		DeferCleanup(func() {
@@ -168,7 +169,7 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(child.GetDeletionTimestamp()).To(BeNil())
 		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletingApplications))
 
-		By("deleting the remaining child and talos-manager Applications once ArgoCD released the root")
+		By("deleting the remaining child and talos-manager Applications without the ArgoCD finalizer once ArgoCD released the root")
 		release(argocd.ApplicationGVK, cluster.Name)
 		reconcileDeleting(key)
 		for _, n := range []string{cluster.Name + "-rook", talosManagerAppName(cluster)} {
@@ -332,12 +333,23 @@ var _ = Describe("Cluster deletion", func() {
 	})
 
 	It("does not delete an Application named after the Cluster but controlled by another owner", func() {
-		owner, _ := setup("deletion-foreign-owner", false)
+		owner := &operatorv1alpha1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "deletion-foreign-owner", Namespace: ns},
+			Spec: operatorv1alpha1.ClusterSpec{
+				DeploymentTopology: operatorv1alpha1.DeploymentTopologyHyperconverged,
+				Region:             "eu-west-1",
+				AvailabilityZone:   "eu-west-1a",
+				Connection:         &operatorv1alpha1.ClusterConnectionSpec{Mode: operatorv1alpha1.ConnectionModeLocal},
+			},
+		}
+		Expect(k8sClient.Create(ctx, owner)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, owner))).To(Succeed()) })
 		// For instance the talos-manager Application of another Cluster: talos-manager-<name>.
+		// Cleanups run in reverse order: it is deleted before its owner.
 		createApp(owner, "deletion-foreign-root", nil, true)
 		DeferCleanup(func() {
 			if app, err := get(argocd.ApplicationGVK, "deletion-foreign-root"); err == nil {
-				_ = k8sClient.Delete(ctx, app)
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, app))).To(Succeed())
 			}
 		})
 
@@ -434,8 +446,40 @@ var _ = Describe("Cluster deletion", func() {
 		reconcileDeleting(key)
 		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonApplyingDeletionPolicy))
 
+		By("blocking while ArgoCD cannot compare the root Application, telling the user")
+		markRootSynced(cluster.Name)
+		root, err = get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unstructured.SetNestedSlice(root.Object, []any{map[string]any{
+			"type": "ComparisonError", "message": "chart revision not found",
+		}}, "status", "conditions")).To(Succeed())
+		Expect(k8sClient.Update(ctx, root)).To(Succeed())
+		reconcileDeleting(key)
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonDeletionBlockedBySyncFailure))
+		Expect(k8sClient.Get(ctx, key, cluster)).To(Succeed())
+		Expect(meta.FindStatusCondition(cluster.Status.Conditions, operatorv1alpha1.ConditionTypeDeleting).Message).
+			To(ContainSubstring("chart revision not found"))
+
+		By("terminating a sync running for longer than SyncTimeout")
+		root, err = get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		unstructured.RemoveNestedField(root.Object, "status", "conditions")
+		Expect(unstructured.SetNestedMap(root.Object, map[string]any{
+			"phase":     "Running",
+			"startedAt": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+			"operation": map[string]any{"sync": map[string]any{}},
+		}, "status", "operationState")).To(Succeed())
+		Expect(k8sClient.Update(ctx, root)).To(Succeed())
+		reconcileDeleting(key)
+		Expect(deletingReason(key)).To(Equal(operatorv1alpha1.ReasonApplyingDeletionPolicy))
+		root, err = get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.GetDeletionTimestamp()).To(BeNil())
+		phase, _, _ := unstructured.NestedString(root.Object, "status", "operationState", "phase")
+		Expect(phase).To(Equal("Terminating"))
+
 		By("blocking on a failed sync of an out-of-sync child, telling the user")
-		child := map[string]any{"kind": "Application", "name": cluster.Name + "-rook", "status": "OutOfSync"}
+		child := map[string]any{"group": "argoproj.io", "kind": "Application", "name": cluster.Name + "-rook", "status": "OutOfSync"}
 		markRootSynced(cluster.Name, child)
 		root, err = get(argocd.ApplicationGVK, cluster.Name)
 		Expect(err).NotTo(HaveOccurred())
@@ -453,13 +497,16 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(meta.FindStatusCondition(cluster.Status.Conditions, operatorv1alpha1.ConditionTypeDeleting).Message).
 			To(And(ContainSubstring("boom"), ContainSubstring(cluster.Name+"-rook")))
 
-		By("going on once only pruning is left")
+		By("going on once only pruning is left, with the new finalizer set on the child to prune")
 		child["status"], child["requiresPruning"] = "OutOfSync", true
 		markRootSynced(cluster.Name, child)
 		reconcileDeleting(key)
 		root, err = get(argocd.ApplicationGVK, cluster.Name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(root.GetDeletionTimestamp()).NotTo(BeNil())
+		pruned, err := get(argocd.ApplicationGVK, cluster.Name+"-rook")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pruned.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
 
 		By("setting the talos-manager finalizer to the new value before deleting it")
 		release(argocd.ApplicationGVK, cluster.Name)
@@ -470,6 +517,33 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(talosManager.GetFinalizers()).To(ContainElement(argocd.ResourcesFinalizer))
 
 		release(argocd.ApplicationGVK, talosManagerAppName(cluster))
+		release(argocd.ApplicationGVK, cluster.Name+"-rook")
+		reconcileDeleting(key)
+		release(argocd.AppProjectGVK, cluster.Name)
+		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
+	})
+
+	It("removes the Cluster owner reference set on the root Application by earlier versions", func() {
+		cluster, key := setup("deletion-legacy-owner", false)
+		root, err := get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.GetOwnerReferences()).To(BeEmpty())
+		Expect(controllerutil.SetControllerReference(cluster, root, k8sClient.Scheme())).To(Succeed())
+		Expect(k8sClient.Update(ctx, root)).To(Succeed())
+
+		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		root, err = get(argocd.ApplicationGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(root.GetOwnerReferences()).To(BeEmpty())
+		Expect(root.GetLabels()).To(HaveKeyWithValue(version.ClusterLabel, cluster.Name))
+
+		markRootSynced(cluster.Name)
+		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
+		reconcileDeleting(key)
+		release(argocd.ApplicationGVK, cluster.Name)
 		reconcileDeleting(key)
 		release(argocd.AppProjectGVK, cluster.Name)
 		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})

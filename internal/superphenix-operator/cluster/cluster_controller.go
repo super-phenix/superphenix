@@ -203,7 +203,7 @@ func (r *Reconciler) reconcileCluster(ctx context.Context, cluster *operatorv1al
 	talos := r.runTalosPhase(ctx, cluster)
 
 	// Try to start the ArgoCD Application watch if not already started.
-	r.ArgoCDWatcher.EnsureWatch(ctx, &operatorv1alpha1.Cluster{})
+	r.ArgoCDWatcher.EnsureWatch(ctx, handler.TypedEnqueueRequestsFromMapFunc(r.clusterForApplication))
 
 	update := statusUpdate{App: argo.App, Health: conn.Health, Err: firstError(argo.Err, talos.Err)}
 	if res, err := r.syncStatus(ctx, cluster, update); err != nil || !res.IsZero() {

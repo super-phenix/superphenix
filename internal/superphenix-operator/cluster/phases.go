@@ -7,7 +7,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -175,8 +174,8 @@ func (r *Reconciler) runPXEPhase(ctx context.Context, config TalosManagerConfigu
 }
 
 // removeTalosManager deletes the cluster's talos-manager Application, if any. It is used when the
-// cluster switched to the Unmanaged Talos mode. An Application with that name that is not controlled
-// by the cluster is left alone.
+// cluster switched to the Unmanaged Talos mode. An Application with that name that does not belong
+// to the cluster is left alone.
 func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 	name := talosManagerAppName(cluster)
@@ -190,8 +189,8 @@ func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1
 		log.Error(err, "Failed to get ArgoCD Application", "name", name)
 		return err
 	}
-	if !metav1.IsControlledBy(existing, cluster) {
-		log.Info("Not deleting talos-manager Application controlled by another owner", "name", name)
+	if !belongsToCluster(existing, cluster) {
+		log.Info("Not deleting talos-manager Application of another owner", "name", name)
 		return nil
 	}
 

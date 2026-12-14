@@ -59,9 +59,7 @@ func (r *Reconciler) runPeriodicSync(ctx context.Context, cluster *operatorv1alp
 			busy = true
 		case operationPhaseRunning:
 			busy = true
-			// An unparseable startedAt is treated as "just started" to avoid spurious aborts.
-			startedAtStr, _, _ := unstructured.NestedString(apps[i].Object, "status", "operationState", "startedAt")
-			if startedAt, err := time.Parse(time.RFC3339, startedAtStr); err == nil && time.Since(startedAt) >= r.SyncTimeout {
+			if r.operationStale(&apps[i]) {
 				stuck = append(stuck, &apps[i])
 			}
 		}
@@ -107,6 +105,14 @@ func (r *Reconciler) listAllApplications(ctx context.Context, cluster *operatorv
 		return nil, err
 	}
 	return append([]unstructured.Unstructured{*rootApp}, subApps...), nil
+}
+
+// operationStale reports whether the operation of app has been running for at least SyncTimeout.
+// An unparseable startedAt is treated as "just started" to avoid spurious aborts.
+func (r *Reconciler) operationStale(app *unstructured.Unstructured) bool {
+	startedAtStr, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "startedAt")
+	startedAt, err := time.Parse(time.RFC3339, startedAtStr)
+	return err == nil && time.Since(startedAt) >= r.SyncTimeout
 }
 
 // terminateOperation sets status.operationState.phase to Terminating, as `argocd app terminate-op`
