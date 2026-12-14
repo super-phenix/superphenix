@@ -242,11 +242,13 @@ type ClusterLifecycleSpec struct {
 
 	// CleanupOnDeletion makes the deletion of the cluster also delete what Superphenix deployed on it.
 	// Deleting a Cluster always removes its ArgoCD Applications, AppProject and cluster Secret.
-	// When false, everything running on the cluster is left in place. When true, the ArgoCD resources
-	// finalizer is set on the cluster's child Applications (through the system chart's
-	// "cleanupOnDeletion" value) and on its talos-manager Application, so their deletion is cascaded
-	// to the cluster. This option is dangerous and should usually be set to true only before a
-	// deletion is planned to avoid any accident.
+	// When false, what is running on the cluster is left in place, except for the applications that
+	// opted in individually with "apps.<name>.automation.cleanupOnDeletion" in systemConfiguration.
+	// When true, the ArgoCD resources finalizer is set on all the cluster's child Applications
+	// (through the system chart's "cleanupOnDeletion" value) and on its talos-manager Application, so
+	// their deletion is cascaded to the cluster. Child Applications no longer rendered by the chart
+	// follow this field only. This option is dangerous and should usually be set to true only before
+	// a deletion is planned to avoid any accident.
 	// +optional
 	// +kubebuilder:default=false
 	CleanupOnDeletion bool `json:"cleanupOnDeletion,omitempty"`

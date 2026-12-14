@@ -157,3 +157,23 @@ func TestRunPeriodicSyncWithoutRootApplication(t *testing.T) {
 		t.Errorf("triggered = %v, operation = %v, want the child synced", triggered, states["c1-coredns"].operation)
 	}
 }
+
+// talos-manager carries the ClusterLabel to be tied to its Cluster, but is not deployed by the root
+// Application: the periodic sync leaves it alone, as before it had the label.
+func TestRunPeriodicSyncSkipsTalosManager(t *testing.T) {
+	talosManager := TalosManagerApp + "-c1"
+	triggered, states := runPeriodicSyncOn(t,
+		testApplication("c1", "", time.Time{}),
+		testApplication("c1-rook", "", time.Time{}),
+		testApplication(talosManager, "", time.Time{}),
+	)
+	if !triggered {
+		t.Fatal("expected a periodic sync")
+	}
+	if states["c1-rook"].operation == nil {
+		t.Error("c1-rook: expected a sync operation")
+	}
+	if states[talosManager].operation != nil {
+		t.Errorf("%s: unexpected sync operation %v", talosManager, states[talosManager].operation)
+	}
+}

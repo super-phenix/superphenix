@@ -1160,8 +1160,8 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(found).To(BeTrue())
 			automated, automatedFound, _ := unstructured.NestedMap(syncPolicy, "automated")
 			Expect(automatedFound).To(BeTrue())
-			// The root Application keeps auto-sync enabled: the AppProject's sync window blocks it.
-			Expect(automated["enabled"]).To(BeEquivalentTo(true))
+			// Disabled in the same write as the spec, on top of the AppProject's sync window.
+			Expect(automated["enabled"]).To(BeEquivalentTo(false))
 
 			retry, found, _ := unstructured.NestedMap(syncPolicy, "retry")
 			Expect(found).To(BeTrue())

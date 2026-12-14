@@ -97,14 +97,15 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 	}
 	lifecycle := lifecycleOf(cluster)
 
-	// The root Application always syncs automatically: it only deploys the child Applications,
-	// which forceManual keeps manual in manual mode. Keeping them up to date is what keeps their
+	// The root Application syncs automatically, manual mode included: it only deploys the child
+	// Applications, which forceManual keeps manual. Keeping them up to date is what keeps their
 	// finalizers matching cleanupOnDeletion. In manual mode, child Applications removed from the
 	// chart are only pruned by a manual sync, as pruning one with the ArgoCD finalizer deletes its
-	// workloads. While paused, the AppProject's sync window blocks every sync.
+	// workloads. While paused, auto-sync is disabled in the same write as the new spec, on top of
+	// the AppProject's sync window, which ArgoCD may only see after the new spec.
 	syncPolicy := map[string]any{
 		"automated": map[string]any{
-			"enabled":  true,
+			"enabled":  !lifecycle.Pause,
 			"prune":    !lifecycle.Manual,
 			"selfHeal": true,
 		},

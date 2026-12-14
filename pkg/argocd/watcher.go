@@ -7,10 +7,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -20,8 +18,6 @@ import (
 
 // Watcher handles dynamic watching of ArgoCD Applications.
 type Watcher struct {
-	client.Client
-	Scheme     *runtime.Scheme
 	RestMapper meta.RESTMapper
 	Controller controller.Controller
 	Cache      cache.Cache
@@ -30,12 +26,8 @@ type Watcher struct {
 }
 
 // NewWatcher creates a new ArgoCD watcher.
-func NewWatcher(
-	c client.Client, scheme *runtime.Scheme, mapper meta.RESTMapper, ctrl controller.Controller, informers cache.Cache,
-) *Watcher {
+func NewWatcher(mapper meta.RESTMapper, ctrl controller.Controller, informers cache.Cache) *Watcher {
 	return &Watcher{
-		Client:     c,
-		Scheme:     scheme,
 		RestMapper: mapper,
 		Controller: ctrl,
 		Cache:      informers,

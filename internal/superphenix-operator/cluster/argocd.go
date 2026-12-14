@@ -10,7 +10,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -69,7 +68,29 @@ func (c *connectionData) argoCDConfig() map[string]any {
 
 // reconcileArgoCDSecret ensures the secret used by ArgoCD to connect to the clusters is up to date
 // with the connection configuration from the Cluster CRD.
+//
+// The Secret carries the operator finalizer, which only has to hold it while the Cluster is
+// deleted. A Secret deleted while the Cluster is managed (e.g. to force its re-creation) is
+// released, then re-created once gone: other finalizers may still hold it.
 func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
+	err := r.applyArgoCDSecret(ctx, cluster)
+	if !errors.Is(err, errSecretTerminating) {
+		return err
+	}
+	gone, err := r.deleteArgoCDSecret(ctx, cluster)
+	if err != nil {
+		return err
+	}
+	if !gone {
+		return fmt.Errorf("%w: waiting for the finalizers of other controllers to release %s before re-creating it",
+			errSecretTerminating, argoCDSecretName(cluster))
+	}
+	return r.applyArgoCDSecret(ctx, cluster)
+}
+
+// applyArgoCDSecret creates or updates the ArgoCD cluster Secret. It returns errSecretTerminating,
+// without writing, when the Secret is being deleted.
+func (r *Reconciler) applyArgoCDSecret(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 
 	// Only populate data for remote clusters. ArgoCD will create an "in-cluster" config
@@ -88,24 +109,12 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 		},
 	}
 
-	// The finalizer only has to hold the Secret while the Cluster is deleted. A Secret deleted
-	// while the Cluster is managed (e.g. to force its re-creation) is released, then re-created.
-	// It is only re-created once gone: other finalizers may still hold it.
-	if err := r.Get(ctx, client.ObjectKeyFromObject(secret), secret); err == nil && secret.DeletionTimestamp != nil {
-		gone, err := r.deleteArgoCDSecret(ctx, cluster)
-		if err != nil {
-			return err
-		}
-		if !gone {
-			return fmt.Errorf("%w: waiting for the finalizers of other controllers to release %s before re-creating it",
-				errSecretTerminating, secretName)
-		}
-		secret = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: r.OperatorNamespace}}
-	}
-
 	// Create or update the secret
 	denied := false
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
+		if secret.DeletionTimestamp != nil {
+			return errSecretTerminating
+		}
 		if secret.Labels == nil {
 			secret.Labels = make(map[string]string)
 		}

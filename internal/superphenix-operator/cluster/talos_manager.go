@@ -200,7 +200,7 @@ func (r *Reconciler) reconcileTalosManager(ctx context.Context, cluster *operato
 	}
 
 	name := talosManagerAppName(cluster)
-	labels := map[string]string{version.ManagedLabel: "true", version.ClusterLabel: cluster.Name}
+	labels := map[string]string{version.ManagedLabel: "true"}
 	if _, err := r.applyApplication(ctx, cluster, name, labels, r.buildTalosManagerAppSpec(values),
 		// talos-manager deploys the TalosCluster that talos-operator manages the cluster's machines
 		// from: only delete it with the Application when the user asked for the cluster's cleanup.

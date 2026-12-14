@@ -152,7 +152,7 @@ var _ = Describe("Cluster deletion", func() {
 			}
 		})
 
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: legacyClustersConfigMapName, Namespace: ns},
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: LegacyClustersConfigMapName, Namespace: ns},
 			&corev1.ConfigMap{}))).To(BeTrue(), "the clusters ConfigMap is no longer created")
 
 		markRootSynced(cluster.Name)
@@ -223,25 +223,19 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
 	})
 
-	It("removes deleted clusters from the legacy clusters ConfigMap, then deletes it once empty", func() {
-		key := types.NamespacedName{Name: legacyClustersConfigMapName, Namespace: ns}
+	It("deletes the legacy clusters ConfigMap when the operator starts", func() {
+		key := types.NamespacedName{Name: LegacyClustersConfigMapName, Namespace: ns}
 		Expect(k8sClient.Create(ctx, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: ns},
 			Data:       map[string]string{"legacy-a": "", "legacy-b": ""},
 		})).To(Succeed())
-		clusterNamed := func(name string) *operatorv1alpha1.Cluster {
-			return &operatorv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
-		}
 
-		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-a"))).To(Succeed())
-		cm := &corev1.ConfigMap{}
-		Expect(k8sClient.Get(ctx, key, cm)).To(Succeed())
-		Expect(cm.Data).To(Equal(map[string]string{"legacy-b": ""}))
-
-		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-b"))).To(Succeed())
+		cleanup := LegacyClustersConfigMapCleanup(k8sClient, ns, key.Name)
+		Expect(cleanup.Start(ctx)).To(Succeed())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.ConfigMap{}))).To(BeTrue())
 
-		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-b"))).To(Succeed())
+		By("doing nothing once it is gone")
+		Expect(cleanup.Start(ctx)).To(Succeed())
 	})
 
 	It("releases and re-creates an ArgoCD cluster Secret deleted while the Cluster is managed", func() {
@@ -274,6 +268,14 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
 		Expect(secret.Finalizers).To(ContainElement(FinalizerName))
 		oldUID := secret.UID
+
+		By("re-creating it in the same reconcile when only the operator finalizer holds it")
+		Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+		Expect(r().reconcileArgoCDSecret(ctx, cluster)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+		Expect(secret.UID).NotTo(Equal(oldUID), "the Secret should be re-created")
+		Expect(secret.DeletionTimestamp).To(BeNil())
+		oldUID = secret.UID
 
 		By("waiting for the finalizers of other controllers before re-creating it")
 		controllerutil.AddFinalizer(secret, otherFinalizer)
@@ -399,12 +401,17 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(root.GetDeletionTimestamp()).To(BeNil())
 
-		By("lifting the sync window and waiting for ArgoCD once unpaused")
+		By("lifting the sync window and waiting for ArgoCD once unpaused, even on an AppProject being deleted")
+		// As the garbage collector does with a foreground deletion: its ArgoCD finalizer holds it.
+		project, err := get(argocd.AppProjectGVK, cluster.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Delete(ctx, project)).To(Succeed())
 		cluster.Spec.Lifecycle.Pause = false
 		Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 		reconcileDeleting(key)
-		project, err := get(argocd.AppProjectGVK, cluster.Name)
+		project, err = get(argocd.AppProjectGVK, cluster.Name)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(project.GetDeletionTimestamp()).NotTo(BeNil())
 		_, found, _ := unstructured.NestedSlice(project.Object, "spec", "syncWindows")
 		Expect(found).To(BeFalse())
 		Expect(k8sClient.Get(ctx, key, cluster)).To(Succeed())

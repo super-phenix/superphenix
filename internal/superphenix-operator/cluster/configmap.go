@@ -2,47 +2,64 @@ package cluster
 
 import (
 	"context"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 )
 
-// legacyClustersConfigMapName is the ConfigMap in which earlier versions of the operator registered
-// every cluster, as one empty entry per cluster name. Nothing read it and it is no longer written.
-// Installations that renamed it (--clusters-configmap-name) are not cleaned up.
+// LegacyClustersConfigMapName is the default name of the ConfigMap in which earlier versions of the
+// operator registered every cluster, as one empty entry per cluster name. Nothing read it and it is
+// no longer written: LegacyClustersConfigMapCleanup deletes it.
 //
-// Deprecated: this legacy cleanup (this file and its call in cleanupCluster) can be removed in a
-// future version, once no supported upgrade path starts from a version that created the ConfigMap.
-const legacyClustersConfigMapName = "superphenix-clusters-config"
+// This legacy cleanup (this file and the deprecated --clusters-configmap-name flag) can be removed
+// in a future version, once no supported upgrade path starts from a version that created the
+// ConfigMap.
+const LegacyClustersConfigMapName = "superphenix-clusters-config"
 
-// removeClusterFromLegacyConfigMap removes the cluster's entry from the legacy clusters ConfigMap,
-// and deletes the ConfigMap once no entry is left.
-//
-// Deprecated: see legacyClustersConfigMapName.
-func (r *Reconciler) removeClusterFromLegacyConfigMap(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
-	cm := &corev1.ConfigMap{}
-	err := r.Get(ctx, types.NamespacedName{Name: legacyClustersConfigMapName, Namespace: r.OperatorNamespace}, cm)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
+// legacyCleanupBackoff spaces the attempts to delete the legacy ConfigMap (about a minute in total).
+var legacyCleanupBackoff = wait.Backoff{Duration: time.Second, Factor: 2, Steps: 7, Cap: 30 * time.Second}
+
+// LegacyClustersConfigMapCleanup returns a manager Runnable deleting the legacy clusters ConfigMap
+// each time the operator starts. It runs on the leader only. A failure is logged, without stopping
+// the operator: the next start tries again. See LegacyClustersConfigMapName.
+func LegacyClustersConfigMapCleanup(c client.Client, namespace, name string) manager.Runnable {
+	return manager.RunnableFunc(func(ctx context.Context) error {
+		if err := deleteLegacyClustersConfigMap(ctx, c, namespace, name); err != nil {
+			logf.FromContext(ctx).Error(err, "Failed to delete the legacy clusters ConfigMap", "namespace", namespace, "name", name)
 		}
-		return err
-	}
+		return nil
+	})
+}
 
-	if _, ok := cm.Data[cluster.Name]; ok {
-		delete(cm.Data, cluster.Name)
-		if len(cm.Data) > 0 || len(cm.BinaryData) > 0 {
-			return r.Update(ctx, cm)
+// deleteLegacyClustersConfigMap deletes the legacy clusters ConfigMap, retrying on errors. A missing
+// ConfigMap is not an error.
+func deleteLegacyClustersConfigMap(ctx context.Context, c client.Client, namespace, name string) error {
+	if namespace == "" || name == "" {
+		return nil
+	}
+	log := logf.FromContext(ctx)
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, legacyCleanupBackoff, func(ctx context.Context) (bool, error) {
+		err := c.Delete(ctx, cm)
+		switch {
+		case err == nil:
+			log.Info("Deleted the legacy clusters ConfigMap", "namespace", namespace, "name", name)
+			return true, nil
+		case client.IgnoreNotFound(err) == nil:
+			return true, nil
+		default:
+			lastErr = err
+			return false, nil
 		}
+	})
+	if err != nil && lastErr != nil {
+		return lastErr
 	}
-
-	if len(cm.Data) == 0 && len(cm.BinaryData) == 0 {
-		rv := cm.ResourceVersion
-		return client.IgnoreNotFound(r.Delete(ctx, cm, client.Preconditions{ResourceVersion: &rv}))
-	}
-	return nil
+	return err
 }

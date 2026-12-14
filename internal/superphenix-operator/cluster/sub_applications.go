@@ -154,8 +154,9 @@ func (r *Reconciler) listSubApplications(ctx context.Context, cluster *operatorv
 		return nil, fmt.Errorf("failed to list sub-applications for cluster %s: %w", cluster.Name, err)
 	}
 
+	// The root and talos-manager Applications carry the label too, but are not deployed by the root.
 	return slices.DeleteFunc(appList.Items, func(app unstructured.Unstructured) bool {
-		return app.GetName() == cluster.Name
+		return app.GetName() == cluster.Name || app.GetName() == talosManagerAppName(cluster)
 	}), nil
 }
 

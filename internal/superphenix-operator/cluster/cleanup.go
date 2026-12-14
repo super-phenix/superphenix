@@ -81,7 +81,7 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, cluster *operatorv1a
 
 // cleanupCluster deletes, in order, the cluster's root Application (which makes ArgoCD delete the
 // child Applications), the remaining child Applications and the talos-manager Application, the
-// AppProject and the ArgoCD cluster Secret, then cleans up the legacy clusters ConfigMap.
+// AppProject and the ArgoCD cluster Secret.
 //
 // Whether anything running on the cluster is deleted only depends on the finalizers of the child
 // and talos-manager Applications, which are only set when cleanupOnDeletion is requested.
@@ -184,28 +184,15 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 			message: fmt.Sprintf("Waiting for the ArgoCD cluster Secret %s to be released by its other finalizers", argoCDSecretName(cluster)),
 		}, nil
 	}
-
-	// 5. Legacy clusters ConfigMap, no longer written. This step can be removed in a future version
-	// (see legacyClustersConfigMapName).
-	if err := r.removeClusterFromLegacyConfigMap(ctx, cluster); err != nil {
-		return nil, fmt.Errorf("failed to clean up the legacy clusters ConfigMap: %w", err)
-	}
 	return nil, nil
 }
 
-// deleteRootApplication deletes the root Application with the ArgoCD resources finalizer, adding it
-// first if it is missing (Applications created by earlier versions only had it with cleanupOnDeletion).
-// A root Application already being deleted cannot get new finalizers and is left as is.
+// deleteRootApplication deletes the root Application, unless it is already being deleted. It carries
+// the ArgoCD resources finalizer: applyDeletionPolicy adds it to Applications created by earlier
+// versions, which only had it with cleanupOnDeletion.
 func (r *Reconciler) deleteRootApplication(ctx context.Context, root *unstructured.Unstructured) error {
 	if root.GetDeletionTimestamp() != nil {
 		return nil
-	}
-	if !controllerutil.ContainsFinalizer(root, argocd.ResourcesFinalizer) {
-		patch := client.MergeFromWithOptions(root.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		controllerutil.AddFinalizer(root, argocd.ResourcesFinalizer)
-		if err := r.Patch(ctx, root, patch); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("failed to add the ArgoCD finalizer to root Application %s: %w", root.GetName(), err)
-		}
 	}
 	if err := r.Delete(ctx, root); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("failed to delete root Application %s: %w", root.GetName(), err)
@@ -242,7 +229,7 @@ func (r *Reconciler) applyDeletionPolicy(
 	if updated {
 		return &pendingDeletion{
 			reason: operatorv1alpha1.ReasonApplyingDeletionPolicy,
-			message: fmt.Sprintf("Updated the root Application %s, waiting for ArgoCD to sync it with cleanupOnDeletion=%t",
+			message: fmt.Sprintf("Applying the current spec to the root Application %s, then waiting for ArgoCD to sync it with cleanupOnDeletion=%t",
 				root.GetName(), lc.CleanupOnDeletion),
 		}, nil
 	}
@@ -250,16 +237,21 @@ func (r *Reconciler) applyDeletionPolicy(
 }
 
 // updateAppProjectForDeletion updates the spec of the cluster's AppProject, if it exists, so it no
-// longer blocks syncs once the cluster is unpaused. It is not created if missing.
+// longer blocks syncs once the cluster is unpaused. It is not created if missing, and is updated
+// even when terminating (deleted by the garbage collector with a foreground Cluster deletion).
 func (r *Reconciler) updateAppProjectForDeletion(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	project, err := r.getArgoObject(ctx, argocd.AppProjectGVK, cluster.Name)
 	if err != nil {
 		return fmt.Errorf("failed to get AppProject %s: %w", cluster.Name, err)
 	}
-	if project == nil || !metav1.IsControlledBy(project, cluster) || project.GetDeletionTimestamp() != nil {
+	if project == nil || !metav1.IsControlledBy(project, cluster) {
 		return nil
 	}
-	if err := unstructured.SetNestedMap(project.Object, r.buildAppProjectSpec(cluster), "spec"); err != nil {
+	spec := r.buildAppProjectSpec(cluster)
+	if current, _, _ := unstructured.NestedMap(project.Object, "spec"); equality.Semantic.DeepEqual(current, spec) {
+		return nil
+	}
+	if err := unstructured.SetNestedMap(project.Object, spec, "spec"); err != nil {
 		return err
 	}
 	if err := r.Update(ctx, project); client.IgnoreNotFound(err) != nil {
@@ -277,6 +269,10 @@ func (r *Reconciler) updateRootApplicationForDeletion(
 	spec, err := r.buildApplicationSpec(cluster)
 	if err != nil {
 		return false, err
+	}
+	current, _, _ := unstructured.NestedMap(root.Object, "spec")
+	if controllerutil.ContainsFinalizer(root, argocd.ResourcesFinalizer) && equality.Semantic.DeepEqual(current, spec) {
+		return false, nil
 	}
 	resourceVersion := root.GetResourceVersion()
 	controllerutil.AddFinalizer(root, argocd.ResourcesFinalizer)

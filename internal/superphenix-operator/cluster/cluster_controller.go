@@ -101,7 +101,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err != nil {
 		return err
 	}
-	r.ArgoCDWatcher = argocd.NewWatcher(r.Client, r.Scheme, r.RESTMapper(), c, mgr.GetCache())
+	r.ArgoCDWatcher = argocd.NewWatcher(r.RESTMapper(), c, mgr.GetCache())
 	return nil
 }
 

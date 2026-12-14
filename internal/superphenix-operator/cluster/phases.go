@@ -174,8 +174,8 @@ func (r *Reconciler) runPXEPhase(ctx context.Context, config TalosManagerConfigu
 }
 
 // removeTalosManager deletes the cluster's talos-manager Application, if any. It is used when the
-// cluster switched to the Unmanaged Talos mode. An Application with that name that does not belong
-// to the cluster is left alone.
+// cluster switched to the Unmanaged Talos mode, without its ArgoCD finalizer. An Application with
+// that name that does not belong to the cluster is left alone.
 func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1alpha1.Cluster) error {
 	log := logf.FromContext(ctx)
 	name := talosManagerAppName(cluster)
@@ -194,6 +194,11 @@ func (r *Reconciler) removeTalosManager(ctx context.Context, cluster *operatorv1
 		return nil
 	}
 
+	// Switching to Unmanaged stops managing Talos from the operator: the TalosCluster that
+	// talos-manager deployed is left in place, whatever cleanupOnDeletion says.
+	if err := r.setCascadeFinalizer(ctx, existing, false); err != nil {
+		return err
+	}
 	if err := r.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
 		log.Error(err, "Failed to delete ArgoCD Application", "name", name)
 		return err
