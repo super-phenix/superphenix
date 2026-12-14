@@ -8,7 +8,7 @@ This plugin needs to be sunset as soon as the PR is merged and upstreamed in Arg
 
 > [!NOTE]
 > The `sfs-gitops`, `sfs-kaas`, `sfs-baas` and `sfs-iaas` charts no longer emit tokens: they compute
-> UUIDv5s in Helm (`templates/_uuidv5.tpl`, checked against Go by `components/dependencies/uuidv5_test.go`).
+> UUIDv5s in Helm (`templates/_uuidv5.tpl`, checked against Go by `components/dependencies/uuidv5/uuidv5_test.go`).
 > Their output goes through this plugin unchanged. The plugin is still needed for the chart versions
 > published before this change, and for any token written in values; it can be removed once no
 > Application renders such a chart.

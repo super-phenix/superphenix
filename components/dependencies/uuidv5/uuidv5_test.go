@@ -1,4 +1,4 @@
-package dependencies_test
+package uuidv5_test
 
 import (
 	"fmt"
@@ -18,7 +18,10 @@ import (
 )
 
 // The charts compute UUIDv5s in Helm (templates/_uuidv5.tpl) instead of emitting
-// <spx-uuidv5 NS NAME> placeholders for the uuidv5 ArgoCD plugin to replace.
+// <spx-uuidv5 NS NAME> placeholders for this ArgoCD plugin to replace. These tests live with the
+// plugin since they check that the charts compute the IDs it computed.
+const chartsDir = ".."
+
 var uuidv5Charts = []string{"sfs-gitops", "sfs-kaas", "sfs-baas", "sfs-iaas"}
 
 const uuidv5HelperFile = "templates/_uuidv5.tpl"
@@ -28,7 +31,7 @@ const uuidv5HelperFile = "templates/_uuidv5.tpl"
 func TestUUIDv5HelperIsIdenticalInEveryChart(t *testing.T) {
 	var reference, referenceChart string
 	for _, name := range uuidv5Charts {
-		data, err := os.ReadFile(filepath.Join(name, uuidv5HelperFile))
+		data, err := os.ReadFile(filepath.Join(chartsDir, name, uuidv5HelperFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,14 +116,14 @@ func TestUUIDv5HelperRejectsInvalidNamespaces(t *testing.T) {
 	}
 }
 
-// TestChartsRenderTheSameIDsAsThePlugin renders each chart with testdata/uuidv5/<chart>.yaml twice:
+// TestChartsRenderTheSameIDsAsThePlugin renders each chart with testdata/<chart>.yaml twice:
 // with the Helm helper, and with the former placeholder helper followed by the plugin's
 // substitution. Both renders must be identical.
 func TestChartsRenderTheSameIDsAsThePlugin(t *testing.T) {
 	minObjects := map[string]int{"sfs-gitops": 3, "sfs-kaas": 30, "sfs-baas": 2, "sfs-iaas": 20}
 	for _, chartName := range uuidv5Charts {
 		t.Run(chartName, func(t *testing.T) {
-			values, err := chartutil.ReadValuesFile(filepath.Join("testdata", "uuidv5", chartName+".yaml"))
+			values, err := chartutil.ReadValuesFile(filepath.Join("testdata", chartName+".yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,7 +173,7 @@ func resolvePlaceholders(manifest string) string {
 
 func loadChart(t *testing.T, name string) *chart.Chart {
 	t.Helper()
-	ch, err := loader.Load(name)
+	ch, err := loader.Load(filepath.Join(chartsDir, name))
 	if err != nil {
 		t.Fatalf("load %s: %v", name, err)
 	}

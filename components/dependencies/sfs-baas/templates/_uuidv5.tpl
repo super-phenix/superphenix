@@ -7,7 +7,7 @@ Helm cannot decode hexadecimal but b64dec returns raw bytes, so the namespace is
 hexadecimal to base64 and decoded. Each group of 3 bytes (6 hexadecimal digits) gives 4 base64
 characters; the last byte gives 2 characters and the padding.
 
-Keep this file identical in every chart (up to the template name): components/dependencies/uuidv5_test.go
+Keep this file identical in every chart (up to the template name): components/dependencies/uuidv5/uuidv5_test.go
 checks it.
 
 Usage: include "sfs-baas.getUUIDv5" (dict "NS" "<uuid>" "NAME" "<name>")
