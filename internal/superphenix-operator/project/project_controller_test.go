@@ -767,14 +767,15 @@ func TestSfsGitopsApplicationsDoNotSetValuesRepositoryPath(t *testing.T) {
 		t.Fatalf("load sfs-gitops chart: %v", err)
 	}
 
+	// The chart computes the Application names from the project ID, which must be a UUID.
 	values := chartutil.Values{
 		"global": map[string]any{
 			"organization": map[string]any{
-				"organizationID": "organization-id",
+				"organizationID": "5b0c7c43-6a1e-4c8f-9a39-2f2f3b9e1a10",
 				"name":           "organization",
 			},
 			"project": map[string]any{
-				"projectID": "project-id",
+				"projectID": "0e7f6a1c-3d2b-4f6e-8b9a-1c2d3e4f5a6b",
 				"name":      "project",
 				"availabilityZones": []any{map[string]any{
 					"name":    "fr01-agc01",
