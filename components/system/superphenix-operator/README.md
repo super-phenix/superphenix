@@ -75,9 +75,10 @@ The Superphenix Operator is the core component responsible for managing the life
   "disableVersionValidation": false,
   "enableHTTP2": false,
   "gitops": {
-    "path": ".",
-    "repoURL": "",
-    "targetRevision": "HEAD"
+    "chart": "sfs-gitops",
+    "path": "",
+    "repoURL": "ghcr.io/super-phenix/charts",
+    "targetRevision": "0.2.0"
   },
   "redfishInsecureSkipVerify": false,
   "syncPeriod": "5m",
@@ -295,31 +296,54 @@ false
 			<td>Enable HTTP/2 for the metrics and webhook servers.</td>
 		</tr>
 		<tr>
-			<td>config.gitops.path</td>
-			<td>string</td>
+			<td>config.gitops</td>
+			<td>object</td>
 			<td><pre lang="json">
-"."
+{
+  "chart": "sfs-gitops",
+  "path": "",
+  "repoURL": "ghcr.io/super-phenix/charts",
+  "targetRevision": "0.2.0"
+}
 </pre>
 </td>
-			<td>Default path for project GitOps applications.</td>
+			<td>Default chart of the GitOps Application of the Projects, which deploys the resources of their values repository. A Project can override it with spec.gitops.manifestLocation.</td>
 		</tr>
 		<tr>
-			<td>config.gitops.repoURL</td>
+			<td>config.gitops.chart</td>
+			<td>string</td>
+			<td><pre lang="json">
+"sfs-gitops"
+</pre>
+</td>
+			<td>Chart name, in a Helm or OCI repository. Leave empty for a chart in a Git repository.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.path</td>
 			<td>string</td>
 			<td><pre lang="json">
 ""
 </pre>
 </td>
-			<td>Default repository URL for project GitOps applications.</td>
+			<td>Path of the chart, in a Git repository.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.repoURL</td>
+			<td>string</td>
+			<td><pre lang="json">
+"ghcr.io/super-phenix/charts"
+</pre>
+</td>
+			<td>Repository of the chart.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.targetRevision</td>
 			<td>string</td>
 			<td><pre lang="json">
-"HEAD"
+"0.2.0"
 </pre>
 </td>
-			<td>Default target revision for project GitOps applications.</td>
+			<td>Version of the chart, or Git revision.</td>
 		</tr>
 		<tr>
 			<td>config.redfishInsecureSkipVerify</td>

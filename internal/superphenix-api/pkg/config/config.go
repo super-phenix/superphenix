@@ -265,6 +265,12 @@ type Config struct {
 					MaxHour int `yaml:"maxHour"`
 				} `yaml:"schedule"`
 			} `yaml:"backup"`
+
+			// IaaS is only deployed through GitOps, by the sfs-gitops chart of the operator's
+			// Projects. It is not offered when its repo is not set.
+			IaaS struct {
+				Repo RepoArgoAppConfig `yaml:"repo"`
+			} `yaml:"iaas"`
 		} `yaml:"argoApp"`
 
 		DefaultVPC struct {
@@ -416,6 +422,11 @@ productsConfig:
       schedule:
         minHour: 20
         maxHour: 23
+    iaas:
+      repo:
+        repoURL: "ghcr.io/super-phenix/charts"
+        chart: "sfs-iaas"
+        targetRevision: "1.4.2"
   defaultVpc:
     productName: "default"
   defaultSubnet:

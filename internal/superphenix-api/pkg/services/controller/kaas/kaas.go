@@ -197,7 +197,7 @@ func (h *Service) CreateKaaS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch kaas az config
-	kaasConfig, err := getKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
+	kaasConfig, err := GetKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
 	if err != nil {
 		log.Err(err).Msg("Failed to get kaas configuration from AZ")
 		httpError.Http(w, r, consts.SpxResourceCreationFailureCode).Msg(consts.SpxResourceCreationFailure)
@@ -351,7 +351,7 @@ func (h *Service) UpdateKaaS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch kaas az config
-	kaasConfig, err := getKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
+	kaasConfig, err := GetKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
 	if err != nil {
 		log.Err(err).Msg("Failed to get kaas configuration from AZ")
 		httpError.Http(w, r, consts.SpxResourceCreationFailureCode).Msg(consts.SpxResourceCreationFailure)
@@ -550,7 +550,7 @@ func (h *Service) loadKaaS(w http.ResponseWriter, r *http.Request) (loadedKaaS, 
 		return loadedKaaS{}, false
 	}
 
-	kaasConfig, err := getKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
+	kaasConfig, err := GetKaaSConfig(r.Context(), azDb, orgDb.ID.String(), projectDb.ID.String())
 	if err != nil {
 		log.Err(err).Msg("Failed to get kaas configuration from AZ")
 		httpError.Http(w, r, consts.SpxResourceUpdateFailureCode).Msg(consts.SpxResourceUpdateFailure)
@@ -812,8 +812,8 @@ func (h *Service) GetKaaSKubeConfig(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// getKaaSConfig fetch the AZ specific configuration
-func getKaaSConfig(ctx context.Context, az config.AZConfig, orgId, projectId string) (argokaas.KaaSConfig, error) {
+// GetKaaSConfig fetches the KaaS configuration of an AZ (storage and GPU classes) from its controller.
+func GetKaaSConfig(ctx context.Context, az config.AZConfig, orgId, projectId string) (argokaas.KaaSConfig, error) {
 	log := logger.GetLogger(ctx)
 	url := fmt.Sprintf("%s/%s/%s/kaas-config", az.ControllerUrl, orgId, projectId)
 	resp, err := proxy.SendRequest(ctx, url, "GET", http.NoBody, az.AuthSecret)
@@ -829,6 +829,7 @@ func getKaaSConfig(ctx context.Context, az config.AZConfig, orgId, projectId str
 			Str("status", resp.Status).Int("statusCode", resp.StatusCode).
 			Str("azCode", az.Code).
 			Msg("Failed to get KaaS config")
+		return argokaas.KaaSConfig{}, fmt.Errorf("controller of AZ %s answered %s", az.Code, resp.Status)
 	}
 
 	// read response body

@@ -149,6 +149,23 @@ func (c *Client) FindUserByEmail(ctx context.Context, email string) (*User, erro
 	return &out, nil
 }
 
+// GetPlatform returns what the platform provides to the GitOps resources of a project.
+func (c *Client) GetPlatform(ctx context.Context, orgaID, projectID string) (*Platform, error) {
+	var out Platform
+	path := fmt.Sprintf(PlatformPath, url.PathEscape(orgaID), url.PathEscape(projectID))
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// EnsureArgoCD creates or updates the Argo CD namespace and AppProject of a project, where its
+// Applications live.
+func (c *Client) EnsureArgoCD(ctx context.Context, orgaID, projectID string) error {
+	path := fmt.Sprintf(ArgoCDPath, url.PathEscape(orgaID), url.PathEscape(projectID))
+	return c.do(ctx, http.MethodPut, path, nil, nil)
+}
+
 func projectPath(orgaID, projectID string) string {
 	return fmt.Sprintf(ProjectPath, url.PathEscape(orgaID), url.PathEscape(projectID))
 }

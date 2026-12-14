@@ -91,6 +91,7 @@ func main() {
 	var resyncPeriod time.Duration
 	var toolboxEnabled bool
 	var gitopsRepoURL string
+	var gitopsChart string
 	var gitopsPath string
 	var gitopsTargetRevision string
 	var allowInsecureClusterConnections bool
@@ -170,12 +171,14 @@ func main() {
 			"to create them again if they were deleted there")
 	flag.BoolVar(&toolboxEnabled, "toolbox-enabled", false,
 		"Enable the toolbox deployment and reconcile kubeconfig secrets for all managed clusters")
-	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"),
-		"Default repository URL for project GitOps applications")
-	flag.StringVar(&gitopsPath, "gitops-path", cmp.Or(os.Getenv("GITOPS_PATH"), "."),
-		"Default path for project GitOps applications")
-	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "HEAD"),
-		"Default target revision for project GitOps applications")
+	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", cmp.Or(os.Getenv("GITOPS_REPO_URL"), "ghcr.io/super-phenix/charts"),
+		"Default repository of the chart of project GitOps applications")
+	flag.StringVar(&gitopsChart, "gitops-chart", cmp.Or(os.Getenv("GITOPS_CHART"), "sfs-gitops"),
+		"Default chart of project GitOps applications, in a Helm or OCI repository; empty for a Git repository")
+	flag.StringVar(&gitopsPath, "gitops-path", os.Getenv("GITOPS_PATH"),
+		"Default path of the chart of project GitOps applications, in a Git repository")
+	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "0.2.0"),
+		"Default version of the chart of project GitOps applications")
 	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false,
 		"Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the "+
 			"remote cluster. Not recommended.")
@@ -352,6 +355,7 @@ func main() {
 		OperatorNamespace: operatorNamespace,
 		GitOpsConfig: project.GitOpsConfig{
 			RepoURL:        gitopsRepoURL,
+			Chart:          gitopsChart,
 			Path:           gitopsPath,
 			TargetRevision: gitopsTargetRevision,
 		},

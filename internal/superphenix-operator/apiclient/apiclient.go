@@ -31,6 +31,8 @@ type Client interface {
 	GetProject(ctx context.Context, orgaID, projectID string) (*adminclient.Project, error)
 	CreateProject(ctx context.Context, orgaID, projectID string, req adminclient.CreateProjectRequest) (*adminclient.Project, error)
 	FindUserByEmail(ctx context.Context, email string) (*adminclient.User, error)
+	GetPlatform(ctx context.Context, orgaID, projectID string) (*adminclient.Platform, error)
+	EnsureArgoCD(ctx context.Context, orgaID, projectID string) error
 }
 
 var _ Client = (*adminclient.Client)(nil)

@@ -1,0 +1,52 @@
+{{ template "chart.header" . }}
+
+{{ template "chart.versionBadge" . }}
+
+{{ template "chart.description" . }}
+
+The Superphenix operator deploys this chart for every Project with a values repository: the files of
+the repository (`**/*.yaml` and `**/*.yml`) are its values. It deploys one Argo CD Application per
+resource (one per availability zone for `iaas`), rendering the chart of the product.
+
+## Values repository
+
+Each top-level key is a product. Resources are keyed by their local ID, a lowercase RFC 1123 label
+that must not be a UUID (UUIDs identify the resources created through the Superphenix API), and
+select their availability zone with `location`: the code of a zone of the project, as in the console.
+
+```yaml
+kubernetes:          # sfs-kaas, each value as under `.clusters`
+  my-cluster:
+    name: my-cluster
+    location: fr01-agc01
+    kubeVersion: v1.35.5
+    workers: {...}
+backups:             # sfs-baas, each value as under `.backups`
+  nightly:
+    location: fr01-agc01
+    type: VM
+    scheduled: true
+    schedule: "0 2 */1 * *"
+    retention: {expiryTime: 168}
+iaas:                # sfs-iaas values, deployed in every zone of the project
+  vms:
+    my-vm:
+      location: fr01-agc01
+      ...
+```
+
+The Kubernetes versions, the charts of the products and the products available in each zone come
+from Superphenix: the render fails on a version, a zone or a product it does not offer.
+
+## Platform values
+
+`spx` holds the organization, the project, its availability zones and the charts and enforced values
+of the products, as computed by the Superphenix API. The operator sets it as a Helm parameter, which
+takes precedence over the values repository, and, being a single base64-encoded string, cannot be
+extended from it. The values every product receives from the platform (IDs and names of the
+organization and project, `location`, `gitops`, storage class and device mappings) are passed to the
+Applications in `valuesObject`, which takes precedence over the values of the resource; for `iaas`,
+the platform keys of the values (`quota`, `bgpSpeaker`, `mtu`, `mtuAutodetection`, `global`) are
+also removed.
+
+{{ template "chart.valuesSection" . }}

@@ -1,57 +1,38 @@
-# -- Global configuration
-global:
-  # -- Organization information
-  organization:
-    # -- Organization ID (does not include the "spx" prefix)
-    organizationID: ""
-    # -- Name of the organization
-    name: ""
+# Values of a Superphenix GitOps project.
+#
+# Every key except `spx` is a product, filled from the project's values repository. Each product maps
+# local IDs to resources (or, for `iaas`, holds the product values), with a `location` naming the
+# availability zone to deploy them in. See README.md for the syntax.
 
-  # -- Project information
-  project:
-    # -- Project ID (does not include the "spx" prefix)
-    projectID: ""
-    # -- Name af the project
-    name: ""
+# -- Platform values (organization, project, availability zones and the charts of each product), set by
+# the Superphenix operator as a base64-encoded JSON string. Being a single string, it can be neither
+# overridden nor extended from the values repository.
+# @default -- set by the Superphenix operator
+spx: ""
 
-    # -- Availability zones as defined in the Project status
-    availabilityZones: []
-      # - name: fr01-agc01    # minimized name (region-az)
-      #   cluster: cluster-1  # full cluster name
-
-    # -- GitOps configuration
-    gitops:
-      # -- Values location configuration
-      valuesLocation:
-        repoURL: ""
-        targetRevision: ""
-        # -- Credentials for the values repository
-        credentials:
-          username: ""
-          password: ""
-          insecure: false
-          forceHttpBasicAuth: false
-          enableLfs: false
-          sshPrivateKey: ""
-
-  # -- KAAS global configuration
-  kaas: {}
-
-  # -- BAAS global configuration
-  baas: {}
-
-  # -- Storage class mapping
-  storageClassMapping: {}
-
-  # -- Product-specific global configuration
-  products:
-    # -- Kubernetes product global configuration
-    kubernetes: {}
-    # -- Backups product global configuration
-    backups: {}
-
-# -- Kubernetes clusters configuration
+# -- Kubernetes clusters, deployed with sfs-kaas. Each key is the local ID of a cluster, its value the
+# cluster as sfs-kaas expects it under `.clusters`.
 kubernetes: {}
+#  my-cluster:
+#    name: my-cluster
+#    location: fr01-agc01
+#    kubeVersion: v1.35.5
+#    ...
 
-# -- Backups configuration
+# -- Backups, deployed with sfs-baas. Each key is the local ID of a backup, its value the backup as
+# sfs-baas expects it under `.backups`.
 backups: {}
+#  nightly:
+#    name: nightly
+#    location: fr01-agc01
+#    type: VM
+#    ...
+
+# -- IaaS resources (VPCs, subnets, VMs, disks...), deployed with sfs-iaas in every availability zone of
+# the project. Its value is passed to sfs-iaas as is, each resource selecting its zone with `location`.
+iaas: {}
+#  vms:
+#    my-vm:
+#      name: my-vm
+#      location: fr01-agc01
+#      ...

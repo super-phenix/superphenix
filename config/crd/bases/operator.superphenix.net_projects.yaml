@@ -87,8 +87,12 @@ spec:
                     description: ManifestLocation defines where the GitOps manifests
                       are located.
                     properties:
+                      chart:
+                        description: Chart overrides the default chart name, for a
+                          Helm or OCI repository.
+                        type: string
                       path:
-                        description: Path overrides the default path.
+                        description: Path overrides the default path, for a Git repository.
                         type: string
                       repoURL:
                         description: RepoURL overrides the default repository URL.
@@ -190,6 +194,11 @@ spec:
                   properties:
                     clusterName:
                       description: ClusterName is the full name of the cluster.
+                      type: string
+                    destination:
+                      description: |-
+                        Destination is the Argo CD cluster of the zone: the cluster name, or "in-cluster" for a
+                        cluster in Local connection mode. The Superphenix API identifies its availability zones by it.
                       type: string
                     name:
                       description: Name is the minimized name (region-az).

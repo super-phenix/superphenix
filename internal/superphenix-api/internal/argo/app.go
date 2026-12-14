@@ -73,10 +73,7 @@ func (c *Client) CreateApp(ctx context.Context, info CreateAppInfo) error {
 	}
 	namespace := info.GetProjectID()
 
-	if err := c.ensureNamespace(ctx, info.OrgId, info.ProjectId); err != nil {
-		return err
-	}
-	if err := c.ensureAppProject(ctx, info.OrgId, info.ProjectId); err != nil {
+	if err := c.EnsureProject(ctx, info.OrgId, info.ProjectId); err != nil {
 		return err
 	}
 

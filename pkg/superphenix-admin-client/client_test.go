@@ -87,3 +87,33 @@ func TestClientMapsErrors(t *testing.T) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
+
+func TestPlatformAndArgoCD(t *testing.T) {
+	var argocd bool
+	c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/organization/o1/project/p1/platform":
+			_ = json.NewEncoder(w).Encode(Platform{AvailabilityZones: []AvailabilityZone{{
+				Name: "az1", Destination: "cluster-1",
+				Products: map[string]Product{ProductBackups: {Chart: &Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
+			}}})
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/organization/o1/project/p1/argocd":
+			argocd = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	platform, err := c.GetPlatform(context.Background(), "o1", "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zone := platform.AvailabilityZones[0]; zone.Destination != "cluster-1" || zone.Products[ProductBackups].Chart.Chart != "sfs-baas" {
+		t.Errorf("unexpected platform %+v", platform)
+	}
+	if err := c.EnsureArgoCD(context.Background(), "o1", "p1"); err != nil || !argocd {
+		t.Errorf("EnsureArgoCD: %v, called %v", err, argocd)
+	}
+}

@@ -3,6 +3,8 @@ package project
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -43,6 +44,10 @@ const (
 	FinalizerName             = "operator.superphenix.net/finalizer"
 	repositorySecretPrefix    = "repository-"
 	repositorySecretTypeLabel = "argocd.argoproj.io/secret-type"
+	// inClusterDestination is the name Argo CD gives the cluster it runs in.
+	inClusterDestination = "in-cluster"
+	// platformParameter is the sfs-gitops value holding the platform values.
+	platformParameter = "spx"
 )
 
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=projects,verbs=get;list;watch;create;update;patch;delete
@@ -75,9 +80,11 @@ type Reconciler struct {
 	ResyncPeriod time.Duration
 }
 
-// GitOpsConfig defines the default GitOps configuration for projects.
+// GitOpsConfig is the default chart of the projects' GitOps Application: Chart in a Helm or OCI
+// repository, or Path in a Git repository.
 type GitOpsConfig struct {
 	RepoURL        string
+	Chart          string
 	Path           string
 	TargetRevision string
 }
@@ -394,7 +401,13 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 
 		azName := fmt.Sprintf("%s-%s", spec.Region, spec.AvailabilityZone)
 		if !slices.ContainsFunc(availableZones, func(az operatorv1alpha1.AvailableZoneStatus) bool { return az.Name == azName }) {
-			availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{Name: azName, ClusterName: cluster.Name})
+			destination := cluster.Name
+			if spec.Connection != nil && spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal {
+				destination = inClusterDestination
+			}
+			availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{
+				Name: azName, ClusterName: cluster.Name, Destination: destination,
+			})
 		}
 	}
 
@@ -480,7 +493,7 @@ func (r *Reconciler) reconcileAPIBinding(ctx context.Context, proj *operatorv1al
 	return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated, "Project was created in Superphenix")
 }
 
-// reconcileGitOps ensures the project namespace, repository Secret and ArgoCD Application,
+// reconcileGitOps ensures the project namespace, repository Secret and Argo CD Application,
 // recording the outcome in the GitOpsReady condition. The caller persists the status.
 func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) error {
 	appKey := gitopsApplicationKey(proj)
@@ -504,17 +517,18 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 		}
 	}
 
-	// Determine GitOps parameters
-	repoURL, path, targetRevision := r.resolveManifestLocation(proj)
-
-	// Build Helm values
-	helmValues, err := buildHelmValues(proj, org)
+	// The platform gives the zones and the charts of the products. Without it, the Application
+	// is left as it is.
+	platform, err := r.platform(ctx, proj, org)
 	if err != nil {
-		return fail(operatorv1alpha1.ReasonHelmValuesFailed, fmt.Errorf("failed to build helm values: %w", err))
+		return fail(operatorv1alpha1.ReasonPlatformUnavailable, err)
+	}
+	spx, err := platformValues(proj, org, platform)
+	if err != nil {
+		return fail(operatorv1alpha1.ReasonHelmValuesFailed, fmt.Errorf("failed to build the platform values: %w", err))
 	}
 
-	// Ensure ArgoCD Application exists
-	if err := r.ensureArgoApplication(ctx, proj, namespaceName, appName, repoURL, path, targetRevision, helmValues); err != nil {
+	if err := r.ensureArgoApplication(ctx, proj, appKey, r.resolveManifestLocation(proj), spx); err != nil {
 		return fail(operatorv1alpha1.ReasonApplicationReconcileFailed, err)
 	}
 
@@ -525,8 +539,75 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 		// The values repository was removed: the Application no longer references it, drop its credentials.
 		return fail(operatorv1alpha1.ReasonRepositorySecretReconcileFailed, err)
 	}
+	if missing := missingZones(proj, platform); len(missing) > 0 {
+		message += fmt.Sprintf("; availability zones not offered by Superphenix: %s", strings.Join(missing, ", "))
+	}
 	setGitOpsReady(proj, metav1.ConditionTrue, operatorv1alpha1.ReasonGitOpsReconciled, message)
 	return nil
+}
+
+// platform ensures the Argo CD project of the project in Superphenix, and returns its platform
+// restricted to the availability zones of the project.
+func (r *Reconciler) platform(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) (*adminclient.Platform, error) {
+	if r.API == nil {
+		return nil, apiclient.ErrNotConfigured
+	}
+	api, err := r.API.Client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := api.EnsureArgoCD(ctx, org.ID(), proj.ID()); err != nil {
+		return nil, fmt.Errorf("failed to ensure the Argo CD project: %w", err)
+	}
+	platform, err := api.GetPlatform(ctx, org.ID(), proj.ID())
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the platform: %w", err)
+	}
+
+	destinations := map[string]bool{}
+	for _, az := range proj.Status.AvailableZones {
+		destinations[az.Destination] = true
+	}
+	platform.AvailabilityZones = slices.DeleteFunc(platform.AvailabilityZones, func(zone adminclient.AvailabilityZone) bool {
+		return !destinations[zone.Destination]
+	})
+	return platform, nil
+}
+
+// missingZones returns the availability zones of the project the platform does not offer.
+func missingZones(proj *operatorv1alpha1.Project, platform *adminclient.Platform) []string {
+	var missing []string
+	for _, az := range proj.Status.AvailableZones {
+		if !slices.ContainsFunc(platform.AvailabilityZones, func(zone adminclient.AvailabilityZone) bool {
+			return zone.Destination == az.Destination
+		}) {
+			missing = append(missing, az.Name)
+		}
+	}
+	return missing
+}
+
+// platformValues returns the platform values of the sfs-gitops chart: the organization, the project
+// and the platform, as base64-encoded JSON. Argo CD passes Helm parameters to "helm --set" and
+// substitutes variables in them: base64 contains neither commas, braces nor "$".
+func platformValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, platform *adminclient.Platform) (string, error) {
+	type named struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	data, err := json.Marshal(struct {
+		Organization named `json:"organization"`
+		Project      named `json:"project"`
+		*adminclient.Platform
+	}{
+		Organization: named{ID: org.ID(), Name: cmp.Or(org.Spec.Name, org.Name)},
+		Project:      named{ID: proj.ID(), Name: cmp.Or(proj.Spec.Name, proj.Name)},
+		Platform:     platform,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
 }
 
 // gitopsApplicationKey locates the project's GitOps Application, which lives in the project namespace.
@@ -646,119 +727,36 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, namespaceName, organiz
 	return nil
 }
 
-func (r *Reconciler) resolveManifestLocation(proj *operatorv1alpha1.Project) (string, string, string) {
-	repoURL := r.GitOpsConfig.RepoURL
-	path := r.GitOpsConfig.Path
-	targetRevision := r.GitOpsConfig.TargetRevision
+// manifestLocation is the chart of the project's GitOps Application.
+type manifestLocation struct {
+	RepoURL, Chart, Path, TargetRevision string
+}
 
+// resolveManifestLocation returns the chart of the project's GitOps Application: the operator
+// default, with the fields the project sets.
+func (r *Reconciler) resolveManifestLocation(proj *operatorv1alpha1.Project) manifestLocation {
+	location := manifestLocation(r.GitOpsConfig)
 	if proj.Spec.GitOps != nil && proj.Spec.GitOps.ManifestLocation != nil {
-		if proj.Spec.GitOps.ManifestLocation.RepoURL != "" {
-			repoURL = proj.Spec.GitOps.ManifestLocation.RepoURL
+		override := proj.Spec.GitOps.ManifestLocation
+		if override.RepoURL != "" {
+			// Another repository: the default chart or path does not apply to it.
+			location = manifestLocation{RepoURL: override.RepoURL, TargetRevision: location.TargetRevision}
 		}
-		if proj.Spec.GitOps.ManifestLocation.Path != "" {
-			path = proj.Spec.GitOps.ManifestLocation.Path
-		}
-		if proj.Spec.GitOps.ManifestLocation.TargetRevision != "" {
-			targetRevision = proj.Spec.GitOps.ManifestLocation.TargetRevision
-		}
+		location.Chart = cmp.Or(override.Chart, location.Chart)
+		location.Path = cmp.Or(override.Path, location.Path)
+		location.TargetRevision = cmp.Or(override.TargetRevision, location.TargetRevision)
 	}
-	return repoURL, path, targetRevision
+	return location
 }
 
-func buildHelmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) (string, error) {
-	type azValue struct {
-		Name    string `yaml:"name"`
-		Cluster string `yaml:"cluster"`
-	}
-
-	type credentialsValues struct {
-		Username           string `yaml:"username,omitempty"`
-		Password           string `yaml:"password,omitempty"`
-		Insecure           bool   `yaml:"insecure,omitempty"`
-		ForceHttpBasicAuth bool   `yaml:"forceHttpBasicAuth,omitempty"`
-		EnableLfs          bool   `yaml:"enableLfs,omitempty"`
-		SshPrivateKey      string `yaml:"sshPrivateKey,omitempty"`
-	}
-
-	type valuesLocationValues struct {
-		RepoURL        string            `yaml:"repoURL"`
-		TargetRevision string            `yaml:"targetRevision"`
-		Credentials    credentialsValues `yaml:"credentials"`
-	}
-
-	type gitopsValues struct {
-		ValuesLocation valuesLocationValues `yaml:"valuesLocation"`
-	}
-
-	type projectValues struct {
-		ProjectID         string       `yaml:"projectID"`
-		Name              string       `yaml:"name"`
-		AvailabilityZones []azValue    `yaml:"availabilityZones"`
-		GitOps            gitopsValues `yaml:"gitops"`
-	}
-
-	type organizationValues struct {
-		OrganizationID string `yaml:"organizationID"`
-		Name           string `yaml:"name"`
-	}
-
-	type helmValues struct {
-		Organization organizationValues `yaml:"organization"`
-		Project      projectValues      `yaml:"project"`
-	}
-
-	// Collect AZ details
-	azs := make([]azValue, 0, len(proj.Status.AvailableZones))
-	for _, az := range proj.Status.AvailableZones {
-		azs = append(azs, azValue{
-			Name:    az.Name,
-			Cluster: az.ClusterName,
-		})
-	}
-
-	// GitOps parameters
-	valuesLoc := valuesLocationValues{}
-	if proj.Spec.GitOps != nil && proj.Spec.GitOps.ValuesLocation != nil {
-		vl := proj.Spec.GitOps.ValuesLocation
-		valuesLoc.RepoURL = vl.RepoURL
-		valuesLoc.TargetRevision = vl.TargetRevision
-		if vl.Credentials != nil {
-			valuesLoc.Credentials = credentialsValues{
-				Username:           vl.Credentials.Username,
-				Password:           vl.Credentials.Password,
-				Insecure:           vl.Credentials.Insecure,
-				ForceHttpBasicAuth: vl.Credentials.ForceHttpBasicAuth,
-				EnableLfs:          vl.Credentials.EnableLfs,
-				SshPrivateKey:      vl.Credentials.SshPrivateKey,
-			}
-		}
-	}
-
-	values := helmValues{
-		Organization: organizationValues{
-			OrganizationID: org.ID(),
-			Name:           cmp.Or(org.Spec.Name, org.Name),
-		},
-		Project: projectValues{
-			ProjectID:         proj.ID(),
-			Name:              cmp.Or(proj.Spec.Name, proj.Name),
-			AvailabilityZones: azs,
-			GitOps:            gitopsValues{ValuesLocation: valuesLoc},
-		},
-	}
-
-	data, err := yaml.Marshal(values)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1alpha1.Project, namespaceName, appName, repoURL, path, targetRevision, helmValues string) error {
+// ensureArgoApplication creates or updates the project's GitOps Application. It renders the chart
+// with the values of the values repository, when the project has one, and the platform values as
+// a parameter, which takes precedence over them.
+func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1alpha1.Project, key types.NamespacedName, location manifestLocation, spx string) error {
 	app := &argov1alpha1.Application{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      appName,
-			Namespace: namespaceName,
+			Name:      key.Name,
+			Namespace: key.Namespace,
 		},
 	}
 
@@ -771,12 +769,16 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		controllerutil.AddFinalizer(app, argocd.ResourcesFinalizer)
 
 		source := argov1alpha1.ApplicationSource{
-			RepoURL:        repoURL,
-			Path:           path,
-			TargetRevision: targetRevision,
+			RepoURL:        location.RepoURL,
+			Chart:          location.Chart,
+			Path:           location.Path,
+			TargetRevision: location.TargetRevision,
 			Helm: &argov1alpha1.ApplicationSourceHelm{
-				Values: helmValues,
+				Parameters: []argov1alpha1.HelmParameter{{Name: platformParameter, Value: spx, ForceString: true}},
 			},
+		}
+		if location.Chart != "" {
+			source.Path = ""
 		}
 
 		valuesLocation := getValuesLocation(proj)
@@ -799,8 +801,8 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		}
 
 		app.Spec.Destination = argov1alpha1.ApplicationDestination{
-			Name:      "in-cluster", // the cluster ArgoCD runs in
-			Namespace: namespaceName,
+			Name:      inClusterDestination, // the child Applications live next to this one
+			Namespace: key.Namespace,
 		}
 
 		app.Spec.Project = "default"
@@ -813,7 +815,7 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("failed to reconcile argo application %s: %w", appName, err)
+		return fmt.Errorf("failed to reconcile argo application %s: %w", key.Name, err)
 	}
 
 	return nil

@@ -19,9 +19,13 @@ type Fake struct {
 	organizations map[string]adminclient.Organization
 	projects      map[string]adminclient.Project
 	users         map[string]adminclient.User
+	zones         []adminclient.AvailabilityZone
 
 	// Created records the ids of the organizations and projects created, in order.
 	Created []string
+	// ArgoCD records the "organization/project" ids of the projects whose Argo CD project was
+	// ensured, in order.
+	ArgoCD []string
 }
 
 var (
@@ -210,4 +214,49 @@ func (f *Fake) FindUserByEmail(_ context.Context, email string) (*adminclient.Us
 
 func status(code int) error {
 	return &adminclient.Error{Method: "FAKE", Path: "/", StatusCode: code}
+}
+
+// SetAvailabilityZones sets the availability zones of the platform of every project.
+func (f *Fake) SetAvailabilityZones(zones ...adminclient.AvailabilityZone) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.zones = zones
+}
+
+// GetPlatform implements apiclient.Client: the platform of an existing project has the zones set
+// by SetAvailabilityZones, and the namespace and AppProject "spx-<project id>".
+func (f *Fake) GetPlatform(_ context.Context, orgaID, projectID string) (*adminclient.Platform, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.findProject(orgaID, projectID); err != nil {
+		return nil, err
+	}
+	return &adminclient.Platform{
+		Namespace:         "spx-" + projectID,
+		AppProject:        "spx-" + projectID,
+		AvailabilityZones: append([]adminclient.AvailabilityZone{}, f.zones...),
+	}, nil
+}
+
+// EnsureArgoCD implements apiclient.Client.
+func (f *Fake) EnsureArgoCD(_ context.Context, orgaID, projectID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.findProject(orgaID, projectID); err != nil {
+		return err
+	}
+	f.ArgoCD = append(f.ArgoCD, orgaID+"/"+projectID)
+	return nil
+}
+
+// findProject returns the configured error, or a 404 when the project does not exist in the
+// organization. The caller holds the lock.
+func (f *Fake) findProject(orgaID, projectID string) error {
+	if f.err != nil {
+		return f.err
+	}
+	if p, ok := f.projects[projectID]; !ok || p.OrganizationID != orgaID {
+		return status(404)
+	}
+	return nil
 }
