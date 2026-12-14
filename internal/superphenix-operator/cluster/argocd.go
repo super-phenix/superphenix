@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -85,6 +86,15 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 			Name:      secretName,
 			Namespace: r.OperatorNamespace,
 		},
+	}
+
+	// The finalizer only has to hold the Secret while the Cluster is deleted. A Secret deleted
+	// while the Cluster is managed (e.g. to force its re-creation) is released, then re-created.
+	if err := r.Get(ctx, client.ObjectKeyFromObject(secret), secret); err == nil && secret.DeletionTimestamp != nil {
+		if err := r.deleteArgoCDSecret(ctx, cluster); err != nil {
+			return err
+		}
+		secret = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: r.OperatorNamespace}}
 	}
 
 	// Create or update the secret

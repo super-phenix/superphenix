@@ -164,7 +164,8 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 
-	// The cluster is being deleted: remove it from ArgoCD, leaving its workloads in place.
+	// The cluster is being deleted: remove it from ArgoCD (its workloads are only deleted with
+	// cleanupOnDeletion).
 	if !cluster.DeletionTimestamp.IsZero() {
 		return r.reconcileDeletion(ctx, cluster)
 	}

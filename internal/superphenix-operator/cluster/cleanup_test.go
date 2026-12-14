@@ -224,6 +224,47 @@ var _ = Describe("Cluster deletion", func() {
 		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-b"))).To(Succeed())
 	})
 
+	It("releases and re-creates an ArgoCD cluster Secret deleted while the Cluster is managed", func() {
+		conn := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "secret-redelete-conn", Namespace: ns},
+			Data:       map[string][]byte{"bearerToken": []byte("token")},
+		}
+		Expect(k8sClient.Create(ctx, conn)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, conn) })
+		cluster := &operatorv1alpha1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "secret-redelete", Namespace: ns},
+			Spec: operatorv1alpha1.ClusterSpec{
+				DeploymentTopology: operatorv1alpha1.DeploymentTopologyHyperconverged,
+				Region:             "eu-west-1",
+				AvailabilityZone:   "eu-west-1a",
+				Version:            "1.0.0",
+				Connection: &operatorv1alpha1.ClusterConnectionSpec{
+					Mode:      operatorv1alpha1.ConnectionModeRemote,
+					URL:       "https://cluster.example.com:6443",
+					SecretRef: &operatorv1alpha1.SecretReference{Name: conn.Name},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, cluster) })
+
+		Expect(r().reconcileArgoCDSecret(ctx, cluster)).To(Succeed())
+		key := types.NamespacedName{Name: argoCDSecretName(cluster), Namespace: ns}
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+		Expect(secret.Finalizers).To(ContainElement(FinalizerName))
+		oldUID := secret.UID
+
+		Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+		Expect(r().reconcileArgoCDSecret(ctx, cluster)).To(Succeed())
+
+		Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+		Expect(secret.UID).NotTo(Equal(oldUID), "the Secret should be re-created")
+		Expect(secret.DeletionTimestamp).To(BeNil())
+		Expect(secret.Finalizers).To(ContainElement(FinalizerName))
+		DeferCleanup(func() { Expect(r().deleteArgoCDSecret(ctx, cluster)).To(Succeed()) })
+	})
+
 	It("adds the ArgoCD finalizer to a root Application created without it before deleting it", func() {
 		cluster, key := setup("deletion-legacy-root", false)
 		root, err := get(argocd.ApplicationGVK, cluster.Name)
