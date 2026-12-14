@@ -79,7 +79,7 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, cluster *operatorv1a
 
 // cleanupCluster deletes, in order, the cluster's root Application (which makes ArgoCD delete the
 // child Applications), the remaining child Applications and the talos-manager Application, the
-// AppProject and the ArgoCD cluster Secret, then removes the cluster from the clusters ConfigMap.
+// AppProject and the ArgoCD cluster Secret, then cleans up the legacy clusters ConfigMap.
 //
 // Whether anything running on the cluster is deleted only depends on the finalizers of the child
 // and talos-manager Applications, which are only set when cleanupOnDeletion is requested.
@@ -159,9 +159,10 @@ func (r *Reconciler) cleanupCluster(ctx context.Context, cluster *operatorv1alph
 		return nil, err
 	}
 
-	// 5. Clusters ConfigMap entry.
-	if err := r.removeClusterFromConfigMap(ctx, cluster); err != nil {
-		return nil, fmt.Errorf("failed to remove cluster from configmap: %w", err)
+	// 5. Legacy clusters ConfigMap, no longer written. This step can be removed in a future version
+	// (see legacyClustersConfigMapName).
+	if err := r.removeClusterFromLegacyConfigMap(ctx, cluster); err != nil {
+		return nil, fmt.Errorf("failed to clean up the legacy clusters ConfigMap: %w", err)
 	}
 	return nil, nil
 }

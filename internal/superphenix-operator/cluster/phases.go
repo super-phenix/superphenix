@@ -139,11 +139,6 @@ func (r *Reconciler) runArgoPhase(ctx context.Context, cluster *operatorv1alpha1
 	// Re-read the Application: its status may have been filled in since we wrote it.
 	_ = r.Get(ctx, types.NamespacedName{Name: app.GetName(), Namespace: app.GetNamespace()}, app)
 
-	if err := r.reconcileClustersConfigMap(ctx, cluster); err != nil {
-		log.Error(err, "Failed to reconcile clusters ConfigMap")
-		return argoResult{App: app, Err: fmt.Errorf("failed to reconcile clusters ConfigMap: %w", err)}
-	}
-
 	return argoResult{App: app}
 }
 

@@ -181,10 +181,6 @@ func classifyReconcileError(err error) (condType, reason string) {
 	case apierrors.IsNotFound(err) || strings.Contains(msg, "not found"):
 		// This covers both SecretNotFound and other 404s during reconciliation.
 		return operatorv1alpha1.ConditionTypeReachable, operatorv1alpha1.ReasonSecretNotFound
-	case strings.Contains(msg, "failed to reconcile clusters ConfigMap"):
-		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonConfigMapReconcileFailed
-	case strings.Contains(msg, "failed to remove cluster from configmap"):
-		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonConfigMapCleanupFailed
 	default:
 		return operatorv1alpha1.ConditionTypeReady, operatorv1alpha1.ReasonHealthCheckFailed
 	}

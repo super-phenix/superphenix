@@ -53,10 +53,6 @@ const (
 	ReasonApplicationReconcileFailed = "ApplicationReconcileFailed"
 	// ReasonAppProjectReconcileFailed is used when the ArgoCD project reconciliation fails.
 	ReasonAppProjectReconcileFailed = "AppProjectReconcileFailed"
-	// ReasonConfigMapReconcileFailed is used when the clusters ConfigMap reconciliation fails.
-	ReasonConfigMapReconcileFailed = "ConfigMapReconcileFailed"
-	// ReasonConfigMapCleanupFailed is used when removing the cluster from the clusters ConfigMap fails.
-	ReasonConfigMapCleanupFailed = "ConfigMapCleanupFailed"
 	// ReasonTalosManagerFailed is used when the talos-manager Application, its removal, PXE setup or the
 	// generated connection Secret fails.
 	ReasonTalosManagerFailed = "TalosManagerFailed"

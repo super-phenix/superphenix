@@ -239,10 +239,6 @@ config:
   valuesConfigMap:
     name: superphenix-mgmt-values
 
-  # -- ConfigMap where all clusters will append their configuration.
-  clustersConfigMap:
-    name: superphenix-clusters-config
-
   # -- Interval at which to periodically resync sub-applications.
   syncPeriod: 5m
   # -- Duration after which an in-progress sub-application sync is considered stuck.

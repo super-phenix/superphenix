@@ -134,6 +134,9 @@ var _ = Describe("Cluster deletion", func() {
 			}
 		})
 
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: legacyClustersConfigMapName, Namespace: ns},
+			&corev1.ConfigMap{}))).To(BeTrue(), "the clusters ConfigMap is no longer created")
+
 		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
 
 		By("deleting the root Application first, with its ArgoCD finalizer, and nothing else yet")
@@ -198,6 +201,27 @@ var _ = Describe("Cluster deletion", func() {
 		_, err = r().Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &operatorv1alpha1.Cluster{}))).To(BeTrue())
+	})
+
+	It("removes deleted clusters from the legacy clusters ConfigMap, then deletes it once empty", func() {
+		key := types.NamespacedName{Name: legacyClustersConfigMapName, Namespace: ns}
+		Expect(k8sClient.Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: ns},
+			Data:       map[string]string{"legacy-a": "", "legacy-b": ""},
+		})).To(Succeed())
+		clusterNamed := func(name string) *operatorv1alpha1.Cluster {
+			return &operatorv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
+		}
+
+		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-a"))).To(Succeed())
+		cm := &corev1.ConfigMap{}
+		Expect(k8sClient.Get(ctx, key, cm)).To(Succeed())
+		Expect(cm.Data).To(Equal(map[string]string{"legacy-b": ""}))
+
+		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-b"))).To(Succeed())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.ConfigMap{}))).To(BeTrue())
+
+		Expect(r().removeClusterFromLegacyConfigMap(ctx, clusterNamed("legacy-b"))).To(Succeed())
 	})
 
 	It("adds the ArgoCD finalizer to a root Application created without it before deleting it", func() {

@@ -56,9 +56,6 @@ The Superphenix Operator is the core component responsible for managing the life
     },
     "values": {}
   },
-  "clustersConfigMap": {
-    "name": "superphenix-clusters-config"
-  },
   "database": {
     "autoConnect": false,
     "host": "",
@@ -148,17 +145,6 @@ false
 </pre>
 </td>
 			<td>Arbitrary Helm values merged under the "argocd" ConfigMap key.</td>
-		</tr>
-		<tr>
-			<td>config.clustersConfigMap</td>
-			<td>object</td>
-			<td><pre lang="json">
-{
-  "name": "superphenix-clusters-config"
-}
-</pre>
-</td>
-			<td>ConfigMap where all clusters will append their configuration.</td>
 		</tr>
 		<tr>
 			<td>config.database.autoConnect</td>

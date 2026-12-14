@@ -49,14 +49,13 @@ var (
 // Reconciler reconciles a Cluster object.
 type Reconciler struct {
 	client.Client
-	Scheme                *runtime.Scheme
-	OperatorNamespace     string
-	ClustersConfigMapName string
-	SystemChartURL        string
-	SystemChartName       string
-	SystemChartVersion    string
-	SyncPeriod            time.Duration
-	SyncTimeout           time.Duration
+	Scheme             *runtime.Scheme
+	OperatorNamespace  string
+	SystemChartURL     string
+	SystemChartName    string
+	SystemChartVersion string
+	SyncPeriod         time.Duration
+	SyncTimeout        time.Duration
 
 	// ArgoCDWatcher handles dynamic watching of ArgoCD Applications.
 	ArgoCDWatcher *argocd.Watcher

@@ -69,7 +69,6 @@ func main() {
 	var argocdChartURL string
 	var argocdChartVersion string
 	var valuesConfigMapName string
-	var clustersConfigMapName string
 	var operatorNamespace string
 	var tlsOpts []func(*tls.Config)
 	var argocdDefaultConfig string
@@ -118,8 +117,6 @@ func main() {
 	flag.StringVar(&valuesConfigMapName, "values-configmap-name", "superphenix-mgmt-values",
 		"The name of the general management ConfigMap holding Helm values for each component under "+
 			"dedicated sub-keys")
-	flag.StringVar(&clustersConfigMapName, "clusters-configmap-name", "superphenix-clusters-config",
-		"The name of the ConfigMap where all clusters will append their configuration")
 	flag.StringVar(&argocdDefaultConfig, "argocd-default-config", "/etc/superphenix/argocd/default/values.yaml",
 		"Path to the default ArgoCD configuration file")
 	flag.StringVar(&argocdHAConfig, "argocd-ha-config", "/etc/superphenix/argocd/ha/values.yaml",
@@ -300,7 +297,6 @@ func main() {
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
 		OperatorNamespace:        operatorNamespace,
-		ClustersConfigMapName:    clustersConfigMapName,
 		SystemChartURL:           systemChartURL,
 		SystemChartName:          systemChartName,
 		SystemChartVersion:       systemChartVersion,
