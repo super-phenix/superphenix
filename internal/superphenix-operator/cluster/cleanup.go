@@ -233,7 +233,7 @@ func (r *Reconciler) applyDeletionPolicy(
 				root.GetName(), lc.CleanupOnDeletion),
 		}, nil
 	}
-	return r.rootSyncPending(ctx, root, lc.CleanupOnDeletion)
+	return r.rootSyncPending(ctx, cluster, root)
 }
 
 // updateAppProjectForDeletion updates the spec of the cluster's AppProject, if it exists, so it no
@@ -303,8 +303,9 @@ var argoCDSpecErrorConditions = []string{"ComparisonError", "InvalidSpecError"}
 // A sync running for longer than SyncTimeout is terminated, as the periodic sync does: deletion
 // then waits for the next one.
 func (r *Reconciler) rootSyncPending(
-	ctx context.Context, root *unstructured.Unstructured, cleanupOnDeletion bool,
+	ctx context.Context, cluster *operatorv1alpha1.Cluster, root *unstructured.Unstructured,
 ) (*pendingDeletion, error) {
+	cleanupOnDeletion := lifecycleOf(cluster).CleanupOnDeletion
 	waiting := func(what string) *pendingDeletion {
 		return &pendingDeletion{
 			reason: operatorv1alpha1.ReasonApplyingDeletionPolicy,
@@ -358,7 +359,7 @@ func (r *Reconciler) rootSyncPending(
 			continue
 		}
 		if resource["requiresPruning"] == true {
-			if err := r.setPrunedChildFinalizer(ctx, resource, cleanupOnDeletion); err != nil {
+			if err := r.setPrunedChildFinalizer(ctx, cluster, resource); err != nil {
 				return nil, err
 			}
 			continue
@@ -381,8 +382,12 @@ func (r *Reconciler) rootSyncPending(
 }
 
 // setPrunedChildFinalizer sets the ArgoCD finalizer of a child Application the root Application only
-// waits to prune according to cleanupOnDeletion. Other resources are ignored.
-func (r *Reconciler) setPrunedChildFinalizer(ctx context.Context, resource map[string]any, cascade bool) error {
+// waits to prune according to cleanupOnDeletion. Other resources are ignored, and so is an
+// Application of that name that does not belong to the cluster (e.g. the root Application of a
+// Cluster named like the removed child, "<cluster>-<app>").
+func (r *Reconciler) setPrunedChildFinalizer(
+	ctx context.Context, cluster *operatorv1alpha1.Cluster, resource map[string]any,
+) error {
 	if resource["group"] != argocd.ApplicationGVK.Group || resource["kind"] != argocd.ApplicationGVK.Kind {
 		return nil
 	}
@@ -394,10 +399,10 @@ func (r *Reconciler) setPrunedChildFinalizer(ctx context.Context, resource map[s
 	if err != nil {
 		return fmt.Errorf("failed to get Application %s: %w", name, err)
 	}
-	if app == nil {
+	if app == nil || !belongsToCluster(app, cluster) {
 		return nil
 	}
-	return r.setCascadeFinalizer(ctx, app, cascade)
+	return r.setCascadeFinalizer(ctx, app, lifecycleOf(cluster).CleanupOnDeletion)
 }
 
 // setCascadeFinalizer adds or removes the ArgoCD finalizer of an Application, unless it is already
@@ -439,7 +444,13 @@ func (r *Reconciler) deleteArgoObject(ctx context.Context, obj *unstructured.Uns
 		}
 		return false, err
 	}
-	return len(obj.GetFinalizers()) == 0, nil
+	// Another controller may have added a finalizer since obj was read: only a live read (ArgoCD
+	// objects are not cached) tells it is gone.
+	live, err := r.getArgoObject(ctx, obj.GroupVersionKind(), obj.GetName())
+	if err != nil {
+		return false, fmt.Errorf("failed to get %s %s: %w", obj.GetKind(), obj.GetName(), err)
+	}
+	return live == nil, nil
 }
 
 // deletionDetails describes why obj is not deleted yet: the finalizers holding it and the errors

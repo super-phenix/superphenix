@@ -9,10 +9,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
+	"github.com/super-phenix/superphenix/pkg/argocd"
 )
 
 func clusterRef(name string, uid types.UID, controller bool) metav1.OwnerReference {
@@ -101,5 +103,45 @@ func TestClusterForApplication(t *testing.T) {
 				t.Fatalf("clusterForApplication() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSetPrunedChildFinalizerChecksOwnership(t *testing.T) {
+	cluster := &operatorv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c1", Namespace: testNamespace},
+		Spec:       operatorv1alpha1.ClusterSpec{Lifecycle: &operatorv1alpha1.ClusterLifecycleSpec{CleanupOnDeletion: false}},
+	}
+	app := func(name, clusterLabel string) *unstructured.Unstructured {
+		a := &unstructured.Unstructured{}
+		a.SetGroupVersionKind(applicationGVK)
+		a.SetName(name)
+		a.SetNamespace(testNamespace)
+		a.SetLabels(map[string]string{version.ClusterLabel: clusterLabel})
+		a.SetFinalizers([]string{argocd.ResourcesFinalizer})
+		return a
+	}
+	// c1-rook is a child of c1. c1-velero is the root Application of a Cluster named "c1-velero",
+	// created after c1's velero child was removed from the chart, under the same name.
+	r := newPhaseTestReconciler(t, interceptor.Funcs{}, app("c1-rook", "c1"), app("c1-velero", "c1-velero"))
+
+	for _, name := range []string{"c1-rook", "c1-velero"} {
+		resource := map[string]any{"group": "argoproj.io", "kind": "Application", "name": name, "requiresPruning": true}
+		if err := r.setPrunedChildFinalizer(context.Background(), cluster, resource); err != nil {
+			t.Fatalf("%s: unexpected error: %v", name, err)
+		}
+	}
+
+	finalizers := func(name string) []string {
+		a := app(name, "")
+		if err := r.Get(context.Background(), types.NamespacedName{Name: name, Namespace: testNamespace}, a); err != nil {
+			t.Fatal(err)
+		}
+		return a.GetFinalizers()
+	}
+	if f := finalizers("c1-rook"); len(f) != 0 {
+		t.Errorf("c1-rook: finalizers = %v, want none (cleanupOnDeletion=false)", f)
+	}
+	if f := finalizers("c1-velero"); len(f) != 1 || f[0] != argocd.ResourcesFinalizer {
+		t.Errorf("c1-velero: finalizers = %v, want the root of the other Cluster left untouched", f)
 	}
 }
