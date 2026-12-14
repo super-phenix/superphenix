@@ -45,12 +45,6 @@ Returns the SPX effective ID of a resource
 {{ printf "spx-%s" (include "sfs-iaas.getUUIDv5" (dict "NS" .projectID "NAME" .localID)) }}
 {{- end }}
 
-{{/*
-Generate UUIDv5 through external templating
-*/}}
-{{- define "sfs-iaas.getUUIDv5" -}}
-{{- printf "<spx-uuidv5 %s %s>" .NS .NAME }}
-{{- end }}
 
 {{/*
 Returns the replication strategy for a project

@@ -1,0 +1,33 @@
+# Exercises every template computing a UUIDv5. Used by uuidv5_test.go.
+organizationID: 5b0c7c43-6a1e-4c8f-9a39-2f2f3b9e1a10
+projectID: 0e7f6a1c-3d2b-4f6e-8b9a-1c2d3e4f5a6b
+location: az1
+azCount: 1
+azDomains: {az1: {internal: az1.internal.example, external: az1.example}}
+storageClassMapping: {default: ceph-rbd}
+defaultImageUrl: oci://example/talos
+clusters:
+  k1:
+    name: k1
+    location: az1
+    kubeVersion: v1.35.5
+    kaasEssentials: {version: 0.1.0}
+    controlPlane:
+      dataStore: {dedicated: true, storageClassName: default, storage: 8Gi}
+      network: {defaultPolicies: default}
+    workers:
+      network: {defaultPolicies: strict}
+      instances:
+        pool1:
+          deployment: {replicas: 2}
+          template:
+            version: 1
+            cores: 2
+            memory: 4Gi
+            interfaces: [{subnet: default}, {subnet: other}]
+            bootDisk: {storageClassName: default, storage: 40Gi, imageTag: v1.10.0}
+        pool2:
+          deployment: {replicas: 1}
+          template:
+            interfaces: [{subnet: default}]
+            bootDisk: {storageClassName: default, storage: 40Gi, imageTag: v1.10.0}

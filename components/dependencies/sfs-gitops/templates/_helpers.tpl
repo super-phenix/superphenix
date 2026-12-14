@@ -39,12 +39,6 @@ Returns the SPX effective ID of a resource
 {{- printf "spx-%s" (include "sfs-gitops.getUUIDv5" (dict "NS" .project "NAME" .localID)) }}
 {{- end }}
 
-{{/*
-Generate UUIDv5 through external templating
-*/}}
-{{- define "sfs-gitops.getUUIDv5" -}}
-{{- printf "<spx-uuidv5 %s %s>" .NS .NAME }}
-{{- end }}
 
 {{/*
 Helper to include "self-service-projects.labels" as requested in the snippet.
@@ -52,4 +46,3 @@ Helper to include "self-service-projects.labels" as requested in the snippet.
 {{- define "self-service-projects.labels" -}}
 {{ include "sfs-gitops.labels" . }}
 {{- end }}
-

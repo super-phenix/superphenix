@@ -153,10 +153,3 @@ letters, digits, ".", "_" and "-" is accepted.
 {{- define "sfs-kaas.spxEID" -}}
 {{- printf "spx-%s" (include "sfs-kaas.getUUIDv5" (dict "NS" .project "NAME" .localID)) }}
 {{- end }}
-
-{{/*
-Generate UUIDv5 through external templating
-*/}}
-{{- define "sfs-kaas.getUUIDv5" -}}
-{{- printf "<spx-uuidv5 %s %s>" .NS .NAME }}
-{{- end }}

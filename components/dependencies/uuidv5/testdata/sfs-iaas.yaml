@@ -1,0 +1,87 @@
+# Exercises every template computing a UUIDv5, including the nested ones (SNAT/DNAT IDs use the EIP
+# ID as namespace). Used by uuidv5_test.go.
+organizationID: 5b0c7c43-6a1e-4c8f-9a39-2f2f3b9e1a10
+projectID: 0e7f6a1c-3d2b-4f6e-8b9a-1c2d3e4f5a6b
+location: az1
+# The chart default ("") renders an error object in the NAT gateway, see subnets.yaml.
+bgpSpeaker: '{"enabled":false}'
+storageClassMapping: {standard: ceph-rbd}
+vpcs:
+  main: {name: main, location: az1}
+subnets:
+  default:
+    name: default
+    location: az1
+    vpc: main
+    cidrBlock: 10.32.0.0/24
+    natGateway: {enabled: true, lanIP: 10.32.0.254}
+ssh:
+  publicKeys:
+    admin: {name: admin, value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample admin"}
+eips:
+  pub:
+    name: pub
+    location: az1
+    natGateway: default
+    ipv4: 23.159.120.130
+    subnet: external
+    snats:
+      a: {internalCIDR: 10.32.0.0/24}
+      b: {internalCIDR: 10.32.1.0/24}
+    dnats:
+      web: {externalPort: 80, internalPort: 8080, internalIP: 10.32.0.10, protocol: TCP}
+  fip:
+    name: fip
+    location: az1
+    natGateway: default
+    subnet: external
+    internalIP: 10.32.0.11
+disks:
+  d1: {name: d1, location: az1, storage: 10G, class: standard}
+  d2: {name: d2, location: az1, storage: 10G, class: standard, source: {diskClone: {target: d1}}}
+  d3: {name: d3, location: az1, storage: 10G, class: standard, source: {diskSnapshot: {target: s1}}}
+diskSnapshots:
+  s1: {name: s1, location: az1, target: d1}
+diskSnapshotSchedules:
+  daily: {name: daily, location: az1, schedule: {frequency: daily}, retention: {maxCount: 7}}
+buckets:
+  b1: {name: b1, location: az1, class: standard}
+vms:
+  vm1:
+    name: vm1
+    location: az1
+    network:
+      interfaces:
+        - subnet: default
+    volumes:
+      disks:
+        - name: d1
+    accessCredentials: {injectSshKeys: true}
+vmSnapshots:
+  vs1: {name: vs1, location: az1, target: vm1}
+vmRestores:
+  r1:
+    name: r1
+    location: az1
+    snapshot: vs1
+    destination: vm1
+    inPlace: true
+    volumeRestoreOverrides:
+      - originalVolume: d1
+        restoreVolume: d2
+loadbalancers:
+  lb1:
+    name: lb1
+    location: az1
+    vip: 198.18.1.1
+    subnet: default
+    endpoints: [10.32.0.10]
+    ports: [{port: 80, targetPort: 8080, protocol: TCP}]
+networkPolicies:
+  np1:
+    name: np1
+    enabled: true
+    locations: [all]
+    subnets: [default]
+    selector: {matchLabels: {app: web}}
+    allowAll: {ingress: true, egress: true}
