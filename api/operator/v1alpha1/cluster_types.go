@@ -73,6 +73,19 @@ const (
 	// ReasonDeletingAppProject is set on the Deleting condition while the cluster's ArgoCD
 	// AppProject is being removed.
 	ReasonDeletingAppProject = "DeletingAppProject"
+	// ReasonDeletingClusterSecret is set on the Deleting condition while the cluster's ArgoCD
+	// cluster Secret is held by finalizers of other controllers.
+	ReasonDeletingClusterSecret = "DeletingClusterSecret"
+	// ReasonApplyingDeletionPolicy is set on the Deleting condition while ArgoCD syncs the root
+	// Application, so the child Applications carry the finalizers matching cleanupOnDeletion
+	// before they are deleted.
+	ReasonApplyingDeletionPolicy = "ApplyingDeletionPolicy"
+	// ReasonDeletionBlockedByPause is set on the Deleting condition while the cluster is paused:
+	// ArgoCD cannot apply cleanupOnDeletion until spec.lifecycle.pause is set to false.
+	ReasonDeletionBlockedByPause = "DeletionBlockedByPause"
+	// ReasonDeletionBlockedBySyncFailure is set on the Deleting condition when ArgoCD failed to
+	// sync the root Application, which has to be fixed for the deletion to go on.
+	ReasonDeletionBlockedBySyncFailure = "DeletionBlockedBySyncFailure"
 	// ReasonDeletionFailed is set on the Deleting condition when a deletion step fails.
 	ReasonDeletionFailed = "DeletionFailed"
 )
@@ -85,6 +98,11 @@ const (
 	ClusterPhaseError     = "Error"
 	ClusterPhasePaused    = "Paused"
 	ClusterPhaseUnknown   = "Unknown"
+	// ClusterPhaseDeleting is set while the cluster is removed from ArgoCD.
+	ClusterPhaseDeleting = "Deleting"
+	// ClusterPhaseDeletionBlocked is set while the deletion waits on an action of the user, given
+	// in the Deleting condition.
+	ClusterPhaseDeletionBlocked = "DeletionBlocked"
 )
 
 // DeploymentTopology defines whether the cluster is hyperconverged or decoupled.
@@ -209,12 +227,15 @@ type SystemLocationSpec struct {
 type ClusterLifecycleSpec struct {
 	// Pause allows to temporarily pause the synchronization of the Superphenix stack on this cluster.
 	// When set to true, an ArgoCD sync window is added to the cluster's project to prevent any automated or manual sync.
+	// The deletion of a paused cluster waits until it is unpaused, so ArgoCD can first apply cleanupOnDeletion.
 	// +optional
 	// +kubebuilder:default=false
 	Pause bool `json:"pause,omitempty"`
 
 	// Manual allows to disable the autosync of all applications on this cluster.
-	// When set to true, "forceManual" is passed to the Superphenix system chart.
+	// When set to true, "forceManual" is passed to the Superphenix system chart. The root Application,
+	// which only deploys the child Applications, keeps syncing automatically but only prunes the child
+	// Applications removed from the chart on a manual sync.
 	// +optional
 	// +kubebuilder:default=false
 	Manual bool `json:"manual,omitempty"`
@@ -277,7 +298,7 @@ type SecretReference struct {
 // ClusterStatus defines the observed state of Cluster.
 type ClusterStatus struct {
 	// Phase represents the current phase of the cluster lifecycle.
-	// +kubebuilder:validation:Enum=Deployed;Deploying;OutOfSync;Error;Paused;Unknown
+	// +kubebuilder:validation:Enum=Deployed;Deploying;OutOfSync;Error;Paused;Unknown;Deleting;DeletionBlocked
 	// +optional
 	Phase string `json:"phase,omitempty"`
 

@@ -95,10 +95,15 @@ func (r *Reconciler) buildApplicationSpec(cluster *operatorv1alpha1.Cluster) (ma
 	}
 	lifecycle := lifecycleOf(cluster)
 
+	// The root Application always syncs automatically: it only deploys the child Applications,
+	// which forceManual keeps manual in manual mode. Keeping them up to date is what keeps their
+	// finalizers matching cleanupOnDeletion. In manual mode, child Applications removed from the
+	// chart are only pruned by a manual sync, as pruning one with the ArgoCD finalizer deletes its
+	// workloads. While paused, the AppProject's sync window blocks every sync.
 	syncPolicy := map[string]any{
 		"automated": map[string]any{
-			"enabled":  !lifecycle.Pause && !lifecycle.Manual,
-			"prune":    true,
+			"enabled":  true,
+			"prune":    !lifecycle.Manual,
 			"selfHeal": true,
 		},
 		"syncOptions": []any{

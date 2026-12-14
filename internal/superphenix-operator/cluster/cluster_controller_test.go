@@ -1159,7 +1159,8 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(found).To(BeTrue())
 			automated, automatedFound, _ := unstructured.NestedMap(syncPolicy, "automated")
 			Expect(automatedFound).To(BeTrue())
-			Expect(automated["enabled"]).To(BeEquivalentTo(false))
+			// The root Application keeps auto-sync enabled: the AppProject's sync window blocks it.
+			Expect(automated["enabled"]).To(BeEquivalentTo(true))
 
 			retry, found, _ := unstructured.NestedMap(syncPolicy, "retry")
 			Expect(found).To(BeTrue())
@@ -1248,6 +1249,12 @@ var _ = Describe("Cluster Controller", func() {
 			forceManual, found, _ := unstructured.NestedBool(app.Object, "spec", "source", "helm", "valuesObject", "forceManual")
 			Expect(found).To(BeTrue())
 			Expect(forceManual).To(BeTrue())
+
+			// The root Application keeps syncing automatically, but only prunes on manual syncs.
+			automated, found, _ := unstructured.NestedMap(app.Object, "spec", "syncPolicy", "automated")
+			Expect(found).To(BeTrue())
+			Expect(automated["enabled"]).To(BeEquivalentTo(true))
+			Expect(automated["prune"]).To(BeEquivalentTo(false))
 
 			isLocal, found, _ := unstructured.NestedBool(app.Object, "spec", "source", "helm", "valuesObject", "cluster", "local")
 			Expect(found).To(BeTrue())

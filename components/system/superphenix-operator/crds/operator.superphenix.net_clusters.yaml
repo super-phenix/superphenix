@@ -141,13 +141,16 @@ spec:
                     default: false
                     description: |-
                       Manual allows to disable the autosync of all applications on this cluster.
-                      When set to true, "forceManual" is passed to the Superphenix system chart.
+                      When set to true, "forceManual" is passed to the Superphenix system chart. The root Application,
+                      which only deploys the child Applications, keeps syncing automatically but only prunes the child
+                      Applications removed from the chart on a manual sync.
                     type: boolean
                   pause:
                     default: false
                     description: |-
                       Pause allows to temporarily pause the synchronization of the Superphenix stack on this cluster.
                       When set to true, an ArgoCD sync window is added to the cluster's project to prevent any automated or manual sync.
+                      The deletion of a paused cluster waits until it is unpaused, so ArgoCD can first apply cleanupOnDeletion.
                     type: boolean
                 type: object
               region:
@@ -357,6 +360,8 @@ spec:
                 - Error
                 - Paused
                 - Unknown
+                - Deleting
+                - DeletionBlocked
                 type: string
               pxeSetupDone:
                 description: |-

@@ -34,6 +34,9 @@ var (
 	errConfig        = fmt.Errorf("configuration error")
 	errPhaseFailed   = errors.New("reconciliation phase failed")
 	errInvalidSecret = fmt.Errorf("invalid secret")
+	// errSecretTerminating is returned while the ArgoCD cluster Secret waits on other finalizers
+	// before it can be re-created.
+	errSecretTerminating = errors.New("cluster Secret is terminating")
 
 	errInsecureDenied = "insecure=true is not allowed (TLS verification cannot be disabled); provide caData or start the operator with --allow-insecure-cluster-connections"
 )

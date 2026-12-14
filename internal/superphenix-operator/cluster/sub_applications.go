@@ -22,6 +22,8 @@ import (
 const (
 	operationPhaseRunning     = "Running"
 	operationPhaseTerminating = "Terminating"
+	operationPhaseFailed      = "Failed"
+	operationPhaseError       = "Error"
 )
 
 // runPeriodicSync triggers a sync on the root Application and every child Application of the

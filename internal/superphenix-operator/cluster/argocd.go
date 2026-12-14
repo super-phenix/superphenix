@@ -90,9 +90,15 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 
 	// The finalizer only has to hold the Secret while the Cluster is deleted. A Secret deleted
 	// while the Cluster is managed (e.g. to force its re-creation) is released, then re-created.
+	// It is only re-created once gone: other finalizers may still hold it.
 	if err := r.Get(ctx, client.ObjectKeyFromObject(secret), secret); err == nil && secret.DeletionTimestamp != nil {
-		if err := r.deleteArgoCDSecret(ctx, cluster); err != nil {
+		gone, err := r.deleteArgoCDSecret(ctx, cluster)
+		if err != nil {
 			return err
+		}
+		if !gone {
+			return fmt.Errorf("%w: waiting for the finalizers of other controllers to release %s before re-creating it",
+				errSecretTerminating, secretName)
 		}
 		secret = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: r.OperatorNamespace}}
 	}
@@ -150,7 +156,7 @@ func (r *Reconciler) reconcileArgoCDSecret(ctx context.Context, cluster *operato
 		// An earlier reconcile may have registered this cluster with TLS verification disabled.
 		// Remove the operator-owned registration so ArgoCD stops using it.
 		if denied {
-			if delErr := r.deleteArgoCDSecret(ctx, cluster); delErr != nil {
+			if _, delErr := r.deleteArgoCDSecret(ctx, cluster); delErr != nil {
 				return errors.Join(err, delErr)
 			}
 			log.Info("Removed ArgoCD connection secret because insecure connections are not allowed", "Secret.Name", secretName)
