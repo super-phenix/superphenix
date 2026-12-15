@@ -167,3 +167,27 @@ func TestJwtBearerAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestJwtHeaderAuthDetection(t *testing.T) {
+	tests := []struct {
+		name   string
+		url    string
+		header string
+		want   bool
+	}{
+		{name: "header", url: "/", header: "Bearer token", want: true},
+		{name: "URL", url: "/?bearer=token", want: false},
+		{name: "URL and header", url: "/?bearer=token", header: "Bearer token", want: false},
+		{name: "other scheme", url: "/", header: "api-token token", want: false},
+		{name: "none", url: "/", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			if tt.header != "" {
+				r.Header.Set("Authorization", tt.header)
+			}
+			assert.Equal(t, tt.want, JwtHeaderAuth.Detection(httptest.NewRecorder(), r))
+		})
+	}
+}

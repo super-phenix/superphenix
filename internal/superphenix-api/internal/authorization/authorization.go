@@ -50,7 +50,7 @@ func CheckPermissionForRequest(r *http.Request, permission string) bool {
 func IsSuperAdminUser(userId string) bool {
 	// Check for Super Admin bypass
 	// If a whitelist is defined and not empty
-	if config.Global.SuperAdmins != nil && len(config.Global.SuperAdmins) > 0 {
+	if len(config.Global.SuperAdmins) > 0 {
 		// If the user is super admin
 		if userId != "" && slices.Contains(config.Global.SuperAdmins, userId) {
 			return true

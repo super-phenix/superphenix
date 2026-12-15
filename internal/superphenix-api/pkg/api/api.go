@@ -72,6 +72,11 @@ import (
 //	@scope.ProjectEipWrite					Grants write access to LoadBalancer in project
 //	@scope.ProjectSSHRead					Grants read access to SSH in project
 //	@scope.ProjectSSHWrite					Grants write access to SSH in project
+//
+//	@securityDefinitions.apiKey				AdminSecret
+//	@in										header
+//	@name									Secret
+//	@description							Admin secret of the API configuration (adminHttp.authSecret), for the admin API, served on its own port.
 func Run(p server.Providers, extraConfig func() error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

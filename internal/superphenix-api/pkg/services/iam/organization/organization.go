@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/authorization"
 	httpModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/user"
 	groupsvc "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/group"
@@ -31,7 +34,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// ownershipTimeout bounds a transfer of ownership, which no longer depends on the client.
+const ownershipTimeout = 30 * time.Second
+
+// ErrOwnerChanged is returned when the organization was transferred or deleted since it was read.
+var ErrOwnerChanged = errors.New("the organization has another owner")
 
 type UpdateOrganizationBody struct {
 	Name                  string  `json:"name" validate:"max=63"`
@@ -168,8 +178,7 @@ func (e *Service) Update(w http.ResponseWriter, r *http.Request) {
 	orga.AdministrativeContact = body.AdministrativeContact
 	orga.BillingContact = body.BillingContact
 	orga.TechnicalContact = body.TechnicalContact
-	orga, err = organization.Save(orga)
-	if err != nil {
+	if err := organization.UpdateInfo(r.Context(), &orga); err != nil {
 		log.Error().Err(err).Str("orgaId", orgaId).Any("body", body).Msg("Failed save organization")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
@@ -409,13 +418,6 @@ func (e *Service) Transfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ownerGroup, err := group.FindOwnerGroup(orgaId)
-	if err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Msg("Failed to find owner group for organization")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-
 	var body TransferOrganizationBody
 	if err := decoder.HandleHTTPJSON(w, r, &body, e.cfg.PublicHTTP.MaxBodySize); err != nil {
 		return
@@ -455,32 +457,105 @@ func (e *Service) Transfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	//	Change ownership in db
-	org.OwnerId = newOwner.ID
-	org, err = organization.Save(org)
+	err = TransferOwnership(r.Context(), org.ID, userUuid, newOwner.ID, nil)
+	if errors.Is(err, ErrOwnerChanged) {
+		log.Error().Err(err).Str("orgaId", orgaId).Any("userId", userUuid).Msg("Organization transferred or deleted meanwhile")
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
 	if err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Any("org", org).Msg("Failed save organization")
+		log.Error().Err(err).Str("orgaId", orgaId).Any("newOwner", newOwner.ID).Msg("Failed to transfer organization")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
+	}
+}
+
+// TransferOwnership gives an organization to newOwner. oldOwner stays a member in oldOwnerGroups, or leaves the
+// organization when there are none. Every change of owner must go through it: it locks the organization, and fails with
+// ErrOwnerChanged when oldOwner no longer owns it. The caller checks the users, the groups and the quota.
+func TransferOwnership(ctx context.Context, orgaId, oldOwner, newOwner uuid.UUID, oldOwnerGroups []uuid.UUID) error {
+	ownerGroup, err := group.FindOwnerGroup(orgaId.String())
+	if err != nil {
+		return fmt.Errorf("failed to find the owner group: %w", err)
+	}
+	groupIds := make([]string, len(oldOwnerGroups))
+	guests := make([]model.UserOrganization, len(oldOwnerGroups))
+	for i, g := range oldOwnerGroups {
+		groupIds[i] = g.String()
+		guests[i] = model.UserOrganization{UserId: oldOwner, OrganizationId: orgaId, GroupId: g}
 	}
 
-	// Update new owner (add owner rights)
-	if err := pw.CreateOrUpdateRelationUserGroup(r.Context(), org.ID.String(), org.OwnerId.String(), []string{ownerGroup.ID.String()}); err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Msg("Failed to update new owner relation")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
+	// A client that disconnects must not stop the transfer between Permify and the commit.
+	detached := context.WithoutCancel(ctx)
+	transferCtx, cancel := context.WithTimeout(detached, ownershipTimeout)
+	defer cancel()
+	permifyChanged := false
+	err = db.Client.WithContext(transferCtx).Transaction(func(tx *gorm.DB) error {
+		// Two concurrent transfers would both add their new owner to the owner group in Permify, and the one the
+		// database does not keep would stay an owner there, unseen. The lock makes the second one wait, then fail.
+		err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			First(&model.Organization{}, "id = ? AND owner_id = ?", orgaId, oldOwner).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrOwnerChanged
+		}
+		if err != nil {
+			return fmt.Errorf("failed to lock the organization: %w", err)
+		}
+		if err := tx.Model(&model.Organization{}).Where("id = ?", orgaId).Update("owner_id", newOwner).Error; err != nil {
+			return fmt.Errorf("failed to change the owner: %w", err)
+		}
+		if err := tx.Where("organization_id = ? AND user_id IN ?", orgaId, []uuid.UUID{newOwner, oldOwner}).
+			Delete(&model.UserOrganization{}).Error; err != nil {
+			return fmt.Errorf("failed to remove the previous memberships: %w", err)
+		}
+		if len(guests) > 0 {
+			if err := tx.Create(&guests).Error; err != nil {
+				return fmt.Errorf("failed to add the old owner as a member: %w", err)
+			}
+		}
+		// Permify does not roll back with the database: it comes last, so that only its own failure or the commit's
+		// needs a repair.
+		permifyChanged = true
+		if err := pw.CreateOrUpdateRelationUserGroup(transferCtx, orgaId.String(), newOwner.String(), []string{ownerGroup.ID.String()}); err != nil {
+			return fmt.Errorf("failed to give the owner group to the new owner: %w", err)
+		}
+		if err := pw.CreateOrUpdateRelationUserGroup(transferCtx, orgaId.String(), oldOwner.String(), groupIds); err != nil {
+			return fmt.Errorf("failed to replace the groups of the old owner: %w", err)
+		}
+		return nil
+	})
+	if err == nil || !permifyChanged {
+		return err
 	}
-	// remove from users_organization
-	if err := organization.RemoveUserFromOrg(r.Context(), org.ID.String(), org.OwnerId.String()); err != nil {
-		log.Error().Err(err).Str("orgaId", org.ID.String()).Str("userToRemove", org.OwnerId.String()).Msg("Failed to remove user from org")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
+	restoreCtx, cancelRestore := context.WithTimeout(detached, ownershipTimeout)
+	defer cancelRestore()
+	if restoreErr := restoreGroups(restoreCtx, orgaId, ownerGroup.ID, newOwner, oldOwner); restoreErr != nil {
+		return errors.Join(err, fmt.Errorf("permify may still hold the rights of the failed transfer: %w", restoreErr))
 	}
+	return err
+}
 
-	// Update permify old owner (remove rights)
-	if err := pw.DeleteRelationUser(r.Context(), orgaId, userUuid.String()); err != nil {
-		log.Error().Err(err).Str("orgaId", orgaId).Any("oldOwner", userUuid.String()).Msg("Failed remove old owner permissions")
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
+// restoreGroups gives users, in Permify, the groups the database names for them. It reads the database under the
+// organization lock: a commit that reported an error may have succeeded, and another transfer may have followed.
+func restoreGroups(ctx context.Context, orgaId, ownerGroup uuid.UUID, users ...uuid.UUID) error {
+	return db.Client.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var org model.Organization
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&org, "id = ?", orgaId).Error; err != nil {
+			return fmt.Errorf("failed to lock the organization: %w", err)
+		}
+		var errs []error
+		for _, userId := range users {
+			groupIds := []string{ownerGroup.String()}
+			if userId != org.OwnerId {
+				groupIds = nil
+				if err := tx.Model(&model.UserOrganization{}).Where("organization_id = ? AND user_id = ?", orgaId, userId).
+					Pluck("group_id", &groupIds).Error; err != nil {
+					return fmt.Errorf("failed to list the groups of user %s: %w", userId, err)
+				}
+			}
+			if err := pw.CreateOrUpdateRelationUserGroup(ctx, orgaId.String(), userId.String(), groupIds); err != nil {
+				errs = append(errs, fmt.Errorf("failed to restore the groups of user %s: %w", userId, err))
+			}
+		}
+		return errors.Join(errs...)
+	})
 }

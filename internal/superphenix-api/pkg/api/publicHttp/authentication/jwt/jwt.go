@@ -16,6 +16,9 @@ var (
 	notFoundToken        = errors.New("token not found")
 )
 
+// tokenInHeader is the answer of detectBearerToken for the Authorization header.
+const tokenInHeader = "header"
+
 // JwtBearerAuth accepts a Superphenix API JWT in the Authorization header or
 // in the "bearer" URL query parameter. URL transport is supported because
 // some clients (websockets, EventSource, prefetch redirects) cannot set
@@ -24,6 +27,17 @@ var (
 var JwtBearerAuth = authentication.AuthType{
 	Name:       "JwtBearer",
 	Detection:  detection,
+	Validation: validate,
+}
+
+// JwtHeaderAuth is JwtBearerAuth for the Authorization header only. Use it on sensitive routes that need no URL
+// transport: the access log of this API, and the proxies, record the URL with its token. A request with a token in
+// its URL is refused, even with a valid header.
+var JwtHeaderAuth = authentication.AuthType{
+	Name: "JwtBearer",
+	Detection: func(_ http.ResponseWriter, r *http.Request) bool {
+		return detectBearerToken(r) == tokenInHeader
+	},
 	Validation: validate,
 }
 
@@ -42,7 +56,7 @@ func validate(w http.ResponseWriter, r *http.Request) (*http.Request, error) {
 	case "url":
 		log.Info().Msg("Checking authorization from HTTP URL")
 		claims, err = validateFromHTTPURL(r)
-	case "header":
+	case tokenInHeader:
 		log.Info().Msg("Checking authorization from HTTP Header")
 		claims, err = validateFromHTTPHeader(r)
 	default:
@@ -93,7 +107,7 @@ func detectBearerToken(r *http.Request) string {
 		return ""
 	}
 	if strings.EqualFold(authHeaderParts[0], jwt.TokenHeaderKeyword) {
-		return "header"
+		return tokenInHeader
 	}
 	return ""
 }
