@@ -4,9 +4,9 @@
 # is a product, holding the resources keyed by their local ID (or, for a product deployed per
 # availability zone, the values of its chart). Every resource selects its zone with `location`.
 
-# -- Platform values, set by the Superphenix operator from the Superphenix API, in the Application's
-# valuesObject which takes precedence over the values repository. Everything the chart reads in it is
-# a scalar or inside a list, which a values file cannot extend: keep it that way.
+# -- Platform values, set by the Superphenix operator from its GitOps platform configuration, in the
+# Application's valuesObject which takes precedence over the values repository. Everything the chart
+# reads in it is a scalar or inside a list, which a values file cannot extend: keep it that way.
 # @default -- set by the Superphenix operator
 superphenix: {}
 #  organization: {id: <uuid>, name: <name>}
@@ -16,8 +16,8 @@ superphenix: {}
 #  availabilityZones:
 #    - name: fr01-agc01               # the `location` of its resources
 #      destination: cluster-1         # its Argo CD cluster
-#      storageClassMapping: {}        # enforced values of every product
-#      deviceMapping: {}
+#      values:                        # enforced values of every product, over those of the product
+#        storageClassMapping: {}
 #      products:                      # the products offered in the zone, keyed like `products`
 #        kubernetes:
 #          chart: {repoURL: ..., chart: ..., targetRevision: ...}
@@ -26,8 +26,8 @@ superphenix: {}
 #          protectedKeys: []          # top-level values the values repository cannot set
 
 # -- Products the chart deploys, keyed by their key in the values repository. Adding a product is
-# adding an entry here and offering it in the Superphenix API, which gives its chart and the values
-# the platform enforces. An entry only describes how resources map to Applications: the values
+# adding an entry here and offering it in the platform configuration of the Superphenix operator,
+# which gives its chart and the values the platform enforces. An entry only describes how resources map to Applications: the values
 # repository can override it, the chart, destination and Argo CD project of the Applications never
 # come from it.
 # @default -- kubernetes, backups and iaas

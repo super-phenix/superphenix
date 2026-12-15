@@ -72,6 +72,9 @@ spec:
             {{- if .Values.config.gitops.targetRevision }}
             - {{ printf "--gitops-target-revision=%v" (.Values.config.gitops.targetRevision) | quote }}
             {{- end }}
+            {{- with .Values.config.gitops.platformConfigMap }}
+            - {{ printf "--gitops-platform-configmap=%v" . | quote }}
+            {{- end }}
             {{- with .Values.config.api.adminURL }}
             - {{ printf "--api-admin-url=%v" . | quote }}
             {{- end }}

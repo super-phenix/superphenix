@@ -3,7 +3,6 @@ package project
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient"
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient/apiclienttest"
 	"github.com/super-phenix/superphenix/pkg/argocd"
 	adminclient "github.com/super-phenix/superphenix/pkg/superphenix-admin-client"
@@ -58,6 +56,7 @@ func newTestReconciler(t *testing.T, objects ...client.Object) *Reconciler {
 		Scheme: scheme,
 		// Same namespace as newTestProject, as in production.
 		OperatorNamespace: "spx",
+		PlatformConfigMap: "platform",
 	}
 }
 
@@ -529,11 +528,9 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace},
 		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "6ba7b811-9dad-41d1-80b4-00c04fd430c8"},
 	}
-	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"}}
-	r := newTestReconciler(t, project, org)
-	api := newPlatformAPI(adminclient.AvailabilityZone{Name: "local", Destination: "in-cluster"})
-	r.API = api
-	if err := r.reconcileGitOps(ctx, project, org); err != nil {
+	r := newTestReconciler(t, project, org, platformConfigMap(testPlatform))
+	targets := []zoneTarget{{Cluster: "a", Destination: "in-cluster", Version: "0.11.0"}, {Cluster: "unknown", Destination: "unknown"}}
+	if err := r.reconcileGitOps(ctx, project, org, targets); err != nil {
 		t.Fatal(err)
 	}
 	appProject := &unstructured.Unstructured{}
@@ -550,6 +547,49 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 	}
 	if !strings.Contains(cond.Message, repositorySecretName(project)) {
 		t.Fatalf("expected repository Secret in message, got %q", cond.Message)
+	}
+	if !strings.Contains(cond.Message, "unknown (not in the platform configuration)") {
+		t.Fatalf("expected the cluster missing from the platform in message, got %q", cond.Message)
+	}
+
+	app := &argov1alpha1.Application{}
+	if err := r.Get(ctx, gitopsApplicationKey(project), app); err != nil {
+		t.Fatal(err)
+	}
+	spx := decodeHelmValues(t, app.Spec.Sources[0].Helm.ValuesObject.Raw)
+	zones, _ := spx["availabilityZones"].([]any)
+	if len(zones) != 1 || zones[0].(map[string]any)["name"] != "fr-a" || zones[0].(map[string]any)["destination"] != "in-cluster" {
+		t.Errorf("availabilityZones = %v, want the zone of cluster a", spx["availabilityZones"])
+	}
+}
+
+func TestReconcileGitOpsWithoutPlatform(t *testing.T) {
+	for name, tc := range map[string]struct {
+		configMap  string
+		objects    []client.Object
+		wantReason string
+	}{
+		"no ConfigMap configured": {wantReason: operatorv1alpha1.ReasonPlatformUnavailable},
+		"missing ConfigMap":       {configMap: "platform", wantReason: operatorv1alpha1.ReasonPlatformUnavailable},
+		"invalid ConfigMap": {configMap: "platform", wantReason: operatorv1alpha1.ReasonPlatformInvalid,
+			objects: []client.Object{platformConfigMap("availabilityZones: [{fullName: a}]")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := newTestProject()
+			org := boundOrganization()
+			r := newTestReconciler(t, append(tc.objects, project, org)...)
+			r.PlatformConfigMap = tc.configMap
+			if err := r.reconcileGitOps(context.Background(), project, org, nil); err == nil {
+				t.Fatal("reconcileGitOps succeeded without a platform")
+			}
+			cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
+			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != tc.wantReason {
+				t.Fatalf("GitOpsReady = %+v, want False/%s", cond, tc.wantReason)
+			}
+			if err := r.Get(context.Background(), gitopsApplicationKey(project), &argov1alpha1.Application{}); !apierrors.IsNotFound(err) {
+				t.Errorf("the Application was created without a platform: %v", err)
+			}
+		})
 	}
 }
 
@@ -738,13 +778,6 @@ func TestReconcileRequeuesWhileAPINotConfigured(t *testing.T) {
 	}
 }
 
-func newPlatformAPI(zones ...adminclient.AvailabilityZone) *apiclienttest.Fake {
-	api := newTestAPI()
-	api.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID, Name: "project"})
-	api.SetAvailabilityZones(zones...)
-	return api
-}
-
 func decodeHelmValues(t *testing.T, data []byte) map[string]any {
 	t.Helper()
 	var values map[string]map[string]any
@@ -764,14 +797,12 @@ func TestPlatformValues(t *testing.T) {
 	}
 	org := boundOrganization()
 	org.Spec.Name = "Acme"
-	platform := &adminclient.Platform{
-		AvailabilityZones: []adminclient.AvailabilityZone{{
-			Name: "local", Destination: "in-cluster",
-			Products: map[string]adminclient.Product{adminclient.ProductBackups: {Chart: &adminclient.Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
-		}},
-	}
+	zones := []platformZone{{
+		Name: "local", Destination: "in-cluster",
+		Products: map[string]platformProduct{"backups": {Chart: &chartConfig{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
+	}}
 
-	data, err := helmValues(project, org, platform)
+	data, err := helmValues(project, org, zones)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,8 +821,7 @@ func TestPlatformValues(t *testing.T) {
 			t.Errorf("%s = %s, want %s", key, got, mustJSON(t, value))
 		}
 	}
-	zones, _ := values["availabilityZones"].([]any)
-	if len(zones) != 1 || zones[0].(map[string]any)["destination"] != "in-cluster" {
+	if got, _ := values["availabilityZones"].([]any); len(got) != 1 || got[0].(map[string]any)["destination"] != "in-cluster" {
 		t.Errorf("availabilityZones = %v", values["availabilityZones"])
 	}
 }
@@ -803,69 +833,6 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func TestPlatformKeepsTheZonesOfTheProject(t *testing.T) {
-	project := newTestProject()
-	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{
-		{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"},
-		{Name: "fr-b", ClusterName: "b", Destination: "b"},
-	}
-	r := newTestReconciler(t)
-	r.API = newPlatformAPI(
-		adminclient.AvailabilityZone{Name: "local", Destination: "in-cluster"},
-		adminclient.AvailabilityZone{Name: "other", Destination: "z"},
-	)
-
-	platform, err := r.platform(context.Background(), project, boundOrganization())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(platform.AvailabilityZones) != 1 || platform.AvailabilityZones[0].Name != "local" {
-		t.Errorf("zones = %+v, want only the zone of cluster a", platform.AvailabilityZones)
-	}
-	if missing := missingZones(project, platform); !slices.Equal(missing, []string{"fr-b"}) {
-		t.Errorf("missing zones = %v, want [fr-b]", missing)
-	}
-}
-
-func TestPlatformWithoutZones(t *testing.T) {
-	project := newTestProject()
-	r := newTestReconciler(t)
-	api := newPlatformAPI(adminclient.AvailabilityZone{Name: "local", Destination: "in-cluster"})
-	api.SetError(errors.New("must not be called"))
-	r.API = api
-
-	platform, err := r.platform(context.Background(), project, boundOrganization())
-	if err != nil || len(platform.AvailabilityZones) != 0 {
-		t.Errorf("a project without zones gets platform %+v, error %v", platform, err)
-	}
-}
-
-func TestPlatformErrors(t *testing.T) {
-	project := newTestProject()
-	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"}}
-	unconfigured := newPlatformAPI()
-	unconfigured.SetConfigured(false)
-
-	for name, tc := range map[string]struct {
-		api  apiclient.Provider
-		want func(error) bool
-	}{
-		"no API":         {nil, func(err error) bool { return errors.Is(err, apiclient.ErrNotConfigured) }},
-		"not configured": {unconfigured, func(err error) bool { return errors.Is(err, apiclient.ErrNotConfigured) }},
-		"unknown project": {newTestAPI(), func(err error) bool {
-			return errors.Is(err, adminclient.ErrNotFound)
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newTestReconciler(t)
-			r.API = tc.api
-			if _, err := r.platform(context.Background(), project, boundOrganization()); !tc.want(err) {
-				t.Errorf("unexpected error %v", err)
-			}
-		})
-	}
 }
 
 func TestResolveManifestLocation(t *testing.T) {
@@ -912,18 +879,12 @@ func TestResolveManifestLocation(t *testing.T) {
 // values repository could set.
 func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 	project := newTestProject()
-	platform := &adminclient.Platform{
-		AvailabilityZones: []adminclient.AvailabilityZone{{
-			Name: "local", Destination: "in-cluster",
-			Products: map[string]adminclient.Product{
-				adminclient.ProductKubernetes: {
-					Chart:    &adminclient.Chart{RepoURL: "ghcr.io/super-phenix/charts", Chart: "sfs-kaas", TargetRevision: "0.12.0"},
-					Versions: map[string]adminclient.Version{"v1.35.5": {}},
-				},
-			},
-		}},
+	platform, err := parsePlatformConfig(testPlatform)
+	if err != nil {
+		t.Fatal(err)
 	}
-	data, err := helmValues(project, boundOrganization(), platform)
+	zones, _ := platform.zones(testOrgaID, []zoneTarget{{Cluster: "a", Destination: "in-cluster", Version: "0.11.0"}})
+	data, err := helmValues(project, boundOrganization(), zones)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +896,7 @@ func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 	}
 	values := chartutil.CoalesceTables(map[string]any{"superphenix": spx}, map[string]any{
 		"superphenix": map[string]any{"appProject": "default"},
-		"kubernetes":  map[string]any{"k1": map[string]any{"location": "local", "kubeVersion": "v1.35.5"}},
+		"kubernetes":  map[string]any{"k1": map[string]any{"location": "fr-a", "kubeVersion": "v1.35.5"}},
 	})
 	renderValues, err := chartutil.ToRenderValues(ch, values, chartutil.ReleaseOptions{
 		Name: "gitops", Namespace: "spx-" + testProjectID, Revision: 1, IsInstall: true,
@@ -956,5 +917,8 @@ func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 	if app.Name != "kaas-"+eid || app.Spec.Project != "spx-"+testProjectID ||
 		app.Spec.Destination.Name != "in-cluster" || app.Spec.Destination.Namespace != "spx-"+testProjectID {
 		t.Errorf("unexpected Application %s: project %q, destination %+v", app.Name, app.Spec.Project, app.Spec.Destination)
+	}
+	if enforced := app.Spec.Source.Helm.ValuesObject; enforced == nil || !strings.Contains(string(enforced.Raw), `"default":"spx-a.default"`) {
+		t.Errorf("the values of the zone are not enforced: %v", enforced)
 	}
 }

@@ -20,17 +20,19 @@ Arguments:
 {{- with (get ($.offer.versions | default dict) (toString .)).chart }}{{ $chart = . }}{{ end }}
 {{- end }}
 
-{{- /* The values the platform sets, which take precedence over the values repository. */}}
-{{- $platformValues := mergeOverwrite (deepCopy (.offer.values | default dict)) (dict
-    "organizationID" $superphenix.organization.id
-    "organizationName" $superphenix.organization.name
-    "projectID" $superphenix.project.id
-    "projectName" $superphenix.project.name
-    "location" .zone.name
-    "gitops" true
-) }}
-{{- with .zone.storageClassMapping }}{{ $_ := set $platformValues "storageClassMapping" . }}{{ end }}
-{{- with .zone.deviceMapping }}{{ $_ := set $platformValues "deviceMapping" . }}{{ end }}
+{{- /* The values the platform sets, which take precedence over the values repository: those of
+       the product, of the zone over them, and the identity of the resource over both. */}}
+{{- $platformValues := mergeOverwrite
+    (deepCopy (.offer.values | default dict))
+    (deepCopy (.zone.values | default dict))
+    (dict
+      "organizationID" $superphenix.organization.id
+      "organizationName" $superphenix.organization.name
+      "projectID" $superphenix.project.id
+      "projectName" $superphenix.project.name
+      "location" .zone.name
+      "gitops" true)
+}}
 
 {{- /* The values repository loses the keys the platform sets, so that it cannot extend their maps,
        and the product's protected keys. */}}

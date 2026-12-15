@@ -57,6 +57,7 @@ const (
 // +kubebuilder:rbac:groups=argoproj.io,resources=applications;appprojects,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
 // Reconciler reconciles a Project object.
 type Reconciler struct {
@@ -70,9 +71,12 @@ type Reconciler struct {
 	// GitOpsConfig is the default GitOps configuration for projects.
 	GitOpsConfig GitOpsConfig
 
-	// API checks that the projects exist in Superphenix, and provides their platform values. A nil
-	// API is treated as not configured.
+	// API checks that the projects exist in Superphenix. A nil API is treated as not configured.
 	API apiclient.Provider
+
+	// PlatformConfigMap is the name of the ConfigMap, in OperatorNamespace, configuring the GitOps
+	// platform: the availability zones and the products of the GitOps resources.
+	PlatformConfigMap string
 
 	// ResyncPeriod is how often a bound Project is checked again, so that a project deleted
 	// through the API is reported. Zero uses 10 minutes.
@@ -106,6 +110,12 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"}},
 			handler.EnqueueRequestsFromMapFunc(r.findProjectsForSecret),
 		).
+		// Every project uses the platform configuration.
+		Watches(
+			&corev1.ConfigMap{},
+			handler.EnqueueRequestsFromMapFunc(r.findProjectsForPlatform),
+			builder.WithPredicates(predicate.NewPredicateFuncs(func(obj client.Object) bool { return r.isPlatformConfigMap(obj) })),
+		).
 		Named("project").
 		Complete(r)
 }
@@ -130,6 +140,23 @@ func (r *Reconciler) findProjectsForSecret(ctx context.Context, obj client.Objec
 		}
 	}
 	return nil
+}
+
+// findProjectsForPlatform maps the platform ConfigMap to every Project.
+func (r *Reconciler) findProjectsForPlatform(ctx context.Context, obj client.Object) []reconcile.Request {
+	if !r.isPlatformConfigMap(obj) {
+		return nil
+	}
+	projects := &operatorv1alpha1.ProjectList{}
+	if err := r.List(ctx, projects, client.InNamespace(r.OperatorNamespace)); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list Projects for the platform ConfigMap")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(projects.Items))
+	for i := range projects.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&projects.Items[i])})
+	}
+	return requests
 }
 
 // Reconcile reconciles the state of a Project resource.
@@ -170,7 +197,8 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Reconcile Availability Zones
-	if err := r.reconcileAvailabilityZones(ctx, proj); err != nil {
+	targets, err := r.reconcileAvailabilityZones(ctx, proj)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -182,7 +210,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Reconcile GitOps
-	if err := r.reconcileGitOps(ctx, proj, org); err != nil {
+	if err := r.reconcileGitOps(ctx, proj, org, targets); err != nil {
 		log.Error(err, "Failed to reconcile GitOps")
 		// Surface the failure reason set by reconcileGitOps.
 		if statusErr := r.updateStatus(ctx, proj); statusErr != nil {
@@ -361,8 +389,12 @@ func (r *Reconciler) reconcileOrganization(ctx context.Context, proj *operatorv1
 	return org, nil
 }
 
-func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *operatorv1alpha1.Project) error {
+// reconcileAvailabilityZones records the availability zones of the project in its status, and
+// returns the clusters its GitOps resources deploy to. Several clusters can share a region and an
+// availability zone: zones are told apart by cluster.
+func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *operatorv1alpha1.Project) ([]zoneTarget, error) {
 	var availableZones []operatorv1alpha1.AvailableZoneStatus
+	var targets []zoneTarget
 	var invalidZones []string
 	var notFoundZones []string
 
@@ -373,7 +405,7 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 				notFoundZones = append(notFoundZones, azRef.Name)
 				continue
 			}
-			return err
+			return nil, err
 		}
 
 		// Projects run on workload capacity: hyperconverged clusters or decoupled workload clusters.
@@ -386,16 +418,17 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 			continue
 		}
 
-		azName := fmt.Sprintf("%s-%s", spec.Region, spec.AvailabilityZone)
-		if !slices.ContainsFunc(availableZones, func(az operatorv1alpha1.AvailableZoneStatus) bool { return az.Name == azName }) {
-			destination := cluster.Name
-			if spec.Connection != nil && spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal {
-				destination = inClusterDestination
-			}
-			availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{
-				Name: azName, ClusterName: cluster.Name, Destination: destination,
-			})
+		if slices.ContainsFunc(targets, func(target zoneTarget) bool { return target.Cluster == cluster.Name }) {
+			continue
 		}
+		destination := cluster.Name
+		if spec.Connection != nil && spec.Connection.Mode == operatorv1alpha1.ConnectionModeLocal {
+			destination = inClusterDestination
+		}
+		targets = append(targets, zoneTarget{Cluster: cluster.Name, Destination: destination, Version: cluster.Status.SuperphenixVersion})
+		availableZones = append(availableZones, operatorv1alpha1.AvailableZoneStatus{
+			Name: fmt.Sprintf("%s-%s", spec.Region, spec.AvailabilityZone), ClusterName: cluster.Name,
+		})
 	}
 
 	proj.Status.AvailableZones = availableZones
@@ -426,7 +459,7 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 			ObservedGeneration: proj.Generation,
 		})
 	}
-	return nil
+	return targets, nil
 }
 
 // reconcileAPIBinding checks that the project exists in its organization in Superphenix, and records
@@ -472,7 +505,7 @@ func (r *Reconciler) reconcileAPIBinding(ctx context.Context, proj *operatorv1al
 
 // reconcileGitOps ensures the project namespace, repository Secret and Argo CD Application,
 // recording the outcome in the GitOpsReady condition. The caller persists the status.
-func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) error {
+func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, targets []zoneTarget) error {
 	appKey := gitopsApplicationKey(proj)
 	namespaceName, appName := appKey.Namespace, appKey.Name
 
@@ -500,11 +533,12 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 
 	// The platform gives the zones and the charts of the products. Without it, the Application
 	// is left as it is.
-	platform, err := r.platform(ctx, proj, org)
+	platform, err := r.platformConfig(ctx)
 	if err != nil {
-		return fail(operatorv1alpha1.ReasonPlatformUnavailable, err)
+		return fail(platformReason(err), err)
 	}
-	values, err := helmValues(proj, org, platform)
+	zones, unavailable := platform.zones(org.Spec.OrganizationID, targets)
+	values, err := helmValues(proj, org, zones)
 	if err != nil {
 		return fail(operatorv1alpha1.ReasonHelmValuesFailed, fmt.Errorf("failed to build the platform values: %w", err))
 	}
@@ -520,71 +554,34 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 		// The values repository was removed: the Application no longer references it, drop its credentials.
 		return fail(operatorv1alpha1.ReasonRepositorySecretReconcileFailed, err)
 	}
-	if missing := missingZones(proj, platform); len(missing) > 0 {
-		message += fmt.Sprintf("; availability zones not offered by Superphenix: %s", strings.Join(missing, ", "))
+	if len(unavailable) > 0 {
+		message += "; clusters not available to GitOps: " + strings.Join(unavailable, ", ")
 	}
 	setGitOpsReady(proj, metav1.ConditionTrue, operatorv1alpha1.ReasonGitOpsReconciled, message)
 	return nil
-}
-
-// platform returns the platform of the project in Superphenix, in the availability zones of the
-// project only: the API then does not depend on the other zones.
-func (r *Reconciler) platform(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) (*adminclient.Platform, error) {
-	if r.API == nil {
-		return nil, apiclient.ErrNotConfigured
-	}
-	api, err := r.API.Client(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var destinations []string
-	for _, az := range proj.Status.AvailableZones {
-		destinations = append(destinations, az.Destination)
-	}
-	if len(destinations) == 0 {
-		return &adminclient.Platform{AvailabilityZones: []adminclient.AvailabilityZone{}}, nil
-	}
-	platform, err := api.GetPlatform(ctx, org.Spec.OrganizationID, proj.Spec.ProjectID, destinations...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the platform: %w", err)
-	}
-	return platform, nil
-}
-
-// missingZones returns the availability zones of the project the platform does not offer.
-func missingZones(proj *operatorv1alpha1.Project, platform *adminclient.Platform) []string {
-	var missing []string
-	for _, az := range proj.Status.AvailableZones {
-		if !slices.ContainsFunc(platform.AvailabilityZones, func(zone adminclient.AvailabilityZone) bool {
-			return zone.Destination == az.Destination
-		}) {
-			missing = append(missing, az.Name)
-		}
-	}
-	return missing
 }
 
 // helmValues returns the Helm values the operator sets on the sfs-gitops chart: the platform values,
 // under "superphenix". Argo CD gives them precedence over the values repository, and since every value
 // sfs-gitops reads in them is a scalar or inside a list, the values repository can neither change
 // nor extend them.
-func helmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, platform *adminclient.Platform) ([]byte, error) {
+func helmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, zones []platformZone) ([]byte, error) {
 	type named struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
 	return json.Marshal(map[string]any{platformValuesKey: struct {
-		Organization named  `json:"organization"`
-		Project      named  `json:"project"`
-		Namespace    string `json:"namespace"`
-		AppProject   string `json:"appProject"`
-		*adminclient.Platform
+		Organization      named          `json:"organization"`
+		Project           named          `json:"project"`
+		Namespace         string         `json:"namespace"`
+		AppProject        string         `json:"appProject"`
+		AvailabilityZones []platformZone `json:"availabilityZones"`
 	}{
-		Organization: named{ID: org.Spec.OrganizationID, Name: cmp.Or(org.Spec.Name, org.Name)},
-		Project:      named{ID: proj.Spec.ProjectID, Name: cmp.Or(proj.Spec.Name, proj.Name)},
-		Namespace:    spxId.ToSPXID(proj.Spec.ProjectID),
-		AppProject:   spxId.AppProjectName(proj.Spec.ProjectID),
-		Platform:     platform,
+		Organization:      named{ID: org.Spec.OrganizationID, Name: cmp.Or(org.Spec.Name, org.Name)},
+		Project:           named{ID: proj.Spec.ProjectID, Name: cmp.Or(proj.Spec.Name, proj.Name)},
+		Namespace:         spxId.ToSPXID(proj.Spec.ProjectID),
+		AppProject:        spxId.AppProjectName(proj.Spec.ProjectID),
+		AvailabilityZones: zones,
 	}})
 }
 

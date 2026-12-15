@@ -21,7 +21,7 @@ const (
 	namespace      = "spx-" + projectID
 )
 
-// kaasProtectedKeys are the sfs-kaas values only the platform sets, as configured in the API.
+// kaasProtectedKeys are the sfs-kaas values only the platform sets, as configured in the operator.
 var kaasProtectedKeys = []any{"azDomains", "azCount", "defaultImageUrl", "clusterDefaults", "dataStoreDefaults", "kubevirtCsi"}
 
 // platform returns the platform values the operator sets: az1 offers every product, az2 none.
@@ -36,9 +36,12 @@ func platform() map[string]any {
 		"appProject":   namespace,
 		"availabilityZones": []any{
 			map[string]any{
-				"name":                "az1",
-				"destination":         "cluster-1",
-				"storageClassMapping": map[string]any{"default": "ceph-rbd", "standard": "ceph-rbd"},
+				"name":        "az1",
+				"destination": "cluster-1",
+				"values": map[string]any{
+					"storageClassMapping": map[string]any{"default": "ceph-rbd", "standard": "ceph-rbd"},
+					"deviceMapping":       map[string]any{"gpu-a": "nvidia.com/A100"},
+				},
 				"products": map[string]any{
 					"kubernetes": map[string]any{
 						"chart": chartRef("sfs-kaas", "0.12.0"),
@@ -50,6 +53,7 @@ func platform() map[string]any {
 							"azCount":         1,
 							"azDomains":       map[string]any{"az1": map[string]any{"internal": "az1.internal", "external": "%s.az1"}},
 							"defaultImageUrl": "oci://example/talos",
+							"deviceMapping":   map[string]any{"gpu-a": "nvidia.com/default", "gpu-b": "nvidia.com/B200"},
 						},
 						"protectedKeys": kaasProtectedKeys,
 					},
@@ -227,6 +231,7 @@ func TestApplications(t *testing.T) {
 	if k.Spec.Source.Helm.ValuesObject["azCount"] != float64(1) {
 		t.Errorf("kaas: the product values of the zone are not enforced: %v", k.Spec.Source.Helm.ValuesObject)
 	}
+
 	if clusters, _ := valuesOf(t, k)["clusters"].(map[string]any); clusters["k1"] == nil {
 		t.Errorf("kaas: the cluster is not under clusters: %s", k.Spec.Source.Helm.Values)
 	}
@@ -242,6 +247,20 @@ func TestApplications(t *testing.T) {
 	}
 	if mapping := apps["iaas-az1"].Spec.Source.Helm.ValuesObject["storageClassMapping"].(map[string]any); mapping["evil"] != nil {
 		t.Errorf("iaas: storageClassMapping was extended from the values repository: %v", mapping)
+	}
+}
+
+// TestZoneValues checks that the values of a zone go to every product, over those of the product.
+func TestZoneValues(t *testing.T) {
+	apps := mustRender(t, userValues(t), platform())
+	for name, app := range apps {
+		if mapping, _ := app.Spec.Source.Helm.ValuesObject["storageClassMapping"].(map[string]any); mapping["standard"] != "ceph-rbd" {
+			t.Errorf("%s: the values of the zone are not enforced: %v", name, app.Spec.Source.Helm.ValuesObject)
+		}
+	}
+	kaas := apps["kaas-"+effectiveID("k1")].Spec.Source.Helm.ValuesObject
+	if devices, _ := kaas["deviceMapping"].(map[string]any); devices["gpu-a"] != "nvidia.com/A100" || devices["gpu-b"] != "nvidia.com/B200" {
+		t.Errorf("kaas: deviceMapping = %v, want the zone's over the product's", devices)
 	}
 }
 

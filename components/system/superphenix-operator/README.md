@@ -77,6 +77,80 @@ The Superphenix Operator is the core component responsible for managing the life
   "gitops": {
     "chart": "",
     "path": "",
+    "platform": {
+      "availabilityZones": [],
+      "products": {
+        "backups": {
+          "chart": {
+            "chart": "sfs-baas",
+            "repoURL": "ghcr.io/super-phenix/charts",
+            "targetRevision": "0.2.1"
+          }
+        },
+        "iaas": {
+          "chart": {
+            "chart": "sfs-iaas",
+            "repoURL": "ghcr.io/super-phenix/charts",
+            "targetRevision": "1.4.2"
+          },
+          "protectedKeys": [
+            "bgpSpeaker",
+            "mtu",
+            "mtuAutodetection",
+            "quota",
+            "global"
+          ]
+        },
+        "kubernetes": {
+          "protectedKeys": [
+            "azDomains",
+            "azCount",
+            "defaultImageUrl",
+            "clusterDefaults",
+            "dataStoreDefaults",
+            "kubevirtCsi"
+          ],
+          "spxVersions": {
+            "0.0.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.6.3"
+              },
+              "versions": {
+                "v1.35.5": {},
+                "v1.36.3": {}
+              }
+            },
+            "0.10.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.10.0"
+              },
+              "versions": {
+                "v1.35.5": {},
+                "v1.36.3": {}
+              }
+            },
+            "0.11.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.11.0"
+              },
+              "versions": {
+                "v1.35.5": {},
+                "v1.36.3": {},
+                "v1.37.2": {}
+              }
+            }
+          },
+          "values": {}
+        }
+      }
+    },
+    "platformConfigMap": "superphenix-gitops-platform",
     "repoURL": "",
     "targetRevision": ""
   },
@@ -128,7 +202,7 @@ false
 }
 </pre>
 </td>
-			<td>Superphenix API, against which the operator binds the Organization and Project resources to existing organizations and projects, and gets the platform values of their GitOps resources. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
+			<td>Superphenix API, against which the operator binds the Organization and Project resources to existing organizations and projects. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
 		</tr>
 		<tr>
 			<td>config.api.adminSecret.key</td>
@@ -302,6 +376,80 @@ false
 {
   "chart": "",
   "path": "",
+  "platform": {
+    "availabilityZones": [],
+    "products": {
+      "backups": {
+        "chart": {
+          "chart": "sfs-baas",
+          "repoURL": "ghcr.io/super-phenix/charts",
+          "targetRevision": "0.2.1"
+        }
+      },
+      "iaas": {
+        "chart": {
+          "chart": "sfs-iaas",
+          "repoURL": "ghcr.io/super-phenix/charts",
+          "targetRevision": "1.4.2"
+        },
+        "protectedKeys": [
+          "bgpSpeaker",
+          "mtu",
+          "mtuAutodetection",
+          "quota",
+          "global"
+        ]
+      },
+      "kubernetes": {
+        "protectedKeys": [
+          "azDomains",
+          "azCount",
+          "defaultImageUrl",
+          "clusterDefaults",
+          "dataStoreDefaults",
+          "kubevirtCsi"
+        ],
+        "spxVersions": {
+          "0.0.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.6.3"
+            },
+            "versions": {
+              "v1.35.5": {},
+              "v1.36.3": {}
+            }
+          },
+          "0.10.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.10.0"
+            },
+            "versions": {
+              "v1.35.5": {},
+              "v1.36.3": {}
+            }
+          },
+          "0.11.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.11.0"
+            },
+            "versions": {
+              "v1.35.5": {},
+              "v1.36.3": {},
+              "v1.37.2": {}
+            }
+          }
+        },
+        "values": {}
+      }
+    }
+  },
+  "platformConfigMap": "superphenix-gitops-platform",
   "repoURL": "",
   "targetRevision": ""
 }
@@ -326,6 +474,33 @@ false
 </pre>
 </td>
 			<td>Path of the chart, in a Git repository. Defaults to the root of the repository.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platform.availabilityZones</td>
+			<td>list</td>
+			<td><pre lang="">
+none
+</pre>
+</td>
+			<td>Availability zones the GitOps resources can deploy to, one per Cluster. `fullName` is the name of the Cluster, `shortName` the `location` of the resources in the values repository and the name of the zone in the Application names. A `private` zone is only available to the organizations of `organizationWhitelist`. Every other field is a value of every product deployed in the zone, enforced over the values of the product.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platform.products</td>
+			<td>object</td>
+			<td><pre lang="">
+kubernetes, backups and iaas
+</pre>
+</td>
+			<td>Products offered in every zone, keyed like the products of the sfs-gitops chart: - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`). - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed. - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,   replacing `chart` and `versions`. The product is not offered where no key applies. - `values`: values enforced on every resource of the product. - `protectedKeys`: top-level values of the chart the values repository cannot set.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platformConfigMap</td>
+			<td>string</td>
+			<td><pre lang="json">
+"superphenix-gitops-platform"
+</pre>
+</td>
+			<td>What the platform provides to the GitOps resources of the Projects, rendered into the ConfigMap `platformConfigMap` read by the operator. It is independent of the configuration of the console (superphenix-api), so GitOps and the console can differ.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.repoURL</td>

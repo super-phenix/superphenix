@@ -70,9 +70,6 @@ type KubernetesArgoAppConfig struct {
 	//   <az code>: {internal, external}  sfs-kaas >= 0.7.0
 	//   <region>: <domain>               sfs-kaas < 0.7.0
 	AzDomains map[string]any `yaml:"azDomains"`
-	// ProtectedKeys are the top-level sfs-kaas values only the platform sets: they are removed from
-	// the values of the GitOps resources.
-	ProtectedKeys []string `yaml:"protectedKeys"`
 }
 
 // Chart returns the chart p configures for kubeVersion and whether the version

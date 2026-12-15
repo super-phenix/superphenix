@@ -190,11 +190,6 @@ spec:
                     clusterName:
                       description: ClusterName is the full name of the cluster.
                       type: string
-                    destination:
-                      description: |-
-                        Destination is the Argo CD cluster of the zone: the cluster name, or "in-cluster" for a
-                        cluster in Local connection mode. The Superphenix API identifies its availability zones by it.
-                      type: string
                     name:
                       description: Name is the minimized name (region-az).
                       type: string

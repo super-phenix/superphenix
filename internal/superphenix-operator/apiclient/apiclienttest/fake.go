@@ -3,7 +3,6 @@ package apiclienttest
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient"
@@ -18,7 +17,6 @@ type Fake struct {
 	err           error
 	organizations map[string]adminclient.Organization
 	projects      map[string]adminclient.Project
-	zones         []adminclient.AvailabilityZone
 }
 
 var (
@@ -84,13 +82,6 @@ func (f *Fake) DeleteProject(id string) {
 	delete(f.projects, id)
 }
 
-// SetAvailabilityZones sets the availability zones of the platform of every project.
-func (f *Fake) SetAvailabilityZones(zones ...adminclient.AvailabilityZone) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.zones = zones
-}
-
 // GetOrganization implements apiclient.Client.
 func (f *Fake) GetOrganization(_ context.Context, id string) (*adminclient.Organization, error) {
 	f.mu.Lock()
@@ -114,23 +105,6 @@ func (f *Fake) GetProject(_ context.Context, orgaID, projectID string) (*admincl
 	}
 	p := f.projects[projectID]
 	return &p, nil
-}
-
-// GetPlatform implements apiclient.Client: the platform of an existing project has the zones set
-// by SetAvailabilityZones, restricted to destinations when there are some.
-func (f *Fake) GetPlatform(_ context.Context, orgaID, projectID string, destinations ...string) (*adminclient.Platform, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.findProject(orgaID, projectID); err != nil {
-		return nil, err
-	}
-	platform := &adminclient.Platform{AvailabilityZones: []adminclient.AvailabilityZone{}}
-	for _, zone := range f.zones {
-		if len(destinations) == 0 || slices.Contains(destinations, zone.Destination) {
-			platform.AvailabilityZones = append(platform.AvailabilityZones, zone)
-		}
-	}
-	return platform, nil
 }
 
 // findProject returns the configured error, or a 404 when the project does not exist in the

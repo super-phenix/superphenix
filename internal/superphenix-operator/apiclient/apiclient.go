@@ -1,6 +1,5 @@
 // Package apiclient gives the controllers access to the admin endpoints of the Superphenix API,
-// through which they bind Organization and Project resources to existing organizations and projects,
-// and get the platform values of their GitOps resources.
+// through which they bind Organization and Project resources to existing organizations and projects.
 package apiclient
 
 import (
@@ -28,7 +27,6 @@ var ErrNotConfigured = errors.New("superphenix API admin access is not configure
 type Client interface {
 	GetOrganization(ctx context.Context, id string) (*adminclient.Organization, error)
 	GetProject(ctx context.Context, orgaID, projectID string) (*adminclient.Project, error)
-	GetPlatform(ctx context.Context, orgaID, projectID string, destinations ...string) (*adminclient.Platform, error)
 }
 
 var _ Client = (*adminclient.Client)(nil)

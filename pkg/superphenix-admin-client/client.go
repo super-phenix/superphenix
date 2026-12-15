@@ -104,20 +104,6 @@ func (c *Client) GetProject(ctx context.Context, orgaID, projectID string) (*Pro
 	return &out, nil
 }
 
-// GetPlatform returns what the platform provides to the GitOps resources of a project, in the
-// availability zones whose Argo CD destination is one of destinations.
-func (c *Client) GetPlatform(ctx context.Context, orgaID, projectID string, destinations ...string) (*Platform, error) {
-	var out Platform
-	path := fmt.Sprintf(PlatformPath, url.PathEscape(orgaID), url.PathEscape(projectID))
-	if len(destinations) > 0 {
-		path += "?" + url.Values{DestinationParam: destinations}.Encode()
-	}
-	if err := c.get(ctx, path, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
 func projectPath(orgaID, projectID string) string {
 	return fmt.Sprintf(ProjectPath, url.PathEscape(orgaID), url.PathEscape(projectID))
 }

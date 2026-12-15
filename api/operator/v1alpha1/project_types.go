@@ -52,9 +52,11 @@ const (
 	ReasonRepositorySecretReconcileFailed = "RepositorySecretReconcileFailed"
 	// ReasonHelmValuesFailed is used when the GitOps Application Helm values cannot be built.
 	ReasonHelmValuesFailed = "HelmValuesFailed"
-	// ReasonPlatformUnavailable means the Superphenix API did not provide the platform of the project
-	// (its availability zones and products).
+	// ReasonPlatformUnavailable means the GitOps platform configuration (the availability zones and
+	// products of the GitOps resources) is not set or cannot be read.
 	ReasonPlatformUnavailable = "PlatformUnavailable"
+	// ReasonPlatformInvalid means the GitOps platform configuration is invalid.
+	ReasonPlatformInvalid = "PlatformInvalid"
 	// ReasonApplicationReconcileFailed (shared with Cluster) is used when the ArgoCD Application reconciliation fails.
 
 	// ConditionTypeDeleting represents the progress of the deletion of a Project or a Cluster. Only set while the resource is being deleted.
@@ -226,10 +228,6 @@ type AvailableZoneStatus struct {
 	Name string `json:"name"`
 	// ClusterName is the full name of the cluster.
 	ClusterName string `json:"clusterName"`
-	// Destination is the Argo CD cluster of the zone: the cluster name, or "in-cluster" for a
-	// cluster in Local connection mode. The Superphenix API identifies its availability zones by it.
-	// +optional
-	Destination string `json:"destination,omitempty"`
 }
 
 // +kubebuilder:object:root=true

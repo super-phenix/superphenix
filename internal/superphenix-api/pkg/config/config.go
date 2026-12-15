@@ -258,24 +258,12 @@ type Config struct {
 			Kubernetes KubernetesArgoAppConfig `yaml:"kubernetes"`
 
 			Backup struct {
-				Repo RepoArgoAppConfig `yaml:"repo"`
-				// ProtectedKeys are the top-level sfs-baas values only the platform sets: they are
-				// removed from the values of the GitOps resources.
-				ProtectedKeys []string `yaml:"protectedKeys"`
-				Schedule      struct {
+				Repo     RepoArgoAppConfig `yaml:"repo"`
+				Schedule struct {
 					MinHour int `yaml:"minHour"`
 					MaxHour int `yaml:"maxHour"`
 				} `yaml:"schedule"`
 			} `yaml:"backup"`
-
-			// IaaS is only deployed through GitOps, by the sfs-gitops chart of the operator's
-			// Projects. It is not offered when its repo is not set.
-			IaaS struct {
-				Repo RepoArgoAppConfig `yaml:"repo"`
-				// ProtectedKeys are the top-level sfs-iaas values only the platform sets: they are
-				// removed from the values of the GitOps resources.
-				ProtectedKeys []string `yaml:"protectedKeys"`
-			} `yaml:"iaas"`
 		} `yaml:"argoApp"`
 
 		DefaultVPC struct {
@@ -418,7 +406,6 @@ productsConfig:
   argoApp:
     kubernetes:
       azDomains: {}
-      protectedKeys: [azDomains, azCount, defaultImageUrl, clusterDefaults, dataStoreDefaults, kubevirtCsi]
     backup:
       repo:
         repoURL: "oci://ghcr.io/super-phenix/charts/sfs-baas"
@@ -427,12 +414,6 @@ productsConfig:
       schedule:
         minHour: 20
         maxHour: 23
-    iaas:
-      repo:
-        repoURL: "ghcr.io/super-phenix/charts"
-        chart: "sfs-iaas"
-        targetRevision: "1.4.2"
-      protectedKeys: [bgpSpeaker, mtu, mtuAutodetection, quota, global]
   defaultVpc:
     productName: "default"
   defaultSubnet:

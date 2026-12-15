@@ -64,26 +64,3 @@ func TestClientMapsErrors(t *testing.T) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
-
-func TestGetPlatform(t *testing.T) {
-	c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/admin/organization/o1/project/p1/platform" {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		if got := r.URL.Query()["destination"]; len(got) != 2 || got[0] != "in-cluster" || got[1] != "cluster-1" {
-			t.Errorf("destinations = %v", got)
-		}
-		_ = json.NewEncoder(w).Encode(Platform{AvailabilityZones: []AvailabilityZone{{
-			Name: "az1", Destination: "cluster-1",
-			Products: map[string]Product{ProductBackups: {Chart: &Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
-		}}})
-	})
-
-	platform, err := c.GetPlatform(context.Background(), "o1", "p1", "in-cluster", "cluster-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if zone := platform.AvailabilityZones[0]; zone.Destination != "cluster-1" || zone.Products[ProductBackups].Chart.Chart != "sfs-baas" {
-		t.Errorf("unexpected platform %+v", platform)
-	}
-}

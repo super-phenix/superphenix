@@ -94,6 +94,7 @@ func main() {
 	var gitopsChart string
 	var gitopsPath string
 	var gitopsTargetRevision string
+	var gitopsPlatformConfigMap string
 	var allowInsecureClusterConnections bool
 	var redfishInsecureSkipVerify bool
 	var enableWebhooks bool
@@ -181,6 +182,9 @@ func main() {
 	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", os.Getenv("GITOPS_TARGET_REVISION"),
 		"Default version of the chart of project GitOps applications, or Git revision "+
 			"(default "+project.DefaultGitOpsChartVersion+" for the default chart, HEAD in a Git repository)")
+	flag.StringVar(&gitopsPlatformConfigMap, "gitops-platform-configmap", "superphenix-gitops-platform",
+		"ConfigMap, in the operator namespace, configuring the availability zones and products of the "+
+			"project GitOps resources (key "+project.PlatformConfigMapKey+")")
 	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false,
 		"Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the "+
 			"remote cluster. Not recommended.")
@@ -361,8 +365,9 @@ func main() {
 			Path:           gitopsPath,
 			TargetRevision: gitopsTargetRevision,
 		},
-		API:          apiProvider,
-		ResyncPeriod: resyncPeriod,
+		API:               apiProvider,
+		PlatformConfigMap: gitopsPlatformConfigMap,
+		ResyncPeriod:      resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "Project")
 		os.Exit(1)
