@@ -9,8 +9,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
-
-	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
 
 const (
@@ -272,12 +270,6 @@ func LoadConfig() error {
 
 	if err != nil {
 		return fmt.Errorf("failed to read configuration file: %s", err.Error())
-	}
-
-	// The prefix of the project namespaces is no longer configurable: a configuration still
-	// setting another one would silently move every project to other namespaces.
-	if prefix := v.GetString("spxPrefix"); prefix != "" && prefix != spxId.FrameworkPrefix {
-		return fmt.Errorf("invalid configuration: spxPrefix is no longer configurable, namespaces always use %q", spxId.FrameworkPrefix)
 	}
 
 	if err := v.Unmarshal(&Global); err != nil {

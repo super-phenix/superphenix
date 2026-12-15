@@ -37,8 +37,10 @@ func GetRequestNamespace(r *http.Request) string {
 	return GetNamespace(projectId)
 }
 
+// GetNamespace returns the namespace of a project. It is "spx-" for an empty project ID, never "",
+// which a namespaced call would read as every namespace.
 func GetNamespace(projectId string) string {
-	return spxId.ToSPXID(projectId)
+	return fmt.Sprintf("%s-%s", spxId.FrameworkPrefix, projectId)
 }
 
 func RetrieveNamespaceAndEid(w http.ResponseWriter, r *http.Request) (string, string, error) {

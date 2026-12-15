@@ -116,7 +116,7 @@ func TestCheckRemovedKeys(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "repo and kubeVersions inside a profile", yaml: versions},
-		{name: "no kubernetes config", yaml: "spxPrefix: spx\n"},
+		{name: "no kubernetes config", yaml: "{}\n"},
 		{name: "legacy repo", yaml: versions + "      repo: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: \"0.7.0\"}\n", wantErr: true},
 		{name: "legacy kubeVersions", yaml: versions + "      kubeVersions:\n        - version: v1.36.3\n", wantErr: true},
 		{name: "legacy repo env variable", yaml: versions, env: map[string]string{"SUPERPHENIX-API_PRODUCTSCONFIG_ARGOAPP_KUBERNETES_REPO_TARGETREVISION": "0.7.0"}, wantErr: true},

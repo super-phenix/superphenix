@@ -6,7 +6,7 @@ ID management module for the Superphenix project. Implements the SPX ID framewor
 
 Every Superphenix ID is presented as `{prefix}-{uuid}` (e.g., `spx-550e8400-e29b-41d4-a716-446655440000`).
 
-- **Prefix** — Always `spx` (`FrameworkPrefix`).
+- **Prefix** — `spx` (`FrameworkPrefix`).
 - **Organization ID** — UUIDv4 identifying the organization.
 - **Project ID** — UUIDv4 identifying the project within an organization.
 - **Resource Local ID** — A human-readable name (`^[a-z0-9]+(-[a-z0-9]+)*$`, max 63 characters).
