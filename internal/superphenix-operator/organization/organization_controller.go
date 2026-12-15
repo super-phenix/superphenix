@@ -8,8 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,12 +46,12 @@ type Reconciler struct {
 	// namespaces are reconciled.
 	OperatorNamespace string
 
-	// API creates the Organizations in Superphenix and checks they exist. A nil API is treated as
-	// not configured.
+	// API checks that the organizations exist in Superphenix. A nil API is treated as not
+	// configured.
 	API apiclient.Provider
 
 	// ResyncPeriod is how often a bound Organization is checked again, so that an organization
-	// deleted through the API is created again. Zero uses 10 minutes.
+	// deleted through the API is reported. Zero uses 10 minutes.
 	ResyncPeriod time.Duration
 }
 
@@ -118,21 +116,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return res, err
 	}
 
-	if err := apiclient.EnsureRestoreStatus(ctx, r.Client, org); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	// The id is persisted before the organization is created, so that a retry after a failure
-	// does not create a second organization.
-	if org.ID() == "" {
-		org.Status.OrganizationID = uuid.NewString()
-		if err := r.Status().Update(ctx, org); err != nil {
-			return ctrl.Result{}, err
-		}
-		log.Info("Generated an organization id", "organizationID", org.Status.OrganizationID)
-	}
-	org.Status.OrganizationID = org.ID()
-
 	// Reconcile the binding to the Superphenix API
 	bound := r.reconcileAPIBinding(ctx, org)
 
@@ -192,8 +175,9 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, org *operatorv1alp
 	return false, ctrl.Result{}, nil
 }
 
-// reconcileAPIBinding creates the organization in Superphenix when it does not exist, and
-// records the outcome in the Bound condition. It reports whether the organization is bound.
+// reconcileAPIBinding checks that the organization exists in Superphenix, and records the outcome
+// in the Bound condition. It reports whether the organization is bound. The operator never creates
+// organizations: they are created through the Superphenix API or console.
 func (r *Reconciler) reconcileAPIBinding(ctx context.Context, org *operatorv1alpha1.Organization) bool {
 	log := logf.FromContext(ctx)
 	setBound := func(status metav1.ConditionStatus, reason, message string) bool {
@@ -219,76 +203,20 @@ func (r *Reconciler) reconcileAPIBinding(ctx context.Context, org *operatorv1alp
 		return failed(err)
 	}
 
-	id := org.ID()
-	remote, err := api.GetOrganization(ctx, id)
-	if err == nil {
-		org.Status.OwnerID = remote.OwnerID
+	id := org.Spec.OrganizationID
+	_, err = api.GetOrganization(ctx, id)
+	switch {
+	case err == nil:
 		return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound, "Organization is bound to Superphenix")
-	}
-	if !errors.Is(err, adminclient.ErrNotFound) {
-		return failed(err)
-	}
-
-	// The organization does not exist, or was deleted through the API: create it.
-	ownerID, reason, message, err := r.resolveOwner(ctx, api, org)
-	if err != nil {
-		return failed(err)
-	}
-	if reason != "" {
-		return setBound(metav1.ConditionFalse, reason, message)
-	}
-
-	created, err := api.CreateOrganization(ctx, id, adminclient.CreateOrganizationRequest{
-		Name:    displayName(org),
-		OwnerID: ownerID,
-	})
-	switch {
-	case errors.Is(err, adminclient.ErrOwnerNotFound):
-		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonOwnerNotFound,
-			fmt.Sprintf("Owner %s is not a Superphenix user", ownerID))
-	case errors.Is(err, adminclient.ErrConflict):
-		// Created concurrently: bound on the next reconcile.
-		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonIDConflict, "Organization was created concurrently")
-	case err != nil:
-		return failed(err)
-	}
-
-	log.Info("Created the organization in Superphenix", "organizationID", id, "ownerID", created.OwnerID)
-	org.Status.OwnerID = created.OwnerID
-	return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated, "Organization was created in Superphenix")
-}
-
-// resolveOwner returns the id of the user to create the organization for: spec.owner, an email or
-// a user id, or else the owner recorded when the organization was last bound. When the owner is
-// missing or unknown, it returns the Bound reason and message to report instead.
-func (r *Reconciler) resolveOwner(ctx context.Context, api apiclient.Client, org *operatorv1alpha1.Organization) (ownerID, reason, message string, err error) {
-	owner := org.Spec.Owner
-	if owner == "" {
-		if org.Status.OwnerID != "" {
-			return org.Status.OwnerID, "", "", nil
-		}
-		return "", operatorv1alpha1.ReasonOwnerRequired,
-			"Organization does not exist in Superphenix: spec.owner is required to create it", nil
-	}
-	if _, err := uuid.Parse(owner); err == nil {
-		return owner, "", "", nil
-	}
-
-	user, err := api.FindUserByEmail(ctx, owner)
-	switch {
 	case errors.Is(err, adminclient.ErrNotFound):
-		return "", operatorv1alpha1.ReasonOwnerNotFound, fmt.Sprintf("Owner %s is not a Superphenix user", owner), nil
-	case errors.Is(err, adminclient.ErrConflict):
-		return "", operatorv1alpha1.ReasonOwnerNotFound,
-			fmt.Sprintf("Several Superphenix users have the email %s: set spec.owner to a user id", owner), nil
-	case err != nil:
-		return "", "", "", err
+		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound,
+			fmt.Sprintf("Organization %s does not exist in Superphenix", id))
+	default:
+		return failed(err)
 	}
-	return user.ID, "", "", nil
 }
 
-// displayName is the name of the organization in the GitOps resources, and its initial name in
-// Superphenix.
+// displayName is the name of the organization in the GitOps resources.
 func displayName(org *operatorv1alpha1.Organization) string {
 	return cmp.Or(org.Spec.Name, org.Name)
 }

@@ -32,7 +32,20 @@ spec:
               kubectl create secret generic {{ $secretName }} --from-literal=jwt-secret=$JWT_SECRET
 {{- end }}
 {{- if .Values.adminSecret.generate }}
-{{- $secretName := .Values.adminSecret.secretName | default (printf "%s-admin" (include "superphenix-api.fullname" .)) }}
+{{- $secretName := include "superphenix-api.adminSecretName" . }}
+{{- with include "superphenix-api.configuredAdminSecret" . }}
+---
+# The admin secret is set in the configuration: it is kept, and shared with the Superphenix operator.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  labels:
+    {{- include "superphenix-api.labels" $ | nindent 4 }}
+type: Opaque
+stringData:
+  admin-secret: {{ . | quote }}
+{{- else }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -64,4 +77,5 @@ spec:
               echo "Generating admin secret..."
               ADMIN_SECRET=$(head -c 512 /dev/urandom | tr -dc A-Za-z0-9 | head -c 48)
               kubectl create secret generic {{ $secretName }} --from-literal=admin-secret=$ADMIN_SECRET
+{{- end }}
 {{- end }}

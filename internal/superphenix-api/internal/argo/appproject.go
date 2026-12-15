@@ -11,67 +11,44 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// AppProjectName returns the name of a project's AppProject.
-func AppProjectName(projectId string) string {
-	return fmt.Sprintf("spx-%s", projectId)
-}
-
-// EnsureProject creates the namespace and the AppProject of a project, where its Applications
+// ensureProject creates the namespace and the AppProject of a project, where its Applications
 // live, or reconciles the spec of an existing AppProject.
-func (c *Client) EnsureProject(ctx context.Context, orgaId, projectId string) error {
+func (c *Client) ensureProject(ctx context.Context, orgaId, projectId string) error {
 	if err := c.ensureNamespace(ctx, orgaId, projectId); err != nil {
 		return err
 	}
 	return c.ensureAppProject(ctx, orgaId, projectId)
 }
 
-// ensureAppProject creates the project's AppProject, or reconciles the spec of an
-// existing one so a prefix/destination change is picked up.
+// ensureAppProject creates the project's AppProject, or reconciles the spec of an existing one.
+// The operator creates the same AppProject for its Projects: both use the definition of
+// pkg/superphenix-id.
 func (c *Client) ensureAppProject(ctx context.Context, orgaId, projectId string) error {
 	log := logger.GetLogger(ctx)
-	namespace := c.Namespace(projectId)
-	// NOTE: the name uses a literal "spx-" prefix while the namespace follows the
-	// configured spxPrefix. Deriving it from the prefix would rename every
-	// AppProject in a deployment that overrides spxPrefix, orphaning the old one.
-	name := AppProjectName(projectId)
-
-	m := spxId.Metadata{
-		OrgId:     orgaId,
-		ProjectId: projectId,
-	}
+	name := spxId.AppProjectName(projectId)
 
 	appProject := &v1alpha1.AppProject{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: c.opts.AppProjectNamespace,
-			Labels:    m.GetLabels(),
-			Finalizers: []string{
-				"resources-finalizer.argocd.argoproj.io",
-			},
+			Name:       name,
+			Namespace:  c.opts.AppProjectNamespace,
+			Labels:     spxId.AppProjectLabels(orgaId, projectId),
+			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
 		},
-		Spec: v1alpha1.AppProjectSpec{
-			// Only Applications deployed in this namespace can use this Project
-			SourceNamespaces:         []string{name},
-			SourceRepos:              []string{"*"},
-			ClusterResourceWhitelist: []metav1.GroupKind{{Group: "*", Kind: "*"}},
-			Description:              fmt.Sprintf("Project to deploy Superphénix resources in project spx-%s", projectId),
-			//  Only permit applications to deploy to Superphenix clusters in their project namespace
-			Destinations: []v1alpha1.ApplicationDestination{
-				{Name: "*", Namespace: namespace},
-				{Name: "*", Namespace: "velero-system"},
-			},
-		},
+	}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(spxId.AppProjectSpec(projectId), &appProject.Spec); err != nil {
+		return fmt.Errorf("invalid AppProject spec: %w", err)
 	}
 
 	if _, err := c.apps.AppProjects(c.opts.AppProjectNamespace).Create(ctx, appProject, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			log.Info().Str("namespace", namespace).Msg("app project already exists")
+			log.Info().Str("appProject", name).Msg("app project already exists")
 			return c.updateAppProject(ctx, appProject)
 		}
 
-		log.Err(err).Str("namespace", namespace).Msg("Error creating app project")
+		log.Err(err).Str("appProject", name).Msg("Error creating app project")
 		return err
 	}
 

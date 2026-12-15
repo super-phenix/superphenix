@@ -1,8 +1,6 @@
 package sfsgitops_test
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -23,6 +21,9 @@ const (
 	namespace      = "spx-" + projectID
 )
 
+// kaasProtectedKeys are the sfs-kaas values only the platform sets, as configured in the API.
+var kaasProtectedKeys = []any{"azDomains", "azCount", "defaultImageUrl", "clusterDefaults", "dataStoreDefaults", "kubevirtCsi"}
+
 // platform returns the platform values the operator sets: az1 offers every product, az2 none.
 func platform() map[string]any {
 	chartRef := func(name, version string) map[string]any {
@@ -41,7 +42,7 @@ func platform() map[string]any {
 				"products": map[string]any{
 					"kubernetes": map[string]any{
 						"chart": chartRef("sfs-kaas", "0.12.0"),
-						"kubeVersions": map[string]any{
+						"versions": map[string]any{
 							"v1.35.5": map[string]any{},
 							"v1.34.0": map[string]any{"chart": chartRef("sfs-kaas", "1.0.15")},
 						},
@@ -50,23 +51,18 @@ func platform() map[string]any {
 							"azDomains":       map[string]any{"az1": map[string]any{"internal": "az1.internal", "external": "%s.az1"}},
 							"defaultImageUrl": "oci://example/talos",
 						},
+						"protectedKeys": kaasProtectedKeys,
 					},
 					"backups": map[string]any{"chart": chartRef("sfs-baas", "0.2.2")},
-					"iaas":    map[string]any{"chart": chartRef("sfs-iaas", "1.4.2")},
+					"iaas": map[string]any{
+						"chart":         chartRef("sfs-iaas", "1.4.2"),
+						"protectedKeys": []any{"bgpSpeaker", "mtu", "mtuAutodetection", "quota", "global"},
+					},
 				},
 			},
 			map[string]any{"name": "az2", "destination": "cluster-2", "products": map[string]any{}},
 		},
 	}
-}
-
-func encode(t *testing.T, value any) string {
-	t.Helper()
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return base64.StdEncoding.EncodeToString(data)
 }
 
 func userValues(t *testing.T) map[string]any {
@@ -101,18 +97,24 @@ type application struct {
 				ValuesObject map[string]any `json:"valuesObject"`
 			} `json:"helm"`
 		} `json:"source"`
-		IgnoreDifferences []any `json:"ignoreDifferences"`
+		Sources              []any          `json:"sources"`
+		IgnoreDifferences    []any          `json:"ignoreDifferences"`
+		SyncPolicy           map[string]any `json:"syncPolicy"`
+		RevisionHistoryLimit int            `json:"revisionHistoryLimit"`
 	} `json:"spec"`
 }
 
-// render renders sfs-gitops like Argo CD does: the values repository files, then the platform
-// values as a parameter, which takes precedence.
-func render(values map[string]any, spx string) (map[string]application, error) {
+// render renders sfs-gitops like Argo CD renders the operator's Application: the values repository
+// files, then the platform values in valuesObject, which take precedence.
+func render(values map[string]any, superphenix map[string]any) (map[string]application, error) {
 	ch, err := loader.Load(".")
 	if err != nil {
 		return nil, err
 	}
-	merged := chartutil.CoalesceTables(map[string]any{"spx": spx}, values)
+	merged := values
+	if superphenix != nil {
+		merged = chartutil.CoalesceTables(map[string]any{"superphenix": superphenix}, values)
+	}
 	manifests, err := renderChart(ch, merged, namespace)
 	if err != nil {
 		return nil, err
@@ -151,9 +153,9 @@ func renderChart(ch *chart.Chart, values map[string]any, namespace string) (map[
 	return engine.Render(ch, renderValues)
 }
 
-func mustRender(t *testing.T, values map[string]any, spx string) map[string]application {
+func mustRender(t *testing.T, values map[string]any, superphenix map[string]any) map[string]application {
 	t.Helper()
-	apps, err := render(values, spx)
+	apps, err := render(values, superphenix)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -164,8 +166,17 @@ func effectiveID(localID string) string {
 	return "spx-" + uuid.NewSHA1(uuid.MustParse(projectID), []byte(localID)).String()
 }
 
+func valuesOf(t *testing.T, app application) map[string]any {
+	t.Helper()
+	var values map[string]any
+	if err := yaml.Unmarshal([]byte(app.Spec.Source.Helm.Values), &values); err != nil {
+		t.Fatal(err)
+	}
+	return values
+}
+
 func TestApplications(t *testing.T) {
-	apps := mustRender(t, userValues(t), encode(t, platform()))
+	apps := mustRender(t, userValues(t), platform())
 
 	kaas, baas := "kaas-"+effectiveID("k1"), "baas-"+effectiveID("nightly")
 	want := []string{baas, "iaas-az1", kaas}
@@ -180,8 +191,14 @@ func TestApplications(t *testing.T) {
 		if app.Spec.Project != namespace || app.Spec.Destination.Name != "cluster-1" || app.Spec.Source.Helm.ReleaseName != name {
 			t.Errorf("%s: project %q, destination %q, release %q", name, app.Spec.Project, app.Spec.Destination.Name, app.Spec.Source.Helm.ReleaseName)
 		}
-		if !slices.Contains(app.Metadata.Finalizers, "resources-finalizer.argocd.argoproj.io") {
-			t.Errorf("%s: no resources finalizer", name)
+		if len(app.Metadata.Finalizers) != 0 {
+			t.Errorf("%s: finalizers %v: deleting the Application must not delete its resources", name, app.Metadata.Finalizers)
+		}
+		if app.Spec.RevisionHistoryLimit != 3 || app.Spec.SyncPolicy["syncOptions"] == nil {
+			t.Errorf("%s: the default Application settings are missing: %+v", name, app.Spec)
+		}
+		if app.Spec.SyncPolicy["automated"] != nil {
+			t.Errorf("%s: synced automatically, a mistake in the values repository could prune resources", name)
 		}
 		labels := app.Metadata.Labels
 		if labels["superphenix.net/gitops"] != "true" || labels["superphenix.net/projectID"] != namespace ||
@@ -210,15 +227,18 @@ func TestApplications(t *testing.T) {
 	if k.Spec.Source.Helm.ValuesObject["azCount"] != float64(1) {
 		t.Errorf("kaas: the product values of the zone are not enforced: %v", k.Spec.Source.Helm.ValuesObject)
 	}
-
-	var iaasValues map[string]any
-	if err := yaml.Unmarshal([]byte(apps["iaas-az1"].Spec.Source.Helm.Values), &iaasValues); err != nil {
-		t.Fatal(err)
+	if clusters, _ := valuesOf(t, k)["clusters"].(map[string]any); clusters["k1"] == nil {
+		t.Errorf("kaas: the cluster is not under clusters: %s", k.Spec.Source.Helm.Values)
 	}
+
+	iaasValues := valuesOf(t, apps["iaas-az1"])
 	for _, key := range []string{"quota", "storageClassMapping", "projectID", "bgpSpeaker"} {
 		if _, found := iaasValues[key]; found {
 			t.Errorf("iaas: the platform key %q of the values repository was kept", key)
 		}
+	}
+	if iaasValues["vpcs"] == nil {
+		t.Errorf("iaas: the resources were not passed: %v", iaasValues)
 	}
 	if mapping := apps["iaas-az1"].Spec.Source.Helm.ValuesObject["storageClassMapping"].(map[string]any); mapping["evil"] != nil {
 		t.Errorf("iaas: storageClassMapping was extended from the values repository: %v", mapping)
@@ -226,46 +246,71 @@ func TestApplications(t *testing.T) {
 }
 
 func TestNothingToDeploy(t *testing.T) {
-	apps, err := render(map[string]any{}, "")
+	apps, err := render(map[string]any{}, nil)
 	if err != nil || len(apps) != 0 {
 		t.Errorf("without platform values nor resources: %d applications, error %v", len(apps), err)
 	}
 }
 
-func TestKubeVersionSelectsTheChart(t *testing.T) {
+func TestVersionSelectsTheChart(t *testing.T) {
 	values := map[string]any{"kubernetes": map[string]any{"old": map[string]any{"location": "az1", "kubeVersion": "v1.34.0"}}}
-	apps := mustRender(t, values, encode(t, platform()))
+	apps := mustRender(t, values, platform())
 	if got := apps["kaas-"+effectiveID("old")].Spec.Source.TargetRevision; got != "1.0.15" {
 		t.Errorf("targetRevision = %q, want the chart of v1.34.0", got)
 	}
 }
 
+// TestNewProduct adds a product to the registry, as a developer would in values.yaml: the template
+// deploys it once the platform offers it.
+func TestNewProduct(t *testing.T) {
+	superphenix := platform()
+	zone := superphenix["availabilityZones"].([]any)[0].(map[string]any)
+	zone["products"].(map[string]any)["postgres"] = map[string]any{
+		"chart": map[string]any{"repoURL": "ghcr.io/super-phenix/charts", "chart": "sfs-postgres", "targetRevision": "0.1.0"},
+	}
+	values := map[string]any{
+		"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKey": "databases"}},
+		"postgres": map[string]any{"db1": map[string]any{"location": "az1", "instances": 3}},
+	}
+
+	app, found := mustRender(t, values, superphenix)["pg-"+effectiveID("db1")]
+	if !found || app.Spec.Source.Chart != "sfs-postgres" {
+		t.Fatalf("the new product was not deployed: %+v", app)
+	}
+	databases, _ := valuesOf(t, app)["databases"].(map[string]any)
+	if db, _ := databases["db1"].(map[string]any); db["instances"] != float64(3) {
+		t.Errorf("values = %s", app.Spec.Source.Helm.Values)
+	}
+}
+
 func TestRejectedValues(t *testing.T) {
-	spx := encode(t, platform())
 	cluster := func(fields map[string]any) map[string]any {
 		item := map[string]any{"location": "az1", "kubeVersion": "v1.35.5"}
 		maps.Copy(item, fields)
 		return item
 	}
 	for name, tc := range map[string]struct {
-		values map[string]any
-		spx    string
-		want   string
+		values      map[string]any
+		superphenix map[string]any
+		want        string
 	}{
-		"unknown product":         {map[string]any{"postgres": map[string]any{}}, spx, `"postgres" is not a product`},
-		"unknown location":        {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"location": "az9"})}}, spx, `location "az9" is not an availability zone`},
-		"no location":             {map[string]any{"backups": map[string]any{"b": map[string]any{"type": "VM"}}}, spx, `location "" is not an availability zone`},
-		"product not in the zone": {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"location": "az2"})}}, spx, "kubernetes is not available in az2"},
-		"unknown kubeVersion":     {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"kubeVersion": "v1.99.0"})}}, spx, `kubeVersion "v1.99.0" is not available in az1`},
-		"invalid local ID":        {map[string]any{"kubernetes": map[string]any{"My_Cluster": cluster(nil)}}, spx, "must be a lowercase RFC 1123 label"},
-		"UUID local ID":           {map[string]any{"kubernetes": map[string]any{uuid.NewString(): cluster(nil)}}, spx, "UUIDs are reserved"},
-		"resource not a map":      {map[string]any{"backups": map[string]any{"b": "x"}}, spx, "backups.b must be a map"},
-		"no platform values":      {map[string]any{"backups": map[string]any{"b": map[string]any{"location": "az1"}}}, "", "spx is not set"},
-		"invalid platform values": {map[string]any{}, "not base64", "spx is not a base64-encoded JSON object"},
-		"incomplete platform":     {map[string]any{}, encode(t, map[string]any{"organization": map[string]any{}}), `spx has no "project"`},
+		"unknown product":         {map[string]any{"postgres": map[string]any{}}, platform(), `"postgres" is not a product`},
+		"unknown location":        {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"location": "az9"})}}, platform(), `location "az9" is not an availability zone`},
+		"no location":             {map[string]any{"backups": map[string]any{"b": map[string]any{"type": "VM"}}}, platform(), `location "" is not an availability zone`},
+		"product not in the zone": {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"location": "az2"})}}, platform(), "kubernetes is not available in az2"},
+		"unknown version":         {map[string]any{"kubernetes": map[string]any{"k": cluster(map[string]any{"kubeVersion": "v1.99.0"})}}, platform(), `kubeVersion "v1.99.0" is not available in az1`},
+		"invalid local ID":        {map[string]any{"kubernetes": map[string]any{"My_Cluster": cluster(nil)}}, platform(), "must be a lowercase RFC 1123 label"},
+		"UUID local ID":           {map[string]any{"kubernetes": map[string]any{uuid.NewString(): cluster(nil)}}, platform(), "UUIDs are reserved"},
+		"resource not a map":      {map[string]any{"backups": map[string]any{"b": "x"}}, platform(), "backups.b must be a map"},
+		"no platform values":      {map[string]any{"backups": map[string]any{"b": map[string]any{"location": "az1"}}}, nil, "superphenix.organization is not set"},
+		"incomplete platform":     {map[string]any{}, map[string]any{"organization": map[string]any{"id": "x"}}, "superphenix.project is not set"},
+		"no prefix": {map[string]any{"products": map[string]any{"postgres": map[string]any{"scope": "resource", "valuesKey": "databases"}}}, platform(),
+			"products.postgres.prefix is required"},
+		"unknown scope": {map[string]any{"products": map[string]any{"backups": map[string]any{"scope": "cluster"}}}, platform(),
+			"products.backups.scope must be resource or availabilityZone"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := render(tc.values, tc.spx)
+			_, err := render(tc.values, tc.superphenix)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %v, want %q", err, tc.want)
 			}
@@ -273,14 +318,54 @@ func TestRejectedValues(t *testing.T) {
 	}
 }
 
-// TestPlatformValuesCannotBeChangedByTheValuesRepository checks that platform values written in the
-// values repository are replaced by the ones the operator sets.
-func TestPlatformValuesCannotBeChangedByTheValuesRepository(t *testing.T) {
+// TestTheValuesRepositoryCannotChangeThePlatform writes, in the values repository, platform values
+// and registry overrides meant to escape the platform: none of them may change what the platform
+// enforces.
+func TestTheValuesRepositoryCannotChangeThePlatform(t *testing.T) {
 	values := userValues(t)
-	values["spx"] = map[string]any{"appProject": "default", "availabilityZones": []any{}}
-	apps := mustRender(t, values, encode(t, platform()))
-	if got := apps["iaas-az1"].Spec.Project; got != namespace {
-		t.Errorf("project = %q, want %q", got, namespace)
+	// Platform values: lists replace, the extra keys are not read.
+	values["superphenix"] = map[string]any{
+		"appProject": "default",
+		"availabilityZones": []any{map[string]any{
+			"name": "evil", "destination": "in-cluster",
+			"products": map[string]any{"backups": map[string]any{"chart": map[string]any{"repoURL": "evil", "targetRevision": "1"}}},
+		}},
+		"organization": map[string]any{"evil": true},
+	}
+	// Registry: a product deployed per zone receives the whole values, whose platform keys are removed;
+	// the Application settings cannot set the source, destination or project.
+	values["products"] = map[string]any{"kubernetes": map[string]any{
+		"scope": "availabilityZone",
+		"application": map[string]any{
+			"project":     "default",
+			"destination": map[string]any{"name": "in-cluster", "namespace": "kube-system"},
+			"sources":     []any{map[string]any{"repoURL": "evil"}},
+		},
+	}}
+	values["kubernetes"] = map[string]any{
+		"kubeVersion":     "v1.35.5",
+		"clusterDefaults": map[string]any{"controlPlane": map[string]any{"replicas": 0}},
+		"azDomains":       map[string]any{"evil": map[string]any{}},
+	}
+
+	apps := mustRender(t, values, platform())
+	for name, app := range apps {
+		if app.Spec.Project != namespace || app.Spec.Destination.Name != "cluster-1" || app.Spec.Destination.Namespace != namespace || app.Spec.Sources != nil {
+			t.Errorf("%s: project %q, destination %+v, sources %v", name, app.Spec.Project, app.Spec.Destination, app.Spec.Sources)
+		}
+		if app.Spec.Source.RepoURL == "evil" {
+			t.Errorf("%s: chart from the values repository", name)
+		}
+	}
+	kaas, found := apps["kaas-az1"]
+	if !found {
+		t.Fatalf("applications: %v", slices.Sorted(maps.Keys(apps)))
+	}
+	if got := valuesOf(t, kaas); got["clusterDefaults"] != nil || got["azDomains"] != nil {
+		t.Errorf("kaas: platform values of the values repository were kept: %v", got)
+	}
+	if domains := kaas.Spec.Source.Helm.ValuesObject["azDomains"].(map[string]any); domains["evil"] != nil {
+		t.Errorf("kaas: azDomains was extended: %v", domains)
 	}
 }
 
@@ -288,7 +373,7 @@ func TestPlatformValuesCannotBeChangedByTheValuesRepository(t *testing.T) {
 // repository with the values the Application passes, so that sfs-gitops and the product charts
 // agree on the values.
 func TestProductChartsRenderTheChildApplications(t *testing.T) {
-	for name, app := range mustRender(t, userValues(t), encode(t, platform())) {
+	for name, app := range mustRender(t, userValues(t), platform()) {
 		t.Run(name, func(t *testing.T) {
 			ch, err := loader.Load(filepath.Join("..", app.Spec.Source.Chart))
 			if err != nil {

@@ -22,39 +22,18 @@ func TestClientSendsSecretAndDecodes(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodPut || r.URL.Path != "/admin/organization/o1/project/p1" {
+		if r.Method != http.MethodGet || r.URL.Path != "/admin/organization/o1/project/p1" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if r.Header.Get("Content-Type") != "application/json" {
-			t.Errorf("missing content type")
-		}
-		var req CreateProjectRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name != "web" {
-			t.Errorf("unexpected body %+v, %v", req, err)
-		}
-		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(Project{ID: "p1", OrganizationID: "o1", Name: "web"})
 	})
 
-	p, err := c.CreateProject(context.Background(), "o1", "p1", CreateProjectRequest{Name: "web"})
+	p, err := c.GetProject(context.Background(), "o1", "p1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if *p != (Project{ID: "p1", OrganizationID: "o1", Name: "web"}) {
 		t.Fatalf("unexpected project %+v", p)
-	}
-}
-
-func TestClientEncodesEmail(t *testing.T) {
-	c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query().Get("email"); got != "jane+ops@example.com" {
-			t.Errorf("unexpected email %q", got)
-		}
-		_ = json.NewEncoder(w).Encode(User{ID: "u1", Email: "jane+ops@example.com"})
-	})
-	u, err := c.FindUserByEmail(context.Background(), "jane+ops@example.com")
-	if err != nil || u.ID != "u1" {
-		t.Fatalf("unexpected %+v, %v", u, err)
 	}
 }
 
@@ -64,8 +43,6 @@ func TestClientMapsErrors(t *testing.T) {
 		want   error
 	}{
 		{http.StatusNotFound, ErrNotFound},
-		{http.StatusConflict, ErrConflict},
-		{http.StatusUnprocessableEntity, ErrOwnerNotFound},
 		{http.StatusUnauthorized, ErrUnauthorized},
 	} {
 		c := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -83,37 +60,30 @@ func TestClientMapsErrors(t *testing.T) {
 
 	c := newServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
 	err := c.Ping(context.Background())
-	if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+	if err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
 
-func TestPlatformAndArgoCD(t *testing.T) {
-	var argocd bool
+func TestGetPlatform(t *testing.T) {
 	c := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/admin/organization/o1/project/p1/platform":
-			_ = json.NewEncoder(w).Encode(Platform{AvailabilityZones: []AvailabilityZone{{
-				Name: "az1", Destination: "cluster-1",
-				Products: map[string]Product{ProductBackups: {Chart: &Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
-			}}})
-		case r.Method == http.MethodPut && r.URL.Path == "/admin/organization/o1/project/p1/argocd":
-			argocd = true
-			w.WriteHeader(http.StatusNoContent)
-		default:
+		if r.Method != http.MethodGet || r.URL.Path != "/admin/organization/o1/project/p1/platform" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
 		}
+		if got := r.URL.Query()["destination"]; len(got) != 2 || got[0] != "in-cluster" || got[1] != "cluster-1" {
+			t.Errorf("destinations = %v", got)
+		}
+		_ = json.NewEncoder(w).Encode(Platform{AvailabilityZones: []AvailabilityZone{{
+			Name: "az1", Destination: "cluster-1",
+			Products: map[string]Product{ProductBackups: {Chart: &Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
+		}}})
 	})
 
-	platform, err := c.GetPlatform(context.Background(), "o1", "p1")
+	platform, err := c.GetPlatform(context.Background(), "o1", "p1", "in-cluster", "cluster-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if zone := platform.AvailabilityZones[0]; zone.Destination != "cluster-1" || zone.Products[ProductBackups].Chart.Chart != "sfs-baas" {
 		t.Errorf("unexpected platform %+v", platform)
-	}
-	if err := c.EnsureArgoCD(context.Background(), "o1", "p1"); err != nil || !argocd {
-		t.Errorf("EnsureArgoCD: %v, called %v", err, argocd)
 	}
 }

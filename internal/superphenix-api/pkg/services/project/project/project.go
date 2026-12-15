@@ -12,12 +12,9 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/api/publicHttp/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/audit"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
-	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/group"
-	organizationDb "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/product"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
-	dbModel "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller"
 	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
@@ -225,59 +222,6 @@ func InitializeProject(ctx context.Context, userId, orgaId uuid.UUID, name strin
 		return model.APIProject{}, err
 
 	}
-	return initializeProject(ctx, userId, orgaId, projectEntity)
-}
-
-// Errors returned by InitializeProjectWithID.
-var (
-	// ErrProjectExists is returned when a project with the requested id exists, in this
-	// organization or in another one, or was deleted from another organization.
-	ErrProjectExists = errors.New("project already exists")
-	// ErrOrganizationNotFound is returned when the organization does not exist.
-	ErrOrganizationNotFound = errors.New("organization not found")
-)
-
-// InitializeProjectWithID is InitializeProject for a project whose id is chosen by the caller. A
-// project of this organization that was deleted with this id is restored and initialized again.
-// It does not check the project creation quota of the organization.
-func InitializeProjectWithID(ctx context.Context, orgaId, projectId uuid.UUID, name string) (model.APIProject, error) {
-	ctx = context.WithoutCancel(ctx)
-	log := logger.GetLogger(ctx).With().Str("orgaId", orgaId.String()).Str("projectId", projectId.String()).Logger()
-
-	if _, err := organizationDb.FindById(orgaId.String()); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.APIProject{}, ErrOrganizationNotFound
-		}
-		return model.APIProject{}, err
-	}
-
-	var projectEntity dbModel.Project
-	existing, err := project.FindByIdIncludingDeleted(ctx, projectId)
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		projectEntity, err = project.CreateProjectWithID(ctx, projectId, orgaId, name)
-	case err != nil:
-		// Handled below.
-	case existing.DeletedAt.Valid && existing.OrgaId == orgaId:
-		projectEntity, err = project.RestoreProject(ctx, projectId, orgaId, name)
-	default:
-		return model.APIProject{}, ErrProjectExists
-	}
-	if err != nil {
-		if db.IsUniqueViolation(err) {
-			// Created concurrently.
-			return model.APIProject{}, ErrProjectExists
-		}
-		log.Err(err).Msg("Failed to initialize project in DB")
-		return model.APIProject{}, err
-	}
-	return initializeProject(ctx, uuid.Nil, orgaId, projectEntity)
-}
-
-// initializeProject creates the permissions, the quota and the default resources of a project
-// just saved in the database.
-func initializeProject(ctx context.Context, userId, orgaId uuid.UUID, projectEntity dbModel.Project) (model.APIProject, error) {
-	log := logger.GetLogger(ctx)
 
 	groups, err := group.FindAllByOrgaIdAndAllProjects(orgaId.String())
 	if err != nil {

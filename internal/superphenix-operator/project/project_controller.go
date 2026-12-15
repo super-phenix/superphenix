@@ -3,23 +3,22 @@ package project
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/super-phenix/superphenix/pkg/argocd"
 
-	"github.com/google/uuid"
-
 	argov1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -46,8 +45,8 @@ const (
 	repositorySecretTypeLabel = "argocd.argoproj.io/secret-type"
 	// inClusterDestination is the name Argo CD gives the cluster it runs in.
 	inClusterDestination = "in-cluster"
-	// platformParameter is the sfs-gitops value holding the platform values.
-	platformParameter = "spx"
+	// platformValuesKey is the sfs-gitops value holding the platform values.
+	platformValuesKey = "superphenix"
 )
 
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=projects,verbs=get;list;watch;create;update;patch;delete
@@ -55,7 +54,7 @@ const (
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=projects/finalizers,verbs=update
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=organizations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=operator.superphenix.net,resources=clusters,verbs=get;list;watch
-// +kubebuilder:rbac:groups=argoproj.io,resources=applications,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=argoproj.io,resources=applications;appprojects,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch;delete
 
@@ -71,17 +70,25 @@ type Reconciler struct {
 	// GitOpsConfig is the default GitOps configuration for projects.
 	GitOpsConfig GitOpsConfig
 
-	// API creates the Projects in Superphenix and checks they exist. A nil API is treated as not
-	// configured.
+	// API checks that the projects exist in Superphenix, and provides their platform values. A nil
+	// API is treated as not configured.
 	API apiclient.Provider
 
 	// ResyncPeriod is how often a bound Project is checked again, so that a project deleted
-	// through the API is created again. Zero uses 10 minutes.
+	// through the API is reported. Zero uses 10 minutes.
 	ResyncPeriod time.Duration
 }
 
+// Defaults of the chart of the projects' GitOps Application: the sfs-gitops chart published with
+// Superphenix.
+const (
+	DefaultGitOpsRepoURL      = "ghcr.io/super-phenix/charts"
+	DefaultGitOpsChart        = "sfs-gitops"
+	DefaultGitOpsChartVersion = "0.2.0"
+)
+
 // GitOpsConfig is the default chart of the projects' GitOps Application: Chart in a Helm or OCI
-// repository, or Path in a Git repository.
+// repository, or Path in a Git repository. Empty fields are defaulted by resolveManifestLocation.
 type GitOpsConfig struct {
 	RepoURL        string
 	Chart          string
@@ -156,21 +163,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return res, err
 	}
 
-	if err := apiclient.EnsureRestoreStatus(ctx, r.Client, proj); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	// The id is persisted before the project is created, so that a retry after a failure does
-	// not create a second project.
-	if proj.ID() == "" {
-		proj.Status.ProjectID = uuid.NewString()
-		if err := r.Status().Update(ctx, proj); err != nil {
-			return ctrl.Result{}, err
-		}
-		log.Info("Generated a project id", "projectID", proj.Status.ProjectID)
-	}
-	proj.Status.ProjectID = proj.ID()
-
 	// Reconcile Organization reference
 	org, err := r.reconcileOrganization(ctx, proj)
 	if err != nil || org == nil {
@@ -233,13 +225,8 @@ func (r *Reconciler) reconcileFinalizers(ctx context.Context, proj *operatorv1al
 			return true, ctrl.Result{}, nil
 		}
 
-		// Deleting a Project never deletes it in Superphenix, only its GitOps resources. Without
-		// an id, none were created.
-		var reason, message string
-		var err error
-		if proj.ID() != "" {
-			reason, message, err = r.cleanupGitOps(ctx, proj)
-		}
+		// Deleting a Project never deletes it in Superphenix, only its GitOps resources.
+		reason, message, err := r.cleanupGitOps(ctx, proj)
 		if reason != "" {
 			log.Info("Project deletion pending", "reason", reason, "message", message)
 			changed := setGitOpsReady(proj, metav1.ConditionFalse, operatorv1alpha1.ReasonGitOpsProjectDeleting, "Project is being deleted")
@@ -365,7 +352,7 @@ func (r *Reconciler) reconcileOrganization(ctx context.Context, proj *operatorv1
 		return nil, err
 	}
 
-	if !meta.IsStatusConditionTrue(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound) || org.ID() == "" {
+	if !meta.IsStatusConditionTrue(org.Status.Conditions, operatorv1alpha1.ConditionTypeBound) {
 		log.Info("Referenced Organization is not bound to Superphenix", "organization", key)
 		notBound(operatorv1alpha1.ReasonOrganizationNotBound, "Referenced Organization is not bound to Superphenix")
 		return nil, nil
@@ -442,8 +429,9 @@ func (r *Reconciler) reconcileAvailabilityZones(ctx context.Context, proj *opera
 	return nil
 }
 
-// reconcileAPIBinding creates the project in Superphenix when it does not exist, and records the
-// outcome in the Bound condition. It reports whether the project is bound.
+// reconcileAPIBinding checks that the project exists in its organization in Superphenix, and records
+// the outcome in the Bound condition. It reports whether the project is bound. The operator never
+// creates projects: they are created through the Superphenix API or console.
 func (r *Reconciler) reconcileAPIBinding(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) bool {
 	log := logf.FromContext(ctx)
 	setBound := func(status metav1.ConditionStatus, reason, message string) bool {
@@ -469,28 +457,17 @@ func (r *Reconciler) reconcileAPIBinding(ctx context.Context, proj *operatorv1al
 		return failed(err)
 	}
 
-	orgaID, projectID := org.ID(), proj.ID()
-	if _, err := api.GetProject(ctx, orgaID, projectID); err == nil {
-		return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound, "Project is bound to Superphenix")
-	} else if !errors.Is(err, adminclient.ErrNotFound) {
-		return failed(err)
-	}
-
-	// The project does not exist in this organization, or was deleted through the API: create it.
-	_, err = api.CreateProject(ctx, orgaID, projectID, adminclient.CreateProjectRequest{Name: cmp.Or(proj.Spec.Name, proj.Name)})
+	orgaID, projectID := org.Spec.OrganizationID, proj.Spec.ProjectID
+	_, err = api.GetProject(ctx, orgaID, projectID)
 	switch {
-	case errors.Is(err, adminclient.ErrConflict):
-		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonIDConflict,
-			fmt.Sprintf("Project id %s is used by another Superphenix organization", projectID))
+	case err == nil:
+		return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound, "Project is bound to Superphenix")
 	case errors.Is(err, adminclient.ErrNotFound):
-		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonOrganizationNotBound,
-			fmt.Sprintf("Organization %s does not exist in Superphenix", orgaID))
-	case err != nil:
+		return setBound(metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound,
+			fmt.Sprintf("Project %s does not exist in the Superphenix organization %s", projectID, orgaID))
+	default:
 		return failed(err)
 	}
-
-	log.Info("Created the project in Superphenix", "organizationID", orgaID, "projectID", projectID)
-	return setBound(metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated, "Project was created in Superphenix")
 }
 
 // reconcileGitOps ensures the project namespace, repository Secret and Argo CD Application,
@@ -504,9 +481,13 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 		return err
 	}
 
-	// Ensure Namespace exists
-	if err := r.ensureNamespace(ctx, namespaceName, org.ID(), proj.ID()); err != nil {
+	// The namespace and the AppProject of the project's Applications. The Superphenix API creates
+	// the same ones for the resources it deploys.
+	if err := r.ensureNamespace(ctx, namespaceName, org.Spec.OrganizationID, proj.Spec.ProjectID); err != nil {
 		return fail(operatorv1alpha1.ReasonNamespaceReconcileFailed, err)
+	}
+	if err := r.ensureAppProject(ctx, org.Spec.OrganizationID, proj.Spec.ProjectID); err != nil {
+		return fail(operatorv1alpha1.ReasonAppProjectReconcileFailed, err)
 	}
 
 	// The repository Secret must exist before the Application references it.
@@ -523,12 +504,12 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 	if err != nil {
 		return fail(operatorv1alpha1.ReasonPlatformUnavailable, err)
 	}
-	spx, err := platformValues(proj, org, platform)
+	values, err := helmValues(proj, org, platform)
 	if err != nil {
 		return fail(operatorv1alpha1.ReasonHelmValuesFailed, fmt.Errorf("failed to build the platform values: %w", err))
 	}
 
-	if err := r.ensureArgoApplication(ctx, proj, appKey, r.resolveManifestLocation(proj), spx); err != nil {
+	if err := r.ensureArgoApplication(ctx, proj, appKey, r.resolveManifestLocation(proj), values); err != nil {
 		return fail(operatorv1alpha1.ReasonApplicationReconcileFailed, err)
 	}
 
@@ -546,8 +527,8 @@ func (r *Reconciler) reconcileGitOps(ctx context.Context, proj *operatorv1alpha1
 	return nil
 }
 
-// platform ensures the Argo CD project of the project in Superphenix, and returns its platform
-// restricted to the availability zones of the project.
+// platform returns the platform of the project in Superphenix, in the availability zones of the
+// project only: the API then does not depend on the other zones.
 func (r *Reconciler) platform(ctx context.Context, proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization) (*adminclient.Platform, error) {
 	if r.API == nil {
 		return nil, apiclient.ErrNotConfigured
@@ -556,21 +537,17 @@ func (r *Reconciler) platform(ctx context.Context, proj *operatorv1alpha1.Projec
 	if err != nil {
 		return nil, err
 	}
-	if err := api.EnsureArgoCD(ctx, org.ID(), proj.ID()); err != nil {
-		return nil, fmt.Errorf("failed to ensure the Argo CD project: %w", err)
+	var destinations []string
+	for _, az := range proj.Status.AvailableZones {
+		destinations = append(destinations, az.Destination)
 	}
-	platform, err := api.GetPlatform(ctx, org.ID(), proj.ID())
+	if len(destinations) == 0 {
+		return &adminclient.Platform{AvailabilityZones: []adminclient.AvailabilityZone{}}, nil
+	}
+	platform, err := api.GetPlatform(ctx, org.Spec.OrganizationID, proj.Spec.ProjectID, destinations...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the platform: %w", err)
 	}
-
-	destinations := map[string]bool{}
-	for _, az := range proj.Status.AvailableZones {
-		destinations[az.Destination] = true
-	}
-	platform.AvailabilityZones = slices.DeleteFunc(platform.AvailabilityZones, func(zone adminclient.AvailabilityZone) bool {
-		return !destinations[zone.Destination]
-	})
 	return platform, nil
 }
 
@@ -587,32 +564,60 @@ func missingZones(proj *operatorv1alpha1.Project, platform *adminclient.Platform
 	return missing
 }
 
-// platformValues returns the platform values of the sfs-gitops chart: the organization, the project
-// and the platform, as base64-encoded JSON. Argo CD passes Helm parameters to "helm --set" and
-// substitutes variables in them: base64 contains neither commas, braces nor "$".
-func platformValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, platform *adminclient.Platform) (string, error) {
+// helmValues returns the Helm values the operator sets on the sfs-gitops chart: the platform values,
+// under "superphenix". Argo CD gives them precedence over the values repository, and since every value
+// sfs-gitops reads in them is a scalar or inside a list, the values repository can neither change
+// nor extend them.
+func helmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organization, platform *adminclient.Platform) ([]byte, error) {
 	type named struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	data, err := json.Marshal(struct {
-		Organization named `json:"organization"`
-		Project      named `json:"project"`
+	return json.Marshal(map[string]any{platformValuesKey: struct {
+		Organization named  `json:"organization"`
+		Project      named  `json:"project"`
+		Namespace    string `json:"namespace"`
+		AppProject   string `json:"appProject"`
 		*adminclient.Platform
 	}{
-		Organization: named{ID: org.ID(), Name: cmp.Or(org.Spec.Name, org.Name)},
-		Project:      named{ID: proj.ID(), Name: cmp.Or(proj.Spec.Name, proj.Name)},
+		Organization: named{ID: org.Spec.OrganizationID, Name: cmp.Or(org.Spec.Name, org.Name)},
+		Project:      named{ID: proj.Spec.ProjectID, Name: cmp.Or(proj.Spec.Name, proj.Name)},
+		Namespace:    spxId.ToSPXID(proj.Spec.ProjectID),
+		AppProject:   spxId.AppProjectName(proj.Spec.ProjectID),
 		Platform:     platform,
+	}})
+}
+
+// ensureAppProject creates or updates the AppProject of the project's Applications, in the Argo CD
+// namespace. Its definition is shared with the Superphenix API, which creates it too.
+func (r *Reconciler) ensureAppProject(ctx context.Context, orgaID, projectID string) error {
+	if r.OperatorNamespace == "" {
+		return errors.New("operator namespace is not configured, cannot create the AppProject")
+	}
+	project := &unstructured.Unstructured{}
+	project.SetGroupVersionKind(argocd.AppProjectGVK)
+	project.SetName(spxId.AppProjectName(projectID))
+	project.SetNamespace(r.OperatorNamespace)
+
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, project, func() error {
+		labels := project.GetLabels()
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		maps.Copy(labels, spxId.AppProjectLabels(orgaID, projectID))
+		project.SetLabels(labels)
+		controllerutil.AddFinalizer(project, argocd.ResourcesFinalizer)
+		return unstructured.SetNestedMap(project.Object, spxId.AppProjectSpec(projectID), "spec")
 	})
 	if err != nil {
-		return "", err
+		return fmt.Errorf("failed to reconcile AppProject %s: %w", project.GetName(), err)
 	}
-	return base64.StdEncoding.EncodeToString(data), nil
+	return nil
 }
 
 // gitopsApplicationKey locates the project's GitOps Application, which lives in the project namespace.
 func gitopsApplicationKey(proj *operatorv1alpha1.Project) types.NamespacedName {
-	projectSPXID := spxId.ToSPXID(proj.ID())
+	projectSPXID := spxId.ToSPXID(proj.Spec.ProjectID)
 	return types.NamespacedName{Name: "gitops-" + projectSPXID, Namespace: projectSPXID}
 }
 
@@ -625,7 +630,7 @@ func getValuesLocation(proj *operatorv1alpha1.Project) *operatorv1alpha1.Project
 }
 
 func repositorySecretName(proj *operatorv1alpha1.Project) string {
-	return repositorySecretPrefix + proj.ID()
+	return repositorySecretPrefix + proj.Spec.ProjectID
 }
 
 // repositorySecretKey locates the project's repository Secret. It always lives in the
@@ -733,26 +738,48 @@ type manifestLocation struct {
 }
 
 // resolveManifestLocation returns the chart of the project's GitOps Application: the operator
-// default, with the fields the project sets.
+// default, overridden by the fields the project sets.
 func (r *Reconciler) resolveManifestLocation(proj *operatorv1alpha1.Project) manifestLocation {
 	location := manifestLocation(r.GitOpsConfig)
+	location.RepoURL = cmp.Or(location.RepoURL, DefaultGitOpsRepoURL)
 	if proj.Spec.GitOps != nil && proj.Spec.GitOps.ManifestLocation != nil {
 		override := proj.Spec.GitOps.ManifestLocation
-		if override.RepoURL != "" {
-			// Another repository: the default chart or path does not apply to it.
-			location = manifestLocation{RepoURL: override.RepoURL, TargetRevision: location.TargetRevision}
+		if override.RepoURL != "" && override.RepoURL != location.RepoURL {
+			// Another repository: the chart, path and revision of the default one do not apply to it.
+			location = manifestLocation{RepoURL: override.RepoURL}
 		}
 		location.Chart = cmp.Or(override.Chart, location.Chart)
 		location.Path = cmp.Or(override.Path, location.Path)
 		location.TargetRevision = cmp.Or(override.TargetRevision, location.TargetRevision)
 	}
-	return location
+	return location.withDefaults()
+}
+
+// withDefaults completes a chart location. Without a chart nor a path, the default repository holds
+// the sfs-gitops chart, and any other repository is a Git repository with the chart at its root.
+func (l manifestLocation) withDefaults() manifestLocation {
+	if l.Chart == "" && l.Path == "" {
+		if l.RepoURL == DefaultGitOpsRepoURL {
+			l.Chart = DefaultGitOpsChart
+		} else {
+			l.Path = "."
+		}
+	}
+	if l.Chart != "" {
+		l.Path = ""
+		if l.RepoURL == DefaultGitOpsRepoURL && l.Chart == DefaultGitOpsChart {
+			l.TargetRevision = cmp.Or(l.TargetRevision, DefaultGitOpsChartVersion)
+		}
+	} else {
+		l.TargetRevision = cmp.Or(l.TargetRevision, "HEAD")
+	}
+	return l
 }
 
 // ensureArgoApplication creates or updates the project's GitOps Application. It renders the chart
-// with the values of the values repository, when the project has one, and the platform values as
-// a parameter, which takes precedence over them.
-func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1alpha1.Project, key types.NamespacedName, location manifestLocation, spx string) error {
+// with the values of the values repository, when the project has one, and the given values in
+// valuesObject, which take precedence over them.
+func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1alpha1.Project, key types.NamespacedName, location manifestLocation, values []byte) error {
 	app := &argov1alpha1.Application{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
@@ -774,7 +801,7 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 			Path:           location.Path,
 			TargetRevision: location.TargetRevision,
 			Helm: &argov1alpha1.ApplicationSourceHelm{
-				Parameters: []argov1alpha1.HelmParameter{{Name: platformParameter, Value: spx, ForceString: true}},
+				ValuesObject: &runtime.RawExtension{Raw: values},
 			},
 		}
 		if location.Chart != "" {
@@ -806,12 +833,9 @@ func (r *Reconciler) ensureArgoApplication(ctx context.Context, proj *operatorv1
 		}
 
 		app.Spec.Project = "default"
-		app.Spec.SyncPolicy = &argov1alpha1.SyncPolicy{
-			Automated: &argov1alpha1.SyncPolicyAutomated{
-				Prune:    true,
-				SelfHeal: true,
-			},
-		}
+		// Not synced automatically: the users of the project sync it, and prune the Applications of
+		// the resources removed from the values repository, in Argo CD.
+		app.Spec.SyncPolicy = nil
 		return nil
 	})
 	if err != nil {

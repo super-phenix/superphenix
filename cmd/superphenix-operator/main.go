@@ -157,7 +157,7 @@ func main() {
 		"Whether to install components without a CNI. Necessary when deploying the operator on a cluster "+
 			"without a CNI.")
 	flag.StringVar(&apiCfg.URL, "api-admin-url", os.Getenv("SUPERPHENIX_API_ADMIN_URL"),
-		"Root URL of the Superphenix API admin server, used to create the Organizations and Projects "+
+		"Root URL of the Superphenix API admin server, used to bind the Organizations and Projects "+
 			"(defaults to http://superphenix-api.<operator-namespace>.svc:7000)")
 	flag.StringVar(&apiCfg.SecretName, "api-admin-secret-name", "superphenix-api-admin",
 		"Name of the Secret, in the operator namespace, holding the Superphenix API admin secret. It "+
@@ -168,17 +168,19 @@ func main() {
 		"Superphenix API admin secret. When set, it is used instead of the Secret.")
 	flag.DurationVar(&resyncPeriod, "organization-resync-period", 10*time.Minute,
 		"How often bound Organizations and Projects are checked again against the Superphenix API, "+
-			"to create them again if they were deleted there")
+			"to report those deleted there")
 	flag.BoolVar(&toolboxEnabled, "toolbox-enabled", false,
 		"Enable the toolbox deployment and reconcile kubeconfig secrets for all managed clusters")
-	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", cmp.Or(os.Getenv("GITOPS_REPO_URL"), "ghcr.io/super-phenix/charts"),
-		"Default repository of the chart of project GitOps applications")
-	flag.StringVar(&gitopsChart, "gitops-chart", cmp.Or(os.Getenv("GITOPS_CHART"), "sfs-gitops"),
-		"Default chart of project GitOps applications, in a Helm or OCI repository; empty for a Git repository")
+	flag.StringVar(&gitopsRepoURL, "gitops-repo-url", os.Getenv("GITOPS_REPO_URL"),
+		"Default repository of the chart of project GitOps applications (default "+project.DefaultGitOpsRepoURL+")")
+	flag.StringVar(&gitopsChart, "gitops-chart", os.Getenv("GITOPS_CHART"),
+		"Default chart of project GitOps applications, in a Helm or OCI repository "+
+			"(default "+project.DefaultGitOpsChart+" in the default repository)")
 	flag.StringVar(&gitopsPath, "gitops-path", os.Getenv("GITOPS_PATH"),
-		"Default path of the chart of project GitOps applications, in a Git repository")
-	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", cmp.Or(os.Getenv("GITOPS_TARGET_REVISION"), "0.2.0"),
-		"Default version of the chart of project GitOps applications")
+		"Default path of the chart of project GitOps applications, in a Git repository (default . in other repositories)")
+	flag.StringVar(&gitopsTargetRevision, "gitops-target-revision", os.Getenv("GITOPS_TARGET_REVISION"),
+		"Default version of the chart of project GitOps applications, or Git revision "+
+			"(default "+project.DefaultGitOpsChartVersion+" for the default chart, HEAD in a Git repository)")
 	flag.BoolVar(&allowInsecureClusterConnections, "allow-insecure-cluster-connections", false,
 		"Allow cluster connection Secrets to set insecure=true, which disables TLS verification of the "+
 			"remote cluster. Not recommended.")

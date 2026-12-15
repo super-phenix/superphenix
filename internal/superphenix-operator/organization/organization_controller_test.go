@@ -26,7 +26,6 @@ const (
 	testOrganizationID = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f"
 	testProjectID      = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
 	testOwnerID        = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
-	testOwnerEmail     = "owner@example.com"
 	resync             = 10 * time.Minute
 )
 
@@ -85,7 +84,6 @@ var _ = Describe("Organization Controller", func() {
 	BeforeEach(func() {
 		namespace = newNamespace()
 		api = &apiclienttest.Fake{}
-		api.AddUser(adminclient.User{ID: testOwnerID, Email: testOwnerEmail})
 		api.AddOrganization(adminclient.Organization{ID: testOrganizationID, Name: "existing", OwnerID: testOwnerID})
 		r = &Reconciler{
 			Client:            k8sClient,
@@ -125,143 +123,48 @@ var _ = Describe("Organization Controller", func() {
 		Expect(res.RequeueAfter).To(Equal(after))
 	}
 
-	createWithSpec := func(name string, spec operatorv1alpha1.OrganizationSpec) *operatorv1alpha1.Organization {
-		org := &operatorv1alpha1.Organization{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-			Spec:       spec,
-		}
-		Expect(k8sClient.Create(ctx, org)).To(Succeed())
-		return org
-	}
-
 	Context("when binding to the Superphenix API", func() {
-		It("should bind to an existing organization and record its owner", func() {
+		It("should bind to an existing organization", func() {
 			org := createOrganization("bound", "")
 
 			expectRequeue(org, resync)
 			cond := expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound)
 			Expect(cond.Message).To(Equal("Organization is bound to Superphenix"))
-			stored := fetch(org)
-			Expect(stored.Status.OrganizationID).To(Equal(testOrganizationID))
-			Expect(stored.Status.OwnerID).To(Equal(testOwnerID))
-			Expect(api.Created).To(BeEmpty())
 		})
 
-		It("should not rename an existing organization", func() {
-			org := createOrganization("renamed", "Acme")
-
-			expectRequeue(org, resync)
-			remote, _ := api.Organization(testOrganizationID)
-			Expect(remote.Name).To(Equal("existing"))
-		})
-
-		It("should annotate the Organization so that Velero restores its status", func() {
-			org := createOrganization("velero", "")
-
-			expectRequeue(org, resync)
-			Expect(fetch(org).Annotations).To(HaveKeyWithValue(operatorv1alpha1.RestoreStatusAnnotation, "true"))
-		})
-
-		DescribeTable("should create a missing organization for its owner",
-			func(owner string) {
-				id := uuid.NewString()
-				org := createWithSpec("created", operatorv1alpha1.OrganizationSpec{OrganizationID: id, Name: "Acme", Owner: owner})
-
-				expectRequeue(org, resync)
-				expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated)
-				Expect(fetch(org).Status.OwnerID).To(Equal(testOwnerID))
-				remote, ok := api.Organization(id)
-				Expect(ok).To(BeTrue())
-				Expect(remote).To(Equal(adminclient.Organization{ID: id, Name: "Acme", OwnerID: testOwnerID}))
-			},
-			Entry("owner given by email", testOwnerEmail),
-			Entry("owner given by email, case-insensitively", strings.ToUpper(testOwnerEmail)),
-			Entry("owner given by id", testOwnerID),
-		)
-
-		It("should generate an id when none is given and keep it", func() {
-			org := createWithSpec("generated", operatorv1alpha1.OrganizationSpec{Owner: testOwnerEmail})
-
-			expectRequeue(org, resync)
-			id := fetch(org).Status.OrganizationID
-			Expect(uuid.Parse(id)).NotTo(BeNil())
-			Expect(api.Created).To(Equal([]string{id}))
-			expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated)
-
-			By("Reconciling again")
-			expectRequeue(org, resync)
-			Expect(fetch(org).Status.OrganizationID).To(Equal(id))
-			Expect(api.Created).To(Equal([]string{id}))
-			expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound)
-		})
-
-		It("should keep the generated id when the creation fails", func() {
-			api.SetError(&adminclient.Error{StatusCode: 500})
-			org := createWithSpec("generated-failure", operatorv1alpha1.OrganizationSpec{Owner: testOwnerID})
+		It("should not create a missing organization", func() {
+			api.DeleteOrganization(testOrganizationID)
+			org := createOrganization("missing", "")
 
 			expectRequeue(org, 30*time.Second)
-			id := fetch(org).Status.OrganizationID
-			Expect(id).NotTo(BeEmpty())
-			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIError)
-
-			By("Retrying once the API is back")
-			api.SetError(nil)
-			expectRequeue(org, resync)
-			Expect(api.Created).To(Equal([]string{id}))
+			cond := expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound)
+			Expect(cond.Message).To(Equal("Organization " + testOrganizationID + " does not exist in Superphenix"))
 		})
 
-		It("should create again an organization deleted through the API, for its last owner", func() {
-			org := createOrganization("recreated", "")
+		It("should report an organization deleted through the API", func() {
+			org := createOrganization("deleted", "")
 			expectRequeue(org, resync)
 
 			api.DeleteOrganization(testOrganizationID)
-			expectRequeue(org, resync)
-			expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundCreated)
-			remote, ok := api.Organization(testOrganizationID)
-			Expect(ok).To(BeTrue())
-			Expect(remote.OwnerID).To(Equal(testOwnerID))
+			expectRequeue(org, 30*time.Second)
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound)
 		})
 
-		It("should require an owner to create the organization", func() {
-			org := createWithSpec("no-owner", operatorv1alpha1.OrganizationSpec{OrganizationID: uuid.NewString()})
+		It("should report an API that is not configured", func() {
+			api.SetConfigured(false)
+			org := createOrganization("unconfigured", "")
 
 			expectRequeue(org, 30*time.Second)
-			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonOwnerRequired)
-			Expect(api.Created).To(BeEmpty())
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIUnavailable)
 		})
 
-		DescribeTable("should report an unknown owner",
-			func(owner string) {
-				org := createWithSpec("unknown-owner", operatorv1alpha1.OrganizationSpec{OrganizationID: uuid.NewString(), Owner: owner})
-
-				expectRequeue(org, 30*time.Second)
-				expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonOwnerNotFound)
-				Expect(api.Created).To(BeEmpty())
-			},
-			Entry("unknown email", "nobody@example.com"),
-			Entry("unknown id", uuid.NewString()),
-		)
-
-		It("should report an ambiguous owner email", func() {
-			api.AddUser(adminclient.User{ID: uuid.NewString(), Email: testOwnerEmail})
-			org := createWithSpec("ambiguous-owner", operatorv1alpha1.OrganizationSpec{OrganizationID: uuid.NewString(), Owner: testOwnerEmail})
+		It("should report an organization when the API is nil", func() {
+			r.API = nil
+			org := createOrganization("nil-api", "")
 
 			expectRequeue(org, 30*time.Second)
-			cond := expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonOwnerNotFound)
-			Expect(cond.Message).To(ContainSubstring("Several Superphenix users"))
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIUnavailable)
 		})
-
-		DescribeTable("should requeue while the API is not configured",
-			func(unconfigure func()) {
-				unconfigure()
-				org := createOrganization("unconfigured", "")
-
-				expectRequeue(org, 30*time.Second)
-				expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIUnavailable)
-			},
-			Entry("secret not available", func() { api.SetConfigured(false) }),
-			Entry("nil API", func() { r.API = nil }),
-		)
 
 		It("should report API errors", func() {
 			api.SetError(&adminclient.Error{StatusCode: 500, Body: "boom"})
@@ -274,35 +177,29 @@ var _ = Describe("Organization Controller", func() {
 	})
 
 	Context("when validating Organizations", func() {
-		It("should reject adding an organizationID after creation", func() {
-			org := createWithSpec("add-id", operatorv1alpha1.OrganizationSpec{Owner: testOwnerID})
-			stored := fetch(org)
-			stored.Spec.OrganizationID = uuid.NewString()
-			Expect(k8sClient.Update(ctx, stored)).To(MatchError(ContainSubstring("organizationID cannot be added or removed")))
+		It("should require an organizationID", func() {
+			org := &operatorv1alpha1.Organization{
+				ObjectMeta: metav1.ObjectMeta{Name: "no-id", Namespace: namespace},
+				Spec:       operatorv1alpha1.OrganizationSpec{Name: "Acme"},
+			}
+			Expect(k8sClient.Create(ctx, org)).NotTo(Succeed())
 		})
 
-		It("should reject removing the organizationID", func() {
-			org := createOrganization("remove-id", "Acme")
+		It("should reject changing the organizationID", func() {
+			org := createOrganization("change-id", "Acme")
 			stored := fetch(org)
-			stored.Spec.OrganizationID = ""
-			Expect(k8sClient.Update(ctx, stored)).To(MatchError(ContainSubstring("organizationID cannot be added or removed")))
+			stored.Spec.OrganizationID = uuid.NewString()
+			Expect(k8sClient.Update(ctx, stored)).To(MatchError(ContainSubstring("organizationID is immutable")))
 		})
 
 		It("should reject names that are not RFC 1123 labels", func() {
 			org := &operatorv1alpha1.Organization{
 				ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("a", 64), Namespace: namespace},
+				Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: testOrganizationID},
 			}
 			Expect(k8sClient.Create(ctx, org)).To(MatchError(ContainSubstring("RFC 1123 label")))
 			org.Name = "with.dot"
 			Expect(k8sClient.Create(ctx, org)).To(MatchError(ContainSubstring("RFC 1123 label")))
-		})
-
-		It("should reject an owner that is neither an email nor a uuid", func() {
-			org := &operatorv1alpha1.Organization{
-				ObjectMeta: metav1.ObjectMeta{Name: "bad-owner", Namespace: namespace},
-				Spec:       operatorv1alpha1.OrganizationSpec{Owner: "jane"},
-			}
-			Expect(k8sClient.Create(ctx, org)).To(MatchError(ContainSubstring("spec.owner")))
 		})
 	})
 

@@ -406,12 +406,12 @@ func TestMetadata_computeEffectiveID(t *testing.T) {
 			name:    "Valid fields - Local as Plain",
 			fields:  fields{ProjectId: validProjectID, ResourceLocalId: validLocalIdPlain},
 			wantErr: nil,
-			wantEID: fmt.Sprintf("%s-%s", FrameworkPrefix(), computedEffectiveIdFromPlain)},
+			wantEID: fmt.Sprintf("%s-%s", FrameworkPrefix, computedEffectiveIdFromPlain)},
 		{
 			name:    "Valid fields - Local as UUID",
 			fields:  fields{ProjectId: validProjectID, ResourceLocalId: validLocalIdUuid},
 			wantErr: nil,
-			wantEID: fmt.Sprintf("%s-%s", FrameworkPrefix(), computedEffectiveIdFromUUID)},
+			wantEID: fmt.Sprintf("%s-%s", FrameworkPrefix, computedEffectiveIdFromUUID)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -444,7 +444,7 @@ func TestToSPXID(t *testing.T) {
 		want string
 	}{
 		{name: "Empty value", args: struct{ id string }{id: ""}, want: ""},
-		{name: "Valid value", args: struct{ id string }{id: validUUID}, want: fmt.Sprintf("%s-%s", FrameworkPrefix(), validUUID)},
+		{name: "Valid value", args: struct{ id string }{id: validUUID}, want: fmt.Sprintf("%s-%s", FrameworkPrefix, validUUID)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

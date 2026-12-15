@@ -1,6 +1,6 @@
-// Package adminclient holds the contract of the Superphenix API admin endpoints that create the
-// organizations and projects declared by the operator's Organization and Project resources, and
-// a client for them. The API serves these types, the operator consumes them.
+// Package adminclient holds the contract of the Superphenix API admin endpoints the operator uses to
+// bind its Organization and Project resources and to get the platform values of their GitOps
+// resources, and a client for them. The API serves these types, the operator consumes them.
 package adminclient
 
 // Organization is an organization as returned by the admin endpoints.
@@ -10,14 +10,6 @@ type Organization struct {
 	OwnerID string `json:"ownerId"`
 }
 
-// CreateOrganizationRequest is the body of the organization creation.
-type CreateOrganizationRequest struct {
-	// Name is the initial name of the organization; the API owns it afterwards.
-	Name string `json:"name" validate:"required,max=63"`
-	// OwnerID is the id of an existing user.
-	OwnerID string `json:"ownerId" validate:"required,uuid"`
-}
-
 // Project is a project as returned by the admin endpoints.
 type Project struct {
 	ID             string `json:"id"`
@@ -25,25 +17,9 @@ type Project struct {
 	Name           string `json:"name"`
 }
 
-// CreateProjectRequest is the body of the project creation.
-type CreateProjectRequest struct {
-	// Name is the initial name of the project; the API owns it afterwards.
-	Name string `json:"name" validate:"required,max=63"`
-}
-
-// User is a user as returned by the admin endpoints.
-type User struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-}
-
 // Platform is what the platform provides to a project's GitOps resources: its availability zones
 // and, in each of them, the products it can deploy. The operator passes it to the sfs-gitops chart.
 type Platform struct {
-	// Namespace is the namespace of the project's Applications.
-	Namespace string `json:"namespace"`
-	// AppProject is the Argo CD project of the project's Applications.
-	AppProject        string             `json:"appProject"`
 	AvailabilityZones []AvailabilityZone `json:"availabilityZones"`
 }
 
@@ -57,8 +33,8 @@ type AvailabilityZone struct {
 	StorageClassMapping map[string]string `json:"storageClassMapping,omitempty"`
 	// DeviceMapping maps the GPU class names users write to the zone's KubeVirt devices.
 	DeviceMapping map[string]string `json:"deviceMapping,omitempty"`
-	// Products are the products available in the zone, keyed by their sfs-gitops values key
-	// (ProductKubernetes, ProductBackups, ProductIaaS).
+	// Products are the products available in the zone, keyed by their key in the sfs-gitops
+	// values (ProductKubernetes, ProductBackups, ProductIaaS...).
 	Products map[string]Product `json:"products"`
 }
 
@@ -73,15 +49,19 @@ const (
 type Product struct {
 	// Chart is the chart deploying the product.
 	Chart *Chart `json:"chart,omitempty"`
-	// KubeVersions, for Kubernetes, are the versions users can deploy, with the chart deploying
-	// each of them when it is not Chart.
-	KubeVersions map[string]KubeVersion `json:"kubeVersions,omitempty"`
+	// Versions, for a versioned product, are the versions users can deploy, with the chart
+	// deploying each of them when it is not Chart. The field of a resource holding its version is
+	// set by the sfs-gitops chart (kubeVersion for Kubernetes).
+	Versions map[string]Version `json:"versions,omitempty"`
 	// Values are passed to the chart, and take precedence over the values users write.
 	Values map[string]any `json:"values,omitempty"`
+	// ProtectedKeys are top-level keys of the chart values only the platform sets: they are removed
+	// from the values users write.
+	ProtectedKeys []string `json:"protectedKeys,omitempty"`
 }
 
-// KubeVersion is a Kubernetes version users can deploy.
-type KubeVersion struct {
+// Version is a version of a product users can deploy.
+type Version struct {
 	Chart *Chart `json:"chart,omitempty"`
 }
 
@@ -101,9 +81,8 @@ const (
 	PingPath         = "/admin/ping"
 	OrganizationPath = "/admin/organization/%s"
 	ProjectPath      = "/admin/organization/%s/project/%s"
-	// PlatformPath returns the Platform of a project.
-	PlatformPath = ProjectPath + "/platform"
-	// ArgoCDPath ensures the Argo CD namespace and AppProject of a project exist.
-	ArgoCDPath = ProjectPath + "/argocd"
-	UserPath   = "/admin/user"
+	// PlatformPath returns the Platform of a project, restricted to the availability zones of the
+	// DestinationParam query parameters (repeated) when there are some.
+	PlatformPath     = ProjectPath + "/platform"
+	DestinationParam = "destination"
 )

@@ -283,38 +283,3 @@ func FindAllWithAuditRetention(ctx context.Context) ([]model.Organization, error
 		Find(&list)
 	return list, result.Error
 }
-
-// FindByIdIncludingDeleted returns the organization with the given id, soft-deleted or not. The
-// query is explicit on purpose: GORM struct conditions drop zero-value fields.
-func FindByIdIncludingDeleted(ctx context.Context, id uuid.UUID) (model.Organization, error) {
-	var orga model.Organization
-	err := db.Client.WithContext(ctx).Unscoped().Where("id = ?", id).First(&orga).Error
-	return orga, err
-}
-
-// Create inserts a new organization, keeping the id set by the caller.
-func Create(ctx context.Context, orga model.Organization) (model.Organization, error) {
-	err := db.Client.WithContext(ctx).Create(&orga).Error
-	return orga, err
-}
-
-// Restore revives a soft-deleted organization with a new name and owner. Its other fields (such
-// as the contacts) are kept; the predefined catalog version is reset as its groups are recreated.
-// It returns gorm.ErrRecordNotFound when no soft-deleted organization has this id.
-func Restore(ctx context.Context, orga model.Organization) (model.Organization, error) {
-	result := db.Client.WithContext(ctx).Unscoped().Model(&model.Organization{}).
-		Where("id = ? AND deleted_at IS NOT NULL", orga.ID).
-		Updates(map[string]any{
-			"deleted_at":                 nil,
-			"name":                       orga.Name,
-			"owner_id":                   orga.OwnerId,
-			"predefined_catalog_version": 0,
-		})
-	if result.Error != nil {
-		return model.Organization{}, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return model.Organization{}, gorm.ErrRecordNotFound
-	}
-	return FindByIdIncludingDeleted(ctx, orga.ID)
-}

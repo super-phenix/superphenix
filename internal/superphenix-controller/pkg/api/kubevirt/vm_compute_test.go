@@ -37,11 +37,8 @@ func jsonReqWithParams(t *testing.T, target string, body any, params map[string]
 }
 
 func TestInstanceHandlers_ComputeSizeRejected(t *testing.T) {
-	origPrefix := config.Global.SpxPrefix
 	origK8s := config.K8sClient
-	config.Global.SpxPrefix = "spx"
 	t.Cleanup(func() {
-		config.Global.SpxPrefix = origPrefix
 		config.K8sClient = origK8s
 	})
 
@@ -101,11 +98,8 @@ func TestInstanceHandlers_ComputeSizeRejected(t *testing.T) {
 }
 
 func TestInstanceHandlers_CloudInitRejected(t *testing.T) {
-	origPrefix := config.Global.SpxPrefix
 	origK8s := config.K8sClient
-	config.Global.SpxPrefix = "spx"
 	t.Cleanup(func() {
-		config.Global.SpxPrefix = origPrefix
 		config.K8sClient = origK8s
 	})
 

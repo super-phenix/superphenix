@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -185,7 +185,7 @@ func TestEnsureArgoApplicationSources(t *testing.T) {
 			r := newTestReconciler(t)
 			key := types.NamespacedName{Name: "gitops-project", Namespace: "spx-project"}
 			location := manifestLocation{RepoURL: "https://example.test/chart.git", Path: "./chart", TargetRevision: "main"}
-			if err := r.ensureArgoApplication(ctx, project, key, location, "c3B4"); err != nil {
+			if err := r.ensureArgoApplication(ctx, project, key, location, []byte(`{"superphenix":{"namespace":"ns"}}`)); err != nil {
 				t.Fatal(err)
 			}
 
@@ -196,15 +196,17 @@ func TestEnsureArgoApplicationSources(t *testing.T) {
 			if !containsFinalizer(app.Finalizers, argocd.ResourcesFinalizer) {
 				t.Fatalf("expected Argo CD resource finalizer, got %v", app.Finalizers)
 			}
+			if app.Spec.SyncPolicy != nil {
+				t.Fatalf("expected no automated sync, got %#v", app.Spec.SyncPolicy)
+			}
 			chart := app.Spec.Source
 			if tt.wantMultiSource {
 				chart = &app.Spec.Sources[0]
 			}
-			wantParameters := []argov1alpha1.HelmParameter{{Name: "spx", Value: "c3B4", ForceString: true}}
-			if chart == nil || chart.Helm == nil || !slices.Equal(chart.Helm.Parameters, wantParameters) {
-				t.Fatalf("expected the platform values as the only parameter, got %#v", chart)
+			if chart == nil || chart.Helm == nil || chart.Helm.ValuesObject == nil || string(chart.Helm.ValuesObject.Raw) != `{"superphenix":{"namespace":"ns"}}` {
+				t.Fatalf("expected the platform values in valuesObject, got %#v", chart)
 			}
-			if chart.Path != "./chart" || chart.Chart != "" || chart.Helm.Values != "" {
+			if chart.Path != "./chart" || chart.Chart != "" || chart.Helm.Values != "" || len(chart.Helm.Parameters) != 0 {
 				t.Fatalf("unexpected chart source: %#v", chart)
 			}
 			if tt.wantMultiSource {
@@ -527,7 +529,6 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace},
 		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: "6ba7b811-9dad-41d1-80b4-00c04fd430c8"},
 	}
-	project.Status.ProjectID = testProjectID
 	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"}}
 	r := newTestReconciler(t, project, org)
 	api := newPlatformAPI(adminclient.AvailabilityZone{Name: "local", Destination: "in-cluster"})
@@ -535,8 +536,13 @@ func TestReconcileGitOpsSetsGitOpsReady(t *testing.T) {
 	if err := r.reconcileGitOps(ctx, project, org); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{org.ID() + "/" + testProjectID}; !slices.Equal(api.ArgoCD, want) {
-		t.Errorf("Argo CD projects ensured: %v, want %v", api.ArgoCD, want)
+	appProject := &unstructured.Unstructured{}
+	appProject.SetGroupVersionKind(argocd.AppProjectGVK)
+	if err := r.Get(ctx, types.NamespacedName{Name: "spx-" + testProjectID, Namespace: r.OperatorNamespace}, appProject); err != nil {
+		t.Fatalf("AppProject not created: %v", err)
+	}
+	if namespaces, _, _ := unstructured.NestedStringSlice(appProject.Object, "spec", "sourceNamespaces"); !slices.Equal(namespaces, []string{"spx-" + testProjectID}) {
+		t.Errorf("AppProject source namespaces = %v", namespaces)
 	}
 	cond := meta.FindStatusCondition(project.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady)
 	if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != operatorv1alpha1.ReasonGitOpsReconciled {
@@ -551,7 +557,10 @@ func TestReconcileOrganization(t *testing.T) {
 	ctx := context.Background()
 	project := newTestProject()
 	project.Spec.OrganizationRef.Name = "org"
-	org := &operatorv1alpha1.Organization{ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace}}
+	org := &operatorv1alpha1.Organization{
+		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: project.Namespace},
+		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: testOrgaID},
+	}
 
 	expectNotBound := func(t *testing.T, r *Reconciler, reason string) {
 		t.Helper()
@@ -575,16 +584,8 @@ func TestReconcileOrganization(t *testing.T) {
 	t.Run("not bound", func(t *testing.T) {
 		expectNotBound(t, newTestReconciler(t, project, org.DeepCopy()), "OrganizationNotBound")
 	})
-	t.Run("bound without id", func(t *testing.T) {
-		boundOrg := org.DeepCopy()
-		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
-			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
-		})
-		expectNotBound(t, newTestReconciler(t, project, boundOrg), operatorv1alpha1.ReasonOrganizationNotBound)
-	})
 	t.Run("bound", func(t *testing.T) {
 		boundOrg := org.DeepCopy()
-		boundOrg.Status.OrganizationID = testOrgaID
 		meta.SetStatusCondition(&boundOrg.Status.Conditions, metav1.Condition{
 			Type: operatorv1alpha1.ConditionTypeBound, Status: metav1.ConditionTrue, Reason: operatorv1alpha1.ReasonBoundFound,
 		})
@@ -601,7 +602,6 @@ func boundOrganization() *operatorv1alpha1.Organization {
 		ObjectMeta: metav1.ObjectMeta{Name: "org", Namespace: "spx"},
 		Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: testOrgaID},
 		Status: operatorv1alpha1.OrganizationStatus{
-			OrganizationID: testOrgaID,
 			Conditions: []metav1.Condition{{
 				Type:               operatorv1alpha1.ConditionTypeBound,
 				Status:             metav1.ConditionTrue,
@@ -628,7 +628,6 @@ func TestReconcileAPIBinding(t *testing.T) {
 		wantStatus  metav1.ConditionStatus
 		wantReason  string
 		wantMessage string
-		wantCreated bool
 	}{
 		{
 			name: "found",
@@ -642,30 +641,22 @@ func TestReconcileAPIBinding(t *testing.T) {
 			wantMessage: "Project is bound to Superphenix",
 		},
 		{
-			name:        "created",
+			name:        "missing: not created",
 			api:         newTestAPI,
-			wantStatus:  metav1.ConditionTrue,
-			wantReason:  operatorv1alpha1.ReasonBoundCreated,
-			wantMessage: "Project was created in Superphenix",
-			wantCreated: true,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  operatorv1alpha1.ReasonBoundNotFound,
+			wantMessage: "Project " + testProjectID + " does not exist in the Superphenix organization " + testOrgaID,
 		},
 		{
-			name: "id used by another organization",
+			name: "in another organization",
 			api: func() *apiclienttest.Fake {
 				f := newTestAPI()
 				f.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: "another"})
 				return f
 			},
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  operatorv1alpha1.ReasonIDConflict,
-			wantMessage: "Project id " + testProjectID + " is used by another Superphenix organization",
-		},
-		{
-			name:        "organization missing in Superphenix",
-			api:         func() *apiclienttest.Fake { return &apiclienttest.Fake{} },
-			wantStatus:  metav1.ConditionFalse,
-			wantReason:  operatorv1alpha1.ReasonOrganizationNotBound,
-			wantMessage: "Organization " + testOrgaID + " does not exist in Superphenix",
+			wantReason:  operatorv1alpha1.ReasonBoundNotFound,
+			wantMessage: "Project " + testProjectID + " does not exist in the Superphenix organization " + testOrgaID,
 		},
 		{
 			name: "not configured",
@@ -700,10 +691,8 @@ func TestReconcileAPIBinding(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newTestReconciler(t)
-			var api *apiclienttest.Fake
 			if !tt.nilAPI {
-				api = tt.api()
-				r.API = api
+				r.API = tt.api()
 			}
 			proj := newTestProject()
 			proj.Spec.Name = "web"
@@ -718,18 +707,6 @@ func TestReconcileAPIBinding(t *testing.T) {
 			}
 			if cond.Status != tt.wantStatus || cond.Reason != tt.wantReason || cond.Message != tt.wantMessage {
 				t.Errorf("Bound = %s/%s/%q, want %s/%s/%q", cond.Status, cond.Reason, cond.Message, tt.wantStatus, tt.wantReason, tt.wantMessage)
-			}
-			if api == nil {
-				return
-			}
-			if created := len(api.Created) > 0; created != tt.wantCreated {
-				t.Errorf("created = %t, want %t", created, tt.wantCreated)
-			}
-			if tt.wantCreated {
-				remote, _ := api.Project(testProjectID)
-				if remote != (adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID, Name: "web"}) {
-					t.Errorf("created project = %+v", remote)
-				}
 			}
 		})
 	}
@@ -761,118 +738,6 @@ func TestReconcileRequeuesWhileAPINotConfigured(t *testing.T) {
 	}
 }
 
-func TestReconcileGeneratesProjectIDAndUsesIt(t *testing.T) {
-	ctx := context.Background()
-	org := boundOrganization()
-	org.Spec.OrganizationID = ""
-	project := newTestProject()
-	project.Spec.ProjectID = ""
-	project.Spec.OrganizationRef.Name = org.Name
-	r := newTestReconciler(t, org, project)
-	api := newTestAPI()
-	r.API = api
-	key := client.ObjectKeyFromObject(project)
-
-	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.RequeueAfter != 10*time.Minute {
-		t.Fatalf("RequeueAfter = %v, want the resync period", res.RequeueAfter)
-	}
-
-	stored := &operatorv1alpha1.Project{}
-	if err := r.Get(ctx, key, stored); err != nil {
-		t.Fatal(err)
-	}
-	id := stored.Status.ProjectID
-	if _, err := uuid.Parse(id); err != nil {
-		t.Fatalf("status.projectID = %q, want a generated uuid", id)
-	}
-	if stored.Annotations[operatorv1alpha1.RestoreStatusAnnotation] != "true" {
-		t.Errorf("annotations = %v, want %s", stored.Annotations, operatorv1alpha1.RestoreStatusAnnotation)
-	}
-	if len(api.Created) != 1 || api.Created[0] != id {
-		t.Fatalf("created = %v, want [%s]", api.Created, id)
-	}
-	if cond := meta.FindStatusCondition(stored.Status.Conditions, operatorv1alpha1.ConditionTypeGitOpsReady); cond == nil || cond.Status != metav1.ConditionTrue {
-		t.Fatalf("GitOpsReady = %+v, want True", cond)
-	}
-
-	// The GitOps resources are named after the generated id and the organization status id.
-	spxID := spxId.ToSPXID(id)
-	app := &argov1alpha1.Application{}
-	if err := r.Get(ctx, types.NamespacedName{Name: "gitops-" + spxID, Namespace: spxID}, app); err != nil {
-		t.Fatalf("GitOps Application not found: %v", err)
-	}
-	ns := &corev1.Namespace{}
-	if err := r.Get(ctx, types.NamespacedName{Name: spxID}, ns); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := ns.Labels[spxId.SpxLabelOrganizationID], spxId.ToSPXID(testOrgaID); got != want {
-		t.Errorf("namespace organization label = %q, want %q", got, want)
-	}
-
-	const step = "reconciling again keeps the id"
-	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
-		t.Fatal(step, err)
-	}
-	if err := r.Get(ctx, key, stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Status.ProjectID != id || len(api.Created) != 1 {
-		t.Fatalf("%s: status.projectID = %q, created = %v", step, stored.Status.ProjectID, api.Created)
-	}
-}
-
-func TestReconcileCreatesAgainAProjectDeletedThroughTheAPI(t *testing.T) {
-	ctx := context.Background()
-	org := boundOrganization()
-	project := newTestProject()
-	project.Spec.OrganizationRef.Name = org.Name
-	r := newTestReconciler(t, org, project)
-	api := newTestAPI()
-	api.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID})
-	r.API = api
-	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(project)}
-
-	if _, err := r.Reconcile(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if len(api.Created) != 0 {
-		t.Fatalf("created = %v, want none for an existing project", api.Created)
-	}
-
-	api.DeleteProject(testProjectID)
-	if _, err := r.Reconcile(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := api.Project(testProjectID); !ok {
-		t.Fatal("project was not created again")
-	}
-	if cond := storedCondition(t, r, project, operatorv1alpha1.ConditionTypeBound); cond == nil || cond.Reason != operatorv1alpha1.ReasonBoundCreated {
-		t.Fatalf("Bound = %+v, want %s", cond, operatorv1alpha1.ReasonBoundCreated)
-	}
-}
-
-func TestProjectDeletionWithoutIDOnlyRemovesTheFinalizer(t *testing.T) {
-	ctx := context.Background()
-	project := newTestProject()
-	project.Spec.ProjectID = ""
-	project.Finalizers = []string{FinalizerName}
-	deletionTimestamp := metav1.NewTime(time.Now())
-	project.DeletionTimestamp = &deletionTimestamp
-	r := newTestReconciler(t, project)
-
-	stop, result, err := r.reconcileFinalizers(ctx, project)
-	if err != nil || !stop || result.RequeueAfter != 0 {
-		t.Fatalf("reconcileFinalizers() = %t, %+v, %v; want deletion to complete", stop, result, err)
-	}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(project), &operatorv1alpha1.Project{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("Get after the finalizer removal = %v, want NotFound", err)
-	}
-}
-
 func newPlatformAPI(zones ...adminclient.AvailabilityZone) *apiclienttest.Fake {
 	api := newTestAPI()
 	api.AddProject(adminclient.Project{ID: testProjectID, OrganizationID: testOrgaID, Name: "project"})
@@ -880,22 +745,17 @@ func newPlatformAPI(zones ...adminclient.AvailabilityZone) *apiclienttest.Fake {
 	return api
 }
 
-func decodePlatformValues(t *testing.T, spx string) (map[string]any, string) {
+func decodeHelmValues(t *testing.T, data []byte) map[string]any {
 	t.Helper()
-	data, err := base64.StdEncoding.DecodeString(spx)
-	if err != nil {
-		t.Fatalf("platform values are not base64: %v", err)
-	}
-	var values map[string]any
+	var values map[string]map[string]any
 	if err := json.Unmarshal(data, &values); err != nil {
-		t.Fatalf("platform values are not JSON: %v", err)
+		t.Fatalf("Helm values are not JSON: %v", err)
 	}
-	return values, string(data)
+	return values["superphenix"]
 }
 
 func TestPlatformValues(t *testing.T) {
 	project := newTestProject()
-	project.Status.ProjectID = testProjectID
 	project.Spec.GitOps = &operatorv1alpha1.ProjectGitOpsSpec{
 		ValuesLocation: &operatorv1alpha1.ProjectValuesLocationSpec{
 			RepoURL:     "https://example.test/values.git",
@@ -905,29 +765,25 @@ func TestPlatformValues(t *testing.T) {
 	org := boundOrganization()
 	org.Spec.Name = "Acme"
 	platform := &adminclient.Platform{
-		Namespace: "spx-ns", AppProject: "spx-app",
 		AvailabilityZones: []adminclient.AvailabilityZone{{
 			Name: "local", Destination: "in-cluster",
 			Products: map[string]adminclient.Product{adminclient.ProductBackups: {Chart: &adminclient.Chart{RepoURL: "r", Chart: "sfs-baas", TargetRevision: "1"}}},
 		}},
 	}
 
-	spx, err := platformValues(project, org, platform)
+	data, err := helmValues(project, org, platform)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(spx, ",{}$") {
-		t.Errorf("Argo CD would alter a parameter containing commas, braces or $: %q", spx)
+	if strings.Contains(string(data), "private") {
+		t.Errorf("the platform values contain the values repository credentials: %s", data)
 	}
-	values, raw := decodePlatformValues(t, spx)
-	if strings.Contains(raw, "private") {
-		t.Errorf("the platform values contain the values repository credentials: %s", raw)
-	}
+	values := decodeHelmValues(t, data)
 	want := map[string]any{
 		"organization": map[string]any{"id": testOrgaID, "name": "Acme"},
 		"project":      map[string]any{"id": testProjectID, "name": project.Name},
-		"namespace":    "spx-ns",
-		"appProject":   "spx-app",
+		"namespace":    "spx-" + testProjectID,
+		"appProject":   "spx-" + testProjectID,
 	}
 	for key, value := range want {
 		if got, _ := json.Marshal(values[key]); string(got) != mustJSON(t, value) {
@@ -951,7 +807,6 @@ func mustJSON(t *testing.T, value any) string {
 
 func TestPlatformKeepsTheZonesOfTheProject(t *testing.T) {
 	project := newTestProject()
-	project.Status.ProjectID = testProjectID
 	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{
 		{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"},
 		{Name: "fr-b", ClusterName: "b", Destination: "b"},
@@ -974,9 +829,22 @@ func TestPlatformKeepsTheZonesOfTheProject(t *testing.T) {
 	}
 }
 
+func TestPlatformWithoutZones(t *testing.T) {
+	project := newTestProject()
+	r := newTestReconciler(t)
+	api := newPlatformAPI(adminclient.AvailabilityZone{Name: "local", Destination: "in-cluster"})
+	api.SetError(errors.New("must not be called"))
+	r.API = api
+
+	platform, err := r.platform(context.Background(), project, boundOrganization())
+	if err != nil || len(platform.AvailabilityZones) != 0 {
+		t.Errorf("a project without zones gets platform %+v, error %v", platform, err)
+	}
+}
+
 func TestPlatformErrors(t *testing.T) {
 	project := newTestProject()
-	project.Status.ProjectID = testProjectID
+	project.Status.AvailableZones = []operatorv1alpha1.AvailableZoneStatus{{Name: "fr-a", ClusterName: "a", Destination: "in-cluster"}}
 	unconfigured := newPlatformAPI()
 	unconfigured.SetConfigured(false)
 
@@ -1001,25 +869,37 @@ func TestPlatformErrors(t *testing.T) {
 }
 
 func TestResolveManifestLocation(t *testing.T) {
-	defaults := GitOpsConfig{RepoURL: "ghcr.io/super-phenix/charts", Chart: "sfs-gitops", TargetRevision: "0.2.0"}
+	sfsGitops := manifestLocation{RepoURL: DefaultGitOpsRepoURL, Chart: DefaultGitOpsChart, TargetRevision: DefaultGitOpsChartVersion}
 	for name, tc := range map[string]struct {
+		config   GitOpsConfig
 		override *operatorv1alpha1.ProjectManifestLocationSpec
 		want     manifestLocation
 	}{
-		"default": {nil, manifestLocation(defaults)},
-		"version": {&operatorv1alpha1.ProjectManifestLocationSpec{TargetRevision: "0.3.0"},
-			manifestLocation{RepoURL: "ghcr.io/super-phenix/charts", Chart: "sfs-gitops", TargetRevision: "0.3.0"}},
-		"git repository": {&operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: "https://git.test/charts.git", Path: "sfs-gitops", TargetRevision: "main"},
-			manifestLocation{RepoURL: "https://git.test/charts.git", Path: "sfs-gitops", TargetRevision: "main"}},
-		"other chart repository": {&operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: "registry.test/charts", Chart: "my-gitops"},
-			manifestLocation{RepoURL: "registry.test/charts", Chart: "my-gitops", TargetRevision: "0.2.0"}},
+		"default": {want: sfsGitops},
+		"version": {override: &operatorv1alpha1.ProjectManifestLocationSpec{TargetRevision: "0.3.0"},
+			want: manifestLocation{RepoURL: DefaultGitOpsRepoURL, Chart: DefaultGitOpsChart, TargetRevision: "0.3.0"}},
+		// [17] Repeating the default repository keeps the default chart.
+		"default repository repeated": {override: &operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: DefaultGitOpsRepoURL}, want: sfsGitops},
+		"git repository": {override: &operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: "https://git.test/charts.git", Path: "sfs-gitops", TargetRevision: "main"},
+			want: manifestLocation{RepoURL: "https://git.test/charts.git", Path: "sfs-gitops", TargetRevision: "main"}},
+		"git repository root": {override: &operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: "https://git.test/charts.git"},
+			want: manifestLocation{RepoURL: "https://git.test/charts.git", Path: ".", TargetRevision: "HEAD"}},
+		"other chart repository": {override: &operatorv1alpha1.ProjectManifestLocationSpec{RepoURL: "registry.test/charts", Chart: "my-gitops", TargetRevision: "1.0.0"},
+			want: manifestLocation{RepoURL: "registry.test/charts", Chart: "my-gitops", TargetRevision: "1.0.0"}},
+		// [18] Operator configurations written before the sfs-gitops default keep their Git source.
+		"configured git repository": {config: GitOpsConfig{RepoURL: "https://git.test/gitops.git", Path: "./chart", TargetRevision: "main"},
+			want: manifestLocation{RepoURL: "https://git.test/gitops.git", Path: "./chart", TargetRevision: "main"}},
+		"configured git repository root": {config: GitOpsConfig{RepoURL: "https://git.test/gitops.git"},
+			want: manifestLocation{RepoURL: "https://git.test/gitops.git", Path: ".", TargetRevision: "HEAD"}},
+		"configured chart version": {config: GitOpsConfig{TargetRevision: "0.2.5"},
+			want: manifestLocation{RepoURL: DefaultGitOpsRepoURL, Chart: DefaultGitOpsChart, TargetRevision: "0.2.5"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := newTestProject()
 			if tc.override != nil {
 				project.Spec.GitOps = &operatorv1alpha1.ProjectGitOpsSpec{ManifestLocation: tc.override}
 			}
-			r := &Reconciler{GitOpsConfig: defaults}
+			r := &Reconciler{GitOpsConfig: tc.config}
 			if got := r.resolveManifestLocation(project); got != tc.want {
 				t.Errorf("location = %+v, want %+v", got, tc.want)
 			}
@@ -1032,34 +912,33 @@ func TestResolveManifestLocation(t *testing.T) {
 // values repository could set.
 func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 	project := newTestProject()
-	project.Status.ProjectID = testProjectID
 	platform := &adminclient.Platform{
-		Namespace: "spx-" + testProjectID, AppProject: "spx-" + testProjectID,
 		AvailabilityZones: []adminclient.AvailabilityZone{{
 			Name: "local", Destination: "in-cluster",
 			Products: map[string]adminclient.Product{
 				adminclient.ProductKubernetes: {
-					Chart:        &adminclient.Chart{RepoURL: "ghcr.io/super-phenix/charts", Chart: "sfs-kaas", TargetRevision: "0.12.0"},
-					KubeVersions: map[string]adminclient.KubeVersion{"v1.35.5": {}},
+					Chart:    &adminclient.Chart{RepoURL: "ghcr.io/super-phenix/charts", Chart: "sfs-kaas", TargetRevision: "0.12.0"},
+					Versions: map[string]adminclient.Version{"v1.35.5": {}},
 				},
 			},
 		}},
 	}
-	spx, err := platformValues(project, boundOrganization(), platform)
+	data, err := helmValues(project, boundOrganization(), platform)
 	if err != nil {
 		t.Fatal(err)
 	}
+	spx := decodeHelmValues(t, data)
 
 	ch, err := loader.Load("../../../components/dependencies/sfs-gitops")
 	if err != nil {
 		t.Fatalf("load sfs-gitops chart: %v", err)
 	}
-	values := chartutil.CoalesceTables(map[string]any{"spx": spx}, map[string]any{
-		"spx":        map[string]any{"appProject": "default"},
-		"kubernetes": map[string]any{"k1": map[string]any{"location": "local", "kubeVersion": "v1.35.5"}},
+	values := chartutil.CoalesceTables(map[string]any{"superphenix": spx}, map[string]any{
+		"superphenix": map[string]any{"appProject": "default"},
+		"kubernetes":  map[string]any{"k1": map[string]any{"location": "local", "kubeVersion": "v1.35.5"}},
 	})
 	renderValues, err := chartutil.ToRenderValues(ch, values, chartutil.ReleaseOptions{
-		Name: "gitops", Namespace: platform.Namespace, Revision: 1, IsInstall: true,
+		Name: "gitops", Namespace: "spx-" + testProjectID, Revision: 1, IsInstall: true,
 	}, chartutil.DefaultCapabilities)
 	if err != nil {
 		t.Fatal(err)
@@ -1074,8 +953,8 @@ func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	eid := spxId.ToSPXID(uuid.NewSHA1(uuid.MustParse(testProjectID), []byte("k1")).String())
-	if app.Name != "kaas-"+eid || app.Spec.Project != platform.AppProject ||
-		app.Spec.Destination.Name != "in-cluster" || app.Spec.Destination.Namespace != platform.Namespace {
+	if app.Name != "kaas-"+eid || app.Spec.Project != "spx-"+testProjectID ||
+		app.Spec.Destination.Name != "in-cluster" || app.Spec.Destination.Namespace != "spx-"+testProjectID {
 		t.Errorf("unexpected Application %s: project %q, destination %+v", app.Name, app.Spec.Project, app.Spec.Destination)
 	}
 }

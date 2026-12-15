@@ -63,7 +63,9 @@ spec:
             {{- if .Values.config.gitops.repoURL }}
             - {{ printf "--gitops-repo-url=%v" (.Values.config.gitops.repoURL) | quote }}
             {{- end }}
+            {{- if .Values.config.gitops.chart }}
             - {{ printf "--gitops-chart=%v" (.Values.config.gitops.chart) | quote }}
+            {{- end }}
             {{- if .Values.config.gitops.path }}
             - {{ printf "--gitops-path=%v" (.Values.config.gitops.path) | quote }}
             {{- end }}

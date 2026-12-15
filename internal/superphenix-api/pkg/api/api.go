@@ -12,8 +12,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/opentelemetry/tracing"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/server"
 
-	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
-
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -81,7 +79,6 @@ func Run(p server.Providers, extraConfig func() error) {
 	startLogging()
 	startTracing()
 	startMetrics()
-	spxId.SetFrameworkPrefix(config.Global.SpxPrefix)
 	app.StartGarbageCollection(ctx, &config.Global)
 	app.StartAuditLogGC(ctx, &config.Global)
 	app.StartQuotaResync(ctx, &config.Global)

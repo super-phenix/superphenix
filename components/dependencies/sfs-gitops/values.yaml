@@ -1,38 +1,76 @@
 # Values of a Superphenix GitOps project.
 #
-# Every key except `spx` is a product, filled from the project's values repository. Each product maps
-# local IDs to resources (or, for `iaas`, holds the product values), with a `location` naming the
-# availability zone to deploy them in. See README.md for the syntax.
+# The project's values repository adds its resources: every top-level key other than the three below
+# is a product, holding the resources keyed by their local ID (or, for a product deployed per
+# availability zone, the values of its chart). Every resource selects its zone with `location`.
 
-# -- Platform values (organization, project, availability zones and the charts of each product), set by
-# the Superphenix operator as a base64-encoded JSON string. Being a single string, it can be neither
-# overridden nor extended from the values repository.
+# -- Platform values, set by the Superphenix operator from the Superphenix API, in the Application's
+# valuesObject which takes precedence over the values repository. Everything the chart reads in it is
+# a scalar or inside a list, which a values file cannot extend: keep it that way.
 # @default -- set by the Superphenix operator
-spx: ""
+superphenix: {}
+#  organization: {id: <uuid>, name: <name>}
+#  project: {id: <uuid>, name: <name>}
+#  namespace: spx-<project id>        # namespace of the Applications and of the resources
+#  appProject: spx-<project id>       # Argo CD project of the Applications
+#  availabilityZones:
+#    - name: fr01-agc01               # the `location` of its resources
+#      destination: cluster-1         # its Argo CD cluster
+#      storageClassMapping: {}        # enforced values of every product
+#      deviceMapping: {}
+#      products:                      # the products offered in the zone, keyed like `products`
+#        kubernetes:
+#          chart: {repoURL: ..., chart: ..., targetRevision: ...}
+#          versions: {v1.35.5: {chart: ...}}   # versions offered, with their own chart if any
+#          values: {}                 # enforced values
+#          protectedKeys: []          # top-level values the values repository cannot set
 
-# -- Kubernetes clusters, deployed with sfs-kaas. Each key is the local ID of a cluster, its value the
-# cluster as sfs-kaas expects it under `.clusters`.
-kubernetes: {}
-#  my-cluster:
-#    name: my-cluster
-#    location: fr01-agc01
-#    kubeVersion: v1.35.5
-#    ...
+# -- Products the chart deploys, keyed by their key in the values repository. Adding a product is
+# adding an entry here and offering it in the Superphenix API, which gives its chart and the values
+# the platform enforces. An entry only describes how resources map to Applications: the values
+# repository can override it, the chart, destination and Argo CD project of the Applications never
+# come from it.
+# @default -- kubernetes, backups and iaas
+products:
+  kubernetes:
+    # -- Prefix of the Application names: <prefix>-<effective ID>, or <prefix>-<zone> per zone
+    prefix: kaas
+    # -- `resource`: an Application per resource, the chart receiving it under `valuesKey`.
+    # `availabilityZone`: an Application per zone, the chart receiving the whole product values.
+    scope: resource
+    # -- Chart value holding the resources, keyed by local ID
+    valuesKey: clusters
+    # -- Field of a resource holding its version, among the versions the platform offers
+    versionKey: kubeVersion
+    # -- Application settings of the product, merged over `application`
+    application:
+      ignoreDifferences:
+        - group: batch
+          kind: Job
+          jsonPointers: &generatedFields
+            - /metadata/labels/app.kubernetes.io~1version
+            - /metadata/labels/helm.sh~1chart
+            - /metadata/labels/superphenix.net~1gitops
+            - /spec
+        - group: infrastructure.cluster.x-k8s.io
+          kind: KubevirtMachineTemplate
+          jsonPointers: *generatedFields
+  backups:
+    prefix: baas
+    scope: resource
+    valuesKey: backups
+  iaas:
+    prefix: iaas
+    scope: availabilityZone
 
-# -- Backups, deployed with sfs-baas. Each key is the local ID of a backup, its value the backup as
-# sfs-baas expects it under `.backups`.
-backups: {}
-#  nightly:
-#    name: nightly
-#    location: fr01-agc01
-#    type: VM
-#    ...
-
-# -- IaaS resources (VPCs, subnets, VMs, disks...), deployed with sfs-iaas in every availability zone of
-# the project. Its value is passed to sfs-iaas as is, each resource selecting its zone with `location`.
-iaas: {}
-#  vms:
-#    my-vm:
-#      name: my-vm
-#      location: fr01-agc01
-#      ...
+# -- Application settings of every product: syncPolicy, ignoreDifferences, revisionHistoryLimit and
+# info. The other fields of the Applications come from the platform. The Applications are not synced
+# automatically: the users of the project sync them, and prune what was removed from the values
+# repository, in Argo CD.
+application:
+  revisionHistoryLimit: 3
+  syncPolicy:
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true
+      - CreateNamespace=false

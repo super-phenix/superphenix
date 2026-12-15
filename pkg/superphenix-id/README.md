@@ -6,7 +6,7 @@ ID management module for the Superphenix project. Implements the SPX ID framewor
 
 Every Superphenix ID is presented as `{prefix}-{uuid}` (e.g., `spx-550e8400-e29b-41d4-a716-446655440000`).
 
-- **Prefix** — Configurable via `Configure(prefix, contextName)`. Default: `spx`.
+- **Prefix** — Always `spx` (`FrameworkPrefix`).
 - **Organization ID** — UUIDv4 identifying the organization.
 - **Project ID** — UUIDv4 identifying the project within an organization.
 - **Resource Local ID** — A human-readable name (`^[a-z0-9]+(-[a-z0-9]+)*$`, max 63 characters).
@@ -23,7 +23,7 @@ Core ID generation and validation.
 - `GenerateFromProject(project, localID)` — Derives resource metadata from a parent project.
 - `GetLabels()` — Returns Kubernetes labels (organization, project, local ID, effective ID) as defined by SPX-RFC0002.
 - `ToSPXID(id)` — Formats a raw UUID as a presentable SPX ID (`{prefix}-{uuid}`).
-- `Configure(prefix, contextName)` — Sets the global framework prefix and context key.
+- `SetEffectiveIdContext(contextName)` — Sets the context key of the effective ID.
 
 ### `superphenix-id/middleware`
 

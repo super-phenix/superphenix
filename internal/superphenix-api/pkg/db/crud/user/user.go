@@ -1,7 +1,6 @@
 package user
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,18 +132,4 @@ func IsUserActive(userId string) (bool, error) {
 	}
 	return user.IsActive, nil
 
-}
-
-// FindAllByEmail returns the users with the given email, compared case-insensitively.
-func FindAllByEmail(ctx context.Context, email string) ([]model.User, error) {
-	var users []model.User
-	err := db.Client.WithContext(ctx).Where("LOWER(email) = LOWER(?)", email).Find(&users).Error
-	return users, err
-}
-
-// ExistsById reports whether a user with the given id exists.
-func ExistsById(ctx context.Context, userId uuid.UUID) (bool, error) {
-	var count int64
-	err := db.Client.WithContext(ctx).Model(&model.User{}).Where("id = ?", userId).Count(&count).Error
-	return count > 0, err
 }

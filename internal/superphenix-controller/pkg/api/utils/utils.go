@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
+	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
@@ -38,7 +38,7 @@ func GetRequestNamespace(r *http.Request) string {
 }
 
 func GetNamespace(projectId string) string {
-	return fmt.Sprintf(`%s-%s`, config.Global.SpxPrefix, projectId)
+	return spxId.ToSPXID(projectId)
 }
 
 func RetrieveNamespaceAndEid(w http.ResponseWriter, r *http.Request) (string, string, error) {

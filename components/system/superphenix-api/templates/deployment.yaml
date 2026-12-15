@@ -50,7 +50,7 @@ spec:
             - name: SUPERPHENIX-API_ADMINHTTP_AUTHSECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.adminSecret.secretName | default (printf "%s-admin" (include "superphenix-api.fullname" .)) }}
+                  name: {{ include "superphenix-api.adminSecretName" . }}
                   key: admin-secret
             {{- end }}
           {{- end }}

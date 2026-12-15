@@ -7,7 +7,8 @@ metadata:
   name: project-sample
   namespace: spx
 spec:
-  # Optional: when empty, the operator generates an id and records it in status.projectID.
+  # The id of a project of the organization, created through the Superphenix API or console: the operator
+  # binds to it, it never creates projects.
   projectID: 6ba7b810-9dad-41d1-80b4-00c04fd430c8
   name: proj-sample-override
   organizationRef:
@@ -15,10 +16,12 @@ spec:
   availabilityZones:
     - name: cluster-sample
   gitops:
-    manifestLocation:
-      repoURL: https://github.com/super-phenix/project-gitops-sample.git
-      path: ./manifests
-      targetRevision: main
+    # Optional: overrides the operator's default chart (sfs-gitops from ghcr.io/super-phenix/charts).
+    # manifestLocation:
+    #   repoURL: ghcr.io/super-phenix/charts
+    #   chart: sfs-gitops
+    #   targetRevision: 0.2.0
+    # The resources of the project, in the sfs-gitops syntax: see the README of the chart.
     valuesLocation:
       repoURL: https://github.com/super-phenix/project-values-sample.git
       targetRevision: prod

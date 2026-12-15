@@ -8,6 +8,12 @@ The Superphenix operator deploys this chart for every Project with a values repo
 the repository (`**/*.yaml` and `**/*.yml`) are its values. It deploys one Argo CD Application per
 resource (one per availability zone for `iaas`), rendering the chart of the product.
 
+| Template | Role |
+|---|---|
+| `applications.yaml` | Deploys the resources: in each zone, an Application per resource located there, or per zone |
+| `_application.tpl` | Renders an Application: chart, values of the platform and of the values repository, settings |
+| `_validate.tpl` | Checks the platform values, the products and the resources, with a message per error |
+
 ## Values repository
 
 Each top-level key is a product. Resources are keyed by their local ID, a lowercase RFC 1123 label
@@ -35,25 +41,53 @@ iaas:                # sfs-iaas values, deployed in every zone of the project
       ...
 ```
 
-The Kubernetes versions, the charts of the products and the products available in each zone come
-from Superphenix: the render fails on a version, a zone or a product it does not offer.
+The versions, the charts of the products and the products available in each zone come from
+Superphenix: the render fails on a version, a zone or a product it does not offer.
 
 ## Platform values
 
-`spx` holds the organization, the project, its availability zones and the charts and enforced values
-of the products, as computed by the Superphenix API. The operator sets it as a Helm parameter, which
-takes precedence over the values repository, and, being a single base64-encoded string, cannot be
-extended from it. The values every product receives from the platform (IDs and names of the
-organization and project, `location`, `gitops`, storage class and device mappings) are passed to the
-Applications in `valuesObject`, which takes precedence over the values of the resource; for `iaas`,
-the platform keys of the values (`quota`, `bgpSpeaker`, `mtu`, `mtuAutodetection`, `global`) are
-also removed.
+`superphenix` holds the organization, the project, its availability zones and, in each zone, the chart,
+versions, enforced values and protected keys of the products the Superphenix API offers there. The
+operator sets it in the Application's `valuesObject`, which takes precedence over the values
+repository. Everything this chart reads in it is a scalar or inside a list (`availabilityZones`),
+which a values file cannot extend: keep it that way when adding platform values.
+
+Each child Application receives the user values in `values` and the values the platform sets in
+`valuesObject`, which takes precedence: the IDs and names of the organization and project,
+`location`, `gitops`, the storage class and device mappings of the zone and the enforced values of
+the product. These keys, and the product's protected keys, are first removed from the user values,
+so that the values repository cannot extend the maps either.
+
+## Adding a product
+
+Add an entry to `products` in `values.yaml`, and offer the product in the Superphenix API
+(`productsConfig.argoApp`): its chart, enforced values and protected keys. The template does not
+change.
+
+```yaml
+products:
+  postgres:
+    prefix: pg                 # Applications are named pg-<effective ID>
+    scope: resource            # one Application per resource (or availabilityZone: one per zone)
+    valuesKey: databases       # the chart receives the resource under databases.<local ID>
+    versionKey: version        # optional: field selecting the version among those the API offers
+    application:               # optional: syncPolicy, ignoreDifferences, revisionHistoryLimit, info
+      ignoreDifferences: []
+```
+
+Since `products` and `application` are values, the values repository can override them: they only
+describe how resources map to Applications. The chart, destination and Argo CD project of the
+Applications, and the values the platform enforces, come from `superphenix`.
 
 ## Values
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| backups | object | `{}` | Backups, deployed with sfs-baas. Each key is the local ID of a backup, its value the backup as sfs-baas expects it under `.backups`. |
-| iaas | object | `{}` | IaaS resources (VPCs, subnets, VMs, disks...), deployed with sfs-iaas in every availability zone of the project. Its value is passed to sfs-iaas as is, each resource selecting its zone with `location`. |
-| kubernetes | object | `{}` | Kubernetes clusters, deployed with sfs-kaas. Each key is the local ID of a cluster, its value the cluster as sfs-kaas expects it under `.clusters`. |
-| spx | string | set by the Superphenix operator | Platform values (organization, project, availability zones and the charts of each product), set by the Superphenix operator as a base64-encoded JSON string. Being a single string, it can be neither overridden nor extended from the values repository. |
+| application | object | `{"revisionHistoryLimit":3,"syncPolicy":{"syncOptions":["ApplyOutOfSyncOnly=true","RespectIgnoreDifferences=true","CreateNamespace=false"]}}` | Application settings of every product: syncPolicy, ignoreDifferences, revisionHistoryLimit and info. The other fields of the Applications come from the platform. The Applications are not synced automatically: the users of the project sync them, and prune what was removed from the values repository, in Argo CD. |
+| products | object | kubernetes, backups and iaas | Products the chart deploys, keyed by their key in the values repository. Adding a product is adding an entry here and offering it in the Superphenix API, which gives its chart and the values the platform enforces. An entry only describes how resources map to Applications: the values repository can override it, the chart, destination and Argo CD project of the Applications never come from it. |
+| products.kubernetes.application | object | `{"ignoreDifferences":[{"group":"batch","jsonPointers":["/metadata/labels/app.kubernetes.io~1version","/metadata/labels/helm.sh~1chart","/metadata/labels/superphenix.net~1gitops","/spec"],"kind":"Job"},{"group":"infrastructure.cluster.x-k8s.io","jsonPointers":["/metadata/labels/app.kubernetes.io~1version","/metadata/labels/helm.sh~1chart","/metadata/labels/superphenix.net~1gitops","/spec"],"kind":"KubevirtMachineTemplate"}]}` | Application settings of the product, merged over `application` |
+| products.kubernetes.prefix | string | `"kaas"` | Prefix of the Application names: <prefix>-<effective ID>, or <prefix>-<zone> per zone |
+| products.kubernetes.scope | string | `"resource"` | `resource`: an Application per resource, the chart receiving it under `valuesKey`. `availabilityZone`: an Application per zone, the chart receiving the whole product values. |
+| products.kubernetes.valuesKey | string | `"clusters"` | Chart value holding the resources, keyed by local ID |
+| products.kubernetes.versionKey | string | `"kubeVersion"` | Field of a resource holding its version, among the versions the platform offers |
+| superphenix | object | set by the Superphenix operator | Platform values, set by the Superphenix operator from the Superphenix API, in the Application's valuesObject which takes precedence over the values repository. Everything the chart reads in it is a scalar or inside a list, which a values file cannot extend: keep it that way. |

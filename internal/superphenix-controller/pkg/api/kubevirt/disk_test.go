@@ -25,7 +25,7 @@ import (
 func TestGetDiskReplication(t *testing.T) {
 	const (
 		projectId = "example"
-		namespace = "prj-example"
+		namespace = "spx-example"
 		eid       = "disk-eid-1"
 		vrName    = "vr-disk-1"
 	)
@@ -80,9 +80,6 @@ func TestGetDiskReplication(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			origPrefix := config.Global.SpxPrefix
-			config.Global.SpxPrefix = "prj"
-			t.Cleanup(func() { config.Global.SpxPrefix = origPrefix })
 
 			origK8s := config.K8sClient
 			config.K8sClient = fake.NewClientset(tt.pvc)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/spf13/viper"
 )
@@ -52,6 +53,12 @@ func (p KaasVersionProfile) validate() []string {
 	if len(p.KubeVersions) == 0 {
 		errs = append(errs, ".kubeVersions must not be empty")
 	}
+	for _, v := range p.KubeVersions {
+		// An incomplete override would silently fall back to the profile repo.
+		if v.Repo != nil && (v.Repo.RepoURL == "" || v.Repo.TargetRevision == "") {
+			errs = append(errs, fmt.Sprintf(".kubeVersions %s: .repo must set repoURL and targetRevision", v.Version))
+		}
+	}
 	return errs
 }
 
@@ -63,6 +70,9 @@ type KubernetesArgoAppConfig struct {
 	//   <az code>: {internal, external}  sfs-kaas >= 0.7.0
 	//   <region>: <domain>               sfs-kaas < 0.7.0
 	AzDomains map[string]any `yaml:"azDomains"`
+	// ProtectedKeys are the top-level sfs-kaas values only the platform sets: they are removed from
+	// the values of the GitOps resources.
+	ProtectedKeys []string `yaml:"protectedKeys"`
 }
 
 // Chart returns the chart p configures for kubeVersion and whether the version

@@ -75,10 +75,10 @@ The Superphenix Operator is the core component responsible for managing the life
   "disableVersionValidation": false,
   "enableHTTP2": false,
   "gitops": {
-    "chart": "sfs-gitops",
+    "chart": "",
     "path": "",
-    "repoURL": "ghcr.io/super-phenix/charts",
-    "targetRevision": "0.2.0"
+    "repoURL": "",
+    "targetRevision": ""
   },
   "redfishInsecureSkipVerify": false,
   "syncPeriod": "5m",
@@ -128,7 +128,7 @@ false
 }
 </pre>
 </td>
-			<td>Superphenix API, through which the operator creates the organizations and projects declared by the Organization and Project resources. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
+			<td>Superphenix API, against which the operator binds the Organization and Project resources to existing organizations and projects, and gets the platform values of their GitOps resources. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
 		</tr>
 		<tr>
 			<td>config.api.adminSecret.key</td>
@@ -164,7 +164,7 @@ false
 "10m"
 </pre>
 </td>
-			<td>How often bound Organizations and Projects are checked again, to create them again if they were deleted through the API.</td>
+			<td>How often bound Organizations and Projects are checked again, to report those deleted through the API.</td>
 		</tr>
 		<tr>
 			<td>config.argocd.chart</td>
@@ -300,23 +300,23 @@ false
 			<td>object</td>
 			<td><pre lang="json">
 {
-  "chart": "sfs-gitops",
+  "chart": "",
   "path": "",
-  "repoURL": "ghcr.io/super-phenix/charts",
-  "targetRevision": "0.2.0"
+  "repoURL": "",
+  "targetRevision": ""
 }
 </pre>
 </td>
-			<td>Default chart of the GitOps Application of the Projects, which deploys the resources of their values repository. A Project can override it with spec.gitops.manifestLocation.</td>
+			<td>Default chart of the GitOps Application of the Projects, which deploys the resources of their values repository. A Project can override it with spec.gitops.manifestLocation. Left empty, it is the sfs-gitops chart of ghcr.io/super-phenix/charts; another repository without `chart` nor `path` is a Git repository holding the chart at its root.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.chart</td>
 			<td>string</td>
 			<td><pre lang="json">
-"sfs-gitops"
+""
 </pre>
 </td>
-			<td>Chart name, in a Helm or OCI repository. Leave empty for a chart in a Git repository.</td>
+			<td>Chart name, in a Helm or OCI repository. Defaults to sfs-gitops in the default repository.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.path</td>
@@ -325,25 +325,25 @@ false
 ""
 </pre>
 </td>
-			<td>Path of the chart, in a Git repository.</td>
+			<td>Path of the chart, in a Git repository. Defaults to the root of the repository.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.repoURL</td>
 			<td>string</td>
 			<td><pre lang="json">
-"ghcr.io/super-phenix/charts"
+""
 </pre>
 </td>
-			<td>Repository of the chart.</td>
+			<td>Repository of the chart. Defaults to ghcr.io/super-phenix/charts.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.targetRevision</td>
 			<td>string</td>
 			<td><pre lang="json">
-"0.2.0"
+""
 </pre>
 </td>
-			<td>Version of the chart, or Git revision.</td>
+			<td>Version of the chart, or Git revision. Defaults to the sfs-gitops version of the operator, or HEAD.</td>
 		</tr>
 		<tr>
 			<td>config.redfishInsecureSkipVerify</td>

@@ -1,27 +1,14 @@
 package superphenixId
 
-var (
-	frameworkPrefix    = "spx"
-	effectiveIdContext = "EffectiveId"
-)
+// FrameworkPrefix prefixes the Superphenix IDs (SPXIDs) and the names of the project namespaces.
+const FrameworkPrefix = "spx"
 
-func SetFrameworkPrefix(prefix string) {
-	frameworkPrefix = prefix
-}
+var effectiveIdContext = "EffectiveId"
 
 func SetEffectiveIdContext(contextName string) {
 	effectiveIdContext = contextName
 }
 
-func FrameworkPrefix() string {
-	return frameworkPrefix
-}
-
 func EffectiveIdContext() string {
 	return effectiveIdContext
-}
-
-func Configure(prefix, contextName string) {
-	SetFrameworkPrefix(prefix)
-	SetEffectiveIdContext(contextName)
 }

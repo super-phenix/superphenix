@@ -292,20 +292,22 @@ config:
     version: ""
 
   # -- Default chart of the GitOps Application of the Projects, which deploys the resources of their
-  # values repository. A Project can override it with spec.gitops.manifestLocation.
+  # values repository. A Project can override it with spec.gitops.manifestLocation. Left empty, it is
+  # the sfs-gitops chart of ghcr.io/super-phenix/charts; another repository without `chart` nor `path`
+  # is a Git repository holding the chart at its root.
   gitops:
-    # -- Repository of the chart.
-    repoURL: "ghcr.io/super-phenix/charts"
-    # -- Chart name, in a Helm or OCI repository. Leave empty for a chart in a Git repository.
-    chart: "sfs-gitops"
-    # -- Path of the chart, in a Git repository.
+    # -- Repository of the chart. Defaults to ghcr.io/super-phenix/charts.
+    repoURL: ""
+    # -- Chart name, in a Helm or OCI repository. Defaults to sfs-gitops in the default repository.
+    chart: ""
+    # -- Path of the chart, in a Git repository. Defaults to the root of the repository.
     path: ""
-    # -- Version of the chart, or Git revision.
-    targetRevision: "0.2.0"
+    # -- Version of the chart, or Git revision. Defaults to the sfs-gitops version of the operator, or HEAD.
+    targetRevision: ""
 
-  # -- Superphenix API, through which the operator creates the organizations and projects declared by the
-  # Organization and Project resources. The operator deploys the API: it starts without it, and binds the
-  # resources once the API answers.
+  # -- Superphenix API, against which the operator binds the Organization and Project resources to existing
+  # organizations and projects, and gets the platform values of their GitOps resources. The operator deploys
+  # the API: it starts without it, and binds the resources once the API answers.
   api:
     # -- Root URL of the API admin server. Defaults to http://superphenix-api.<operator namespace>.svc:7000.
     adminURL: ""
@@ -314,8 +316,7 @@ config:
       name: superphenix-api-admin
       # -- Key of the admin secret in the Secret.
       key: admin-secret
-    # -- How often bound Organizations and Projects are checked again, to create them again if they were deleted
-    # through the API.
+    # -- How often bound Organizations and Projects are checked again, to report those deleted through the API.
     resyncPeriod: 10m
 
   # -- Superphenix Database, used by the toolbox only (see `toolbox.injectDatabaseCredentials`).

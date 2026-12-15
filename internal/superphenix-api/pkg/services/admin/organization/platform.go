@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	crudProject "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
@@ -20,20 +19,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// ArgoCD is the part of the Argo CD adapter the platform endpoints use.
-type ArgoCD interface {
-	EnsureProject(ctx context.Context, orgaId, projectId string) error
-	Namespace(projectId string) string
-}
-
 // KaaSConfigFetcher returns the KaaS configuration (storage and GPU classes) of an AZ for a project.
 type KaaSConfigFetcher func(ctx context.Context, az config.AZConfig, orgaId, projectId string) (argokaas.KaaSConfig, error)
 
-// Option configures the dependencies of the platform endpoints.
+// Option configures the dependencies of the platform endpoint.
 type Option func(*Service)
-
-// WithArgoCD sets the Argo CD adapter. Without it, the platform endpoints answer 503.
-func WithArgoCD(a ArgoCD) Option { return func(s *Service) { s.argo = a } }
 
 // WithAZVersions sets the resolver of the SPX version of the AZs, which selects their KaaS profile.
 func WithAZVersions(r azversion.Resolver) Option { return func(s *Service) { s.versions = r } }
@@ -51,12 +41,13 @@ func WithKaaSConfig(f KaaSConfigFetcher) Option { return func(s *Service) { s.ka
 //	@Produce		json
 //	@Param			orgaId		path		string	true	"Organization ID"
 //	@Param			projectId	path		string	true	"Project ID"
+//	@Param			destination	query		[]string	false	"Argo CD destinations of the availability zones to return (all when absent)"
 //	@Success		200			{object}	adminclient.Platform	"Platform"
 //	@Failure		400
 //	@Failure		404			"No such project in this organization"
 //	@Failure		500
 //	@Failure		502			"An availability zone did not answer"
-//	@Failure		503			"Argo CD is not configured"
+//	@Failure		503			"The platform is not configured"
 //	@Router			/admin/organization/{orgaId}/project/{projectId}/platform [get]
 func (h *Service) GetPlatform(w http.ResponseWriter, r *http.Request) {
 	orgaId, projectId, ok := h.findProject(w, r)
@@ -65,12 +56,8 @@ func (h *Service) GetPlatform(w http.ResponseWriter, r *http.Request) {
 	}
 	log := logger.GetLogger(r.Context())
 
-	platform := adminclient.Platform{
-		Namespace:         h.argo.Namespace(projectId.String()),
-		AppProject:        argo.AppProjectName(projectId.String()),
-		AvailabilityZones: []adminclient.AvailabilityZone{},
-	}
-	for _, az := range h.zones(orgaId.String()) {
+	platform := adminclient.Platform{AvailabilityZones: []adminclient.AvailabilityZone{}}
+	for _, az := range h.zones(orgaId.String(), r.URL.Query()[adminclient.DestinationParam]) {
 		zone, err := h.zone(r.Context(), az, orgaId.String(), projectId.String())
 		if err != nil {
 			log.Error().Err(err).Str("az", az.Code).Msg("Cannot compute the platform of the AZ")
@@ -82,38 +69,10 @@ func (h *Service) GetPlatform(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, platform)
 }
 
-// EnsureArgoCD creates the Argo CD namespace and AppProject of a project, where its Applications
-// live, or reconciles the spec of an existing AppProject.
-//
-//	@Summary		Ensure the Argo CD project of a Project
-//	@Description	Create the namespace and AppProject of a Project, or reconcile them
-//	@Tags			Admin endpoint, Project
-//	@Param			orgaId		path	string	true	"Organization ID"
-//	@Param			projectId	path	string	true	"Project ID"
-//	@Success		204
-//	@Failure		400
-//	@Failure		404	"No such project in this organization"
-//	@Failure		500
-//	@Failure		503	"Argo CD is not configured"
-//	@Router			/admin/organization/{orgaId}/project/{projectId}/argocd [put]
-func (h *Service) EnsureArgoCD(w http.ResponseWriter, r *http.Request) {
-	orgaId, projectId, ok := h.findProject(w, r)
-	if !ok {
-		return
-	}
-	if err := h.argo.EnsureProject(r.Context(), orgaId.String(), projectId.String()); err != nil {
-		log := logger.GetLogger(r.Context())
-		log.Error().Err(err).Str("projectId", projectId.String()).Msg("Failed to ensure the Argo CD project")
-		httpError.Http(w, r, http.StatusInternalServerError).Msg(http.StatusText(http.StatusInternalServerError))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // findProject parses the ids of the path and checks that the project belongs to the organization.
 func (h *Service) findProject(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
-	if h.argo == nil || h.versions == nil || h.kaasConfig == nil {
-		httpError.Http(w, r, http.StatusServiceUnavailable).Msg("Argo CD is not configured")
+	if h.versions == nil || h.kaasConfig == nil {
+		httpError.Http(w, r, http.StatusServiceUnavailable).Msg("The platform is not configured")
 		return uuid.Nil, uuid.Nil, false
 	}
 	orgaId, ok := parseID(w, r, "orgaId")
@@ -131,13 +90,18 @@ func (h *Service) findProject(w http.ResponseWriter, r *http.Request) (uuid.UUID
 	return orgaId, projectId, true
 }
 
-// zones returns the AZs available to an organization, sorted by code.
-func (h *Service) zones(orgaId string) []config.AZConfig {
+// zones returns the AZs available to an organization, sorted by code. With destinations, only the
+// AZs of these Argo CD destinations: an unrelated AZ that does not answer must not block a project.
+func (h *Service) zones(orgaId string, destinations []string) []config.AZConfig {
 	var zones []config.AZConfig
 	for _, az := range h.cfg.AZs {
-		if len(az.Whitelist) == 0 || slices.Contains(az.Whitelist, orgaId) {
-			zones = append(zones, az)
+		if len(az.Whitelist) > 0 && !slices.Contains(az.Whitelist, orgaId) {
+			continue
 		}
+		if len(destinations) > 0 && !slices.Contains(destinations, az.Destination) {
+			continue
+		}
+		zones = append(zones, az)
 	}
 	slices.SortFunc(zones, func(a, b config.AZConfig) int { return strings.Compare(a.Code, b.Code) })
 	return zones
@@ -176,15 +140,16 @@ func (h *Service) zone(ctx context.Context, az config.AZConfig, orgaId, projectI
 	switch {
 	case err == nil:
 		kubernetes := adminclient.Product{
-			Chart:        toChart(profile.Repo),
-			KubeVersions: map[string]adminclient.KubeVersion{},
+			Chart:         toChart(profile.Repo),
+			Versions:      map[string]adminclient.Version{},
+			ProtectedKeys: products.Kubernetes.ProtectedKeys,
 		}
 		for _, v := range profile.KubeVersions {
-			var kubeVersion adminclient.KubeVersion
+			var version adminclient.Version
 			if v.Repo != nil {
-				kubeVersion.Chart = toChart(*v.Repo)
+				version.Chart = toChart(*v.Repo)
 			}
-			kubernetes.KubeVersions[v.Version] = kubeVersion
+			kubernetes.Versions[v.Version] = version
 		}
 		if domains := products.Kubernetes.AzDomains; len(domains) > 0 {
 			kubernetes.Values = map[string]any{"azDomains": domains}
@@ -195,10 +160,10 @@ func (h *Service) zone(ctx context.Context, az config.AZConfig, orgaId, projectI
 	}
 
 	if chart := toChart(products.Backup.Repo); chart != nil {
-		zone.Products[adminclient.ProductBackups] = adminclient.Product{Chart: chart}
+		zone.Products[adminclient.ProductBackups] = adminclient.Product{Chart: chart, ProtectedKeys: products.Backup.ProtectedKeys}
 	}
 	if chart := toChart(products.IaaS.Repo); chart != nil {
-		zone.Products[adminclient.ProductIaaS] = adminclient.Product{Chart: chart}
+		zone.Products[adminclient.ProductIaaS] = adminclient.Product{Chart: chart, ProtectedKeys: products.IaaS.ProtectedKeys}
 	}
 	return zone, nil
 }

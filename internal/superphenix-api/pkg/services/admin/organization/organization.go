@@ -7,11 +7,7 @@ import (
 
 	crudOrganization "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/organization"
 	crudProject "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/project"
-	crudUser "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/crud/user"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
-	organizationService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/iam/organization"
-	projectService "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/project/project"
-	"github.com/super-phenix/superphenix/pkg/utils/decoder"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
@@ -21,9 +17,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-// maxBodySizeMB bounds the request bodies of the admin organization endpoints.
-const maxBodySizeMB = 1
 
 // GetOrganization returns an organization.
 //
@@ -49,61 +42,6 @@ func (h *Service) GetOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toOrganization(orga))
-}
-
-// CreateOrganization creates an organization with the given id, its permissions, default groups
-// and default project. An organization deleted with this id is restored and initialized again.
-//
-//	@Summary		Create an Organization
-//	@Description	Create an Organization with the given id, or restore the deleted one
-//	@Tags			Admin endpoint, Organization
-//	@Accept			json
-//	@Produce		json
-//	@Param			orgaId	path		string					true	"Organization ID"
-//	@Param			Body	body		adminclient.CreateOrganizationRequest	true	"Organization"
-//	@Success		201		{object}	adminclient.Organization			"Created Organization"
-//	@Failure		400
-//	@Failure		409		"An organization with this id exists"
-//	@Failure		422		"The owner is not a known user"
-//	@Failure		500
-//	@Router			/admin/organization/{orgaId} [put]
-func (h *Service) CreateOrganization(w http.ResponseWriter, r *http.Request) {
-	log := logger.GetLogger(r.Context())
-	orgaId, ok := parseID(w, r, "orgaId")
-	if !ok {
-		return
-	}
-
-	var body adminclient.CreateOrganizationRequest
-	if err := decoder.HandleHTTPJSON(w, r, &body, maxBodySizeMB); err != nil {
-		return
-	}
-	ownerId, err := uuid.Parse(body.OwnerID)
-	if err != nil || ownerId == uuid.Nil {
-		httpError.Http(w, r, http.StatusBadRequest).Msg("invalid ownerId")
-		return
-	}
-
-	orga, err := organizationService.Initialize(r.Context(), organizationService.InitParams{
-		ID:      orgaId,
-		Name:    body.Name,
-		OwnerID: ownerId,
-	})
-	switch {
-	case errors.Is(err, organizationService.ErrOrganizationExists):
-		httpError.Http(w, r, http.StatusConflict).Msg("organization already exists")
-		return
-	case errors.Is(err, organizationService.ErrOwnerNotFound):
-		httpError.Http(w, r, http.StatusUnprocessableEntity).Msg("owner not found")
-		return
-	case err != nil:
-		log.Error().Err(err).Str("orgaId", orgaId.String()).Msg("Failed to create organization")
-		httpError.Http(w, r, http.StatusInternalServerError).Msg(http.StatusText(http.StatusInternalServerError))
-		return
-	}
-
-	log.Info().Str("orgaId", orga.ID.String()).Str("ownerId", orga.OwnerId.String()).Msg("Organization created by an admin")
-	writeJSON(w, http.StatusCreated, toOrganization(orga))
 }
 
 // GetProject returns a project of an organization.
@@ -135,95 +73,6 @@ func (h *Service) GetProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toProject(p))
-}
-
-// CreateProject creates a project with the given id in an organization, with its permissions and
-// quota. A project of this organization deleted with this id is restored and initialized again.
-// The project creation quota of the organization is not checked.
-//
-//	@Summary		Create a Project
-//	@Description	Create a Project with the given id in an Organization, or restore the deleted one
-//	@Tags			Admin endpoint, Project
-//	@Accept			json
-//	@Produce		json
-//	@Param			orgaId		path		string				true	"Organization ID"
-//	@Param			projectId	path		string				true	"Project ID"
-//	@Param			Body		body		adminclient.CreateProjectRequest	true	"Project"
-//	@Success		201			{object}	adminclient.Project				"Created Project"
-//	@Failure		400
-//	@Failure		404			"The organization does not exist"
-//	@Failure		409			"A project with this id exists, in this organization or another one"
-//	@Failure		500
-//	@Router			/admin/organization/{orgaId}/project/{projectId} [put]
-func (h *Service) CreateProject(w http.ResponseWriter, r *http.Request) {
-	log := logger.GetLogger(r.Context())
-	orgaId, ok := parseID(w, r, "orgaId")
-	if !ok {
-		return
-	}
-	projectId, ok := parseID(w, r, "projectId")
-	if !ok {
-		return
-	}
-
-	var body adminclient.CreateProjectRequest
-	if err := decoder.HandleHTTPJSON(w, r, &body, maxBodySizeMB); err != nil {
-		return
-	}
-
-	p, err := projectService.InitializeProjectWithID(r.Context(), orgaId, projectId, body.Name)
-	switch {
-	case errors.Is(err, projectService.ErrOrganizationNotFound):
-		httpError.Http(w, r, http.StatusNotFound).Msg("organization not found")
-		return
-	case errors.Is(err, projectService.ErrProjectExists):
-		httpError.Http(w, r, http.StatusConflict).Msg("project already exists")
-		return
-	case err != nil:
-		log.Error().Err(err).Str("orgaId", orgaId.String()).Str("projectId", projectId.String()).Msg("Failed to create project")
-		httpError.Http(w, r, http.StatusInternalServerError).Msg(http.StatusText(http.StatusInternalServerError))
-		return
-	}
-
-	log.Info().Str("orgaId", orgaId.String()).Str("projectId", p.ID.String()).Msg("Project created by an admin")
-	writeJSON(w, http.StatusCreated, adminclient.Project{ID: p.ID.String(), OrganizationID: orgaId.String(), Name: p.Name})
-}
-
-// FindUser returns the user with the given email, compared case-insensitively.
-//
-//	@Summary		Find a User
-//	@Description	Find a User by email
-//	@Tags			Admin endpoint, User
-//	@Produce		json
-//	@Param			email	query		string	true	"User email"
-//	@Success		200		{object}	adminclient.User	"User"
-//	@Failure		400
-//	@Failure		404		"No user has this email"
-//	@Failure		409		"Several users have this email"
-//	@Failure		500
-//	@Router			/admin/user [get]
-func (h *Service) FindUser(w http.ResponseWriter, r *http.Request) {
-	log := logger.GetLogger(r.Context())
-	email := r.URL.Query().Get("email")
-	if email == "" {
-		httpError.Http(w, r, http.StatusBadRequest).Msg("email is required")
-		return
-	}
-
-	users, err := crudUser.FindAllByEmail(r.Context(), email)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to find user by email")
-		httpError.Http(w, r, http.StatusInternalServerError).Msg(http.StatusText(http.StatusInternalServerError))
-		return
-	}
-	switch len(users) {
-	case 0:
-		httpError.Http(w, r, http.StatusNotFound).Msg("user not found")
-	case 1:
-		writeJSON(w, http.StatusOK, adminclient.User{ID: users[0].ID.String(), Email: users[0].Email})
-	default:
-		httpError.Http(w, r, http.StatusConflict).Msg("several users have this email")
-	}
 }
 
 // parseID parses a UUID path parameter, answering 400 when it is invalid. The nil UUID is

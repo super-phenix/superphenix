@@ -11,6 +11,8 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/viper"
+
+	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
 
 const (
@@ -251,7 +253,6 @@ type Config struct {
 	// controller replaces the <generated_password> placeholder.
 	DefaultCloudInit string `yaml:"defaultCloudInit"`
 
-	SpxPrefix string `yaml:"spxPrefix"`
 	ArgoCdUrl string `yaml:"argoCdUrl"`
 
 	ProductsConfig struct {
@@ -259,8 +260,11 @@ type Config struct {
 			Kubernetes KubernetesArgoAppConfig `yaml:"kubernetes"`
 
 			Backup struct {
-				Repo     RepoArgoAppConfig `yaml:"repo"`
-				Schedule struct {
+				Repo RepoArgoAppConfig `yaml:"repo"`
+				// ProtectedKeys are the top-level sfs-baas values only the platform sets: they are
+				// removed from the values of the GitOps resources.
+				ProtectedKeys []string `yaml:"protectedKeys"`
+				Schedule      struct {
 					MinHour int `yaml:"minHour"`
 					MaxHour int `yaml:"maxHour"`
 				} `yaml:"schedule"`
@@ -270,6 +274,9 @@ type Config struct {
 			// Projects. It is not offered when its repo is not set.
 			IaaS struct {
 				Repo RepoArgoAppConfig `yaml:"repo"`
+				// ProtectedKeys are the top-level sfs-iaas values only the platform sets: they are
+				// removed from the values of the GitOps resources.
+				ProtectedKeys []string `yaml:"protectedKeys"`
 			} `yaml:"iaas"`
 		} `yaml:"argoApp"`
 
@@ -408,12 +415,12 @@ azs: {}
 operator:
   kubeconfig: ""
   namespace: ""
-spxPrefix: "spx"
 argoCdUrl: "https://<argocd-host>"
 productsConfig:
   argoApp:
     kubernetes:
       azDomains: {}
+      protectedKeys: [azDomains, azCount, defaultImageUrl, clusterDefaults, dataStoreDefaults, kubevirtCsi]
     backup:
       repo:
         repoURL: "oci://ghcr.io/super-phenix/charts/sfs-baas"
@@ -427,6 +434,7 @@ productsConfig:
         repoURL: "ghcr.io/super-phenix/charts"
         chart: "sfs-iaas"
         targetRevision: "1.4.2"
+      protectedKeys: [bgpSpeaker, mtu, mtuAutodetection, quota, global]
   defaultVpc:
     productName: "default"
   defaultSubnet:
@@ -478,6 +486,11 @@ func LoadConfig() error {
 		return fmt.Errorf("failed to read configuration file: %s", err.Error())
 	}
 
+	// The prefix of the project namespaces is no longer configurable: a configuration still
+	// setting another one would silently move every project to other namespaces.
+	if prefix := v.GetString("spxPrefix"); prefix != "" && prefix != spxId.FrameworkPrefix {
+		return fmt.Errorf("invalid configuration: spxPrefix is no longer configurable, namespaces always use %q", spxId.FrameworkPrefix)
+	}
 	if err := checkRemovedKeys(v); err != nil {
 		return err
 	}

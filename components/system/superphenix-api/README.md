@@ -8,7 +8,7 @@ Helm chart to deploy the Superphenix API
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| adminSecret.generate | bool | `true` | Whether to generate a random secret for the admin HTTP server (`containerPorts.adminHttp`) using a Kubernetes Job, with the image of `jwtSecret.image`. The Superphenix operator reads it to create the organizations and projects declared by its Organization and Project resources. |
+| adminSecret.generate | bool | `true` | Whether to generate a random secret for the admin HTTP server (`containerPorts.adminHttp`) using a Kubernetes Job, with the image of `jwtSecret.image`. The Superphenix operator reads it to bind its Organization and Project resources and get the platform values of their GitOps resources. When `config.adminHttp.authSecret` is set, its value is stored in the Secret instead, so that the clients already using it keep working. |
 | adminSecret.secretName | string | `""` | The name of the secret to create/use, holding the secret under the `admin-secret` key. Defaults to `{{ include "superphenix-api.fullname" . }}-admin`, the name the operator reads by default. |
 | affinity | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |

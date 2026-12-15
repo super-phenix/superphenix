@@ -1,86 +1,43 @@
-{{- $products := include "sfs-gitops.products" . | fromYaml }}
-{{- /* Without platform values nor resources, e.g. with the default values, there is nothing to deploy. */}}
-{{- $resources := false }}
-{{- range $key, $value := .Values }}
-{{- if and (ne $key "spx") $value }}
-{{- $resources = true }}
-{{- end }}
-{{- end }}
-{{- if or .Values.spx $resources }}
-{{- $platform := include "sfs-gitops.platform" . | fromJson }}
-{{- $identityKeys := include "sfs-gitops.identityKeys" . | fromJsonArray }}
-{{- $projectID := $platform.project.id }}
+{{- /*
+Deploys the resources of the values repository: in each availability zone, and for each product
+offered there, one Argo CD Application per resource located in the zone, or a single one for the
+products deployed per zone.
 
-{{- /* Every key of the values is a product, except the platform values. */}}
-{{- range $key, $_ := .Values }}
-{{- if and (ne $key "spx") (not (hasKey $products $key)) }}
-{{- fail (printf "%q is not a product, expected one of: %s" $key (keys $products | sortAlpha | join ", ")) }}
-{{- end }}
-{{- end }}
+  _validate.tpl     checks the values, so that this file does not have to
+  _application.tpl  renders an Application
+*/}}
+{{- $resources := omit .Values "superphenix" "products" "application" }}
+{{- if or .Values.superphenix (values $resources | compact) }}
+{{- include "sfs-gitops.validate" . }}
+{{- $superphenix := .Values.superphenix }}
 
-{{- $zones := dict }}
-{{- range $platform.availabilityZones }}
-{{- $_ := set $zones .name . }}
-{{- end }}
+{{- range $zone := $superphenix.availabilityZones }}
+{{- range $productKey, $product := $.Values.products }}
+{{- $offer := get ($zone.products | default dict) $productKey }}
+{{- $productResources := get $resources $productKey | default dict }}
+{{- if not (and $offer $productResources) }}{{ continue }}{{ end }}
+{{- $common := dict "root" $ "zone" $zone "product" $product "offer" $offer }}
 
-{{- range $productKey, $product := $products }}
-{{- $userValues := get $.Values $productKey | default dict }}
-{{- if not (kindIs "map" $userValues) }}
-{{- fail (printf "%s must be a map" $productKey) }}
-{{- end }}
+{{- if eq $product.scope "availabilityZone" }}
+{{- include "sfs-gitops.application" (merge (dict
+    "name" (printf "%s-%s" $product.prefix $zone.name)
+    "values" $productResources
+) $common) }}
 
-{{- if eq $product.scope "resource" }}
-{{- range $localID, $item := $userValues }}
-{{- $where := printf "%s.%s" $productKey $localID }}
-{{- /* Local IDs are label values; UUIDs are reserved for the resources created through the API. */}}
-{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $localID) }}
-{{- fail (printf "%s: the local ID must be a lowercase RFC 1123 label of at most 63 characters" $where) }}
+{{- else }}
+{{- range $localID, $resource := $productResources }}
+{{- if eq (toString $resource.location) $zone.name }}
+{{- $effectiveID := include "sfs-gitops.effectiveID" (dict "projectID" $superphenix.project.id "localID" $localID) }}
+{{- include "sfs-gitops.application" (merge (dict
+    "name" (printf "%s-%s" $product.prefix $effectiveID)
+    "values" (dict $product.valuesKey (dict $localID $resource))
+    "version" (get $resource ($product.versionKey | default ""))
+    "resource" (dict "localID" $localID "effectiveID" $effectiveID "name" ($resource.name | default $localID))
+) $common) }}
 {{- end }}
-{{- if regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $localID }}
-{{- fail (printf "%s: UUIDs are reserved for the resources created through the Superphenix API" $where) }}
 {{- end }}
-{{- if not (kindIs "map" $item) }}
-{{- fail (printf "%s must be a map" $where) }}
-{{- end }}
-{{- $zone := get $zones (toString ($item.location | default "")) }}
-{{- if not $zone }}
-{{- fail (printf "%s: location %q is not an availability zone of the project (available: %s)" $where (toString ($item.location | default "")) (keys $zones | sortAlpha | join ", ")) }}
-{{- end }}
-{{- $zoneProduct := get ($zone.products | default dict) $productKey }}
-{{- if not $zoneProduct }}
-{{- fail (printf "%s: %s is not available in %s" $where $productKey $zone.name) }}
-{{- end }}
-{{- $chart := include "sfs-gitops.selectChart" (dict "product" $zoneProduct "item" $item "productKey" $productKey "localID" $localID "zone" $zone.name) | fromJson }}
-{{- $effectiveID := include "sfs-gitops.spxEID" (dict "project" $projectID "localID" $localID) }}
-{{- include "sfs-gitops.application" (dict
-    "root" $ "platform" $platform "zone" $zone "product" $product "productKey" $productKey
-    "name" (printf "%s-%s" $product.prefix $effectiveID) "chart" $chart
-    "values" (dict $product.valuesKey (dict $localID $item)) "enforced" $zoneProduct.values
-    "localID" $localID "effectiveID" $effectiveID "resourceName" (toString ($item.name | default $localID))
-) }}
 {{- end }}
 
-{{- else if $userValues }}
-{{- $values := deepCopy $userValues }}
-{{- range concat $identityKeys ($product.protectedKeys | default list) }}
-{{- $_ := unset $values . }}
-{{- end }}
-{{- $deployed := false }}
-{{- range $zone := $platform.availabilityZones }}
-{{- $zoneProduct := get ($zone.products | default dict) $productKey }}
-{{- if $zoneProduct }}
-{{- $deployed = true }}
-{{- $chart := include "sfs-gitops.selectChart" (dict "product" $zoneProduct "item" dict "productKey" $productKey "localID" $zone.name "zone" $zone.name) | fromJson }}
-{{- include "sfs-gitops.application" (dict
-    "root" $ "platform" $platform "zone" $zone "product" $product "productKey" $productKey
-    "name" (printf "%s-%s" $product.prefix $zone.name) "chart" $chart
-    "values" $values "enforced" $zoneProduct.values
-) }}
-{{- end }}
-{{- end }}
-{{- if not $deployed }}
-{{- fail (printf "%s is not available in any availability zone of the project" $productKey) }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
