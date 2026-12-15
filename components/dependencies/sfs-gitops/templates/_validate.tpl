@@ -40,8 +40,8 @@ Checks the values, failing with a message that names the faulty value:
 {{- if not $product.prefix }}
 {{- fail (printf "products.%s.prefix is required" $productKey) }}
 {{- end }}
-{{- if and (eq $product.scope "resource") (not $product.valuesKey) }}
-{{- fail (printf "products.%s.valuesKey is required with the resource scope" $productKey) }}
+{{- if not (and (kindIs "slice" $product.valuesKeys) $product.valuesKeys) }}
+{{- fail (printf "products.%s.valuesKeys must be a non-empty list of the chart values holding its resources" $productKey) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -63,7 +63,13 @@ Checks the values, failing with a message that names the faulty value:
 {{- fail (printf "%s must be a map" $productKey) }}
 {{- end }}
 
+{{- $valuesKeys := $product.valuesKeys }}
 {{- if eq $product.scope "availabilityZone" }}
+{{- range $valuesKey, $_ := $resources }}
+{{- if not (has $valuesKey $valuesKeys) }}
+{{- fail (printf "%s.%s is not a value of %s, expected one of: %s" $productKey $valuesKey $productKey ($valuesKeys | sortAlpha | join ", ")) }}
+{{- end }}
+{{- end }}
 {{- $offered := false }}
 {{- range $zones }}{{ if get (.products | default dict) $productKey }}{{ $offered = true }}{{ end }}{{ end }}
 {{- if and $resources (not $offered) }}
@@ -71,8 +77,30 @@ Checks the values, failing with a message that names the faulty value:
 {{- end }}
 
 {{- else }}
-{{- range $localID, $resource := $resources }}
+{{- /* With a single values key, the resources are directly under the product, otherwise grouped
+       by values key. */}}
+{{- $byValuesKey := dict (first $valuesKeys) $resources }}
+{{- if gt (len $valuesKeys) 1 }}
+{{- $byValuesKey = $resources }}
+{{- range $valuesKey, $group := $resources }}
+{{- if not (has $valuesKey $valuesKeys) }}
+{{- fail (printf "%s.%s is not a value of %s, expected one of: %s" $productKey $valuesKey $productKey ($valuesKeys | sortAlpha | join ", ")) }}
+{{- end }}
+{{- if not (kindIs "map" $group) }}
+{{- fail (printf "%s.%s must be a map" $productKey $valuesKey) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $localIDs := dict }}
+{{- range $valuesKey, $group := $byValuesKey }}
+{{- range $localID, $resource := $group }}
 {{- $where := printf "%s.%s" $productKey $localID }}
+{{- if gt (len $valuesKeys) 1 }}{{ $where = printf "%s.%s.%s" $productKey $valuesKey $localID }}{{ end }}
+{{- /* The local ID names the Application of the resource. */}}
+{{- with get $localIDs $localID }}
+{{- fail (printf "%s: the local ID is also used by %s" $where .) }}
+{{- end }}
+{{- $_ := set $localIDs $localID $where }}
 {{- /* Local IDs are label values; UUIDs are reserved for the resources created through the API. */}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $localID) }}
 {{- fail (printf "%s: the local ID must be a lowercase RFC 1123 label of at most 63 characters" $where) }}
@@ -96,6 +124,7 @@ Checks the values, failing with a message that names the faulty value:
 {{- $version := toString (get $resource $product.versionKey | default "") }}
 {{- if not (hasKey $offer.versions $version) }}
 {{- fail (printf "%s: %s %q is not available in %s (available: %s)" $where $product.versionKey $version $location (keys $offer.versions | sortAlpha | join ", ")) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

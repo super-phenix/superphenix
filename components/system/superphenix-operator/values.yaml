@@ -330,36 +330,69 @@ config:
       #      enabled: true
       #      asn: 64895
       #      remoteAsn: 64894
-      #      neighbors: [100.81.7.1]
+      #      neighbors:
+      #        - 100.81.7.1
 
       # -- Products offered in every zone, keyed like the products of the sfs-gitops chart:
       # - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`).
       # - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed.
       # - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,
       #   replacing `chart` and `versions`. The product is not offered where no key applies.
-      # - `values`: values enforced on every resource of the product.
+      # - `values`: values enforced on every resource of the product, e.g. the `azDomains` of sfs-kaas
+      #   keyed by zone short name, or a default `deviceMapping`.
       # - `protectedKeys`: top-level values of the chart the values repository cannot set.
       # @default -- kubernetes, backups and iaas
       products:
         kubernetes:
           spxVersions:
             "0.11.0":
-              chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: "0.11.0"}
-              versions: {v1.37.2: {}, v1.36.3: {}, v1.35.5: {}}
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.11.0"
+              versions:
+                - version: v1.37.2
+                - version: v1.36.3
+                - version: v1.35.5
             "0.10.0":
-              chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: "0.10.0"}
-              versions: {v1.36.3: {}, v1.35.5: {}}
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.10.0"
+              versions:
+                - version: v1.36.3
+                - version: v1.35.5
             "0.0.0":
-              chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: "0.6.3"}
-              versions: {v1.36.3: {}, v1.35.5: {}}
-          # e.g. azDomains, keyed by zone short name, and a default deviceMapping
-          values: {}
-          protectedKeys: [azDomains, azCount, defaultImageUrl, clusterDefaults, dataStoreDefaults, kubevirtCsi]
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.6.3"
+              versions:
+                - version: v1.36.3
+                - version: v1.35.5
+          protectedKeys:
+            - azDomains
+            - azCount
+            - defaultImageUrl
+            - clusterDefaults
+            - dataStoreDefaults
+            - kubevirtCsi
         backups:
-          chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-baas, targetRevision: "0.2.1"}
+          chart:
+            repoURL: ghcr.io/super-phenix/charts
+            chart: sfs-baas
+            targetRevision: "0.2.1"
         iaas:
-          chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-iaas, targetRevision: "1.4.2"}
-          protectedKeys: [bgpSpeaker, mtu, mtuAutodetection, quota, global]
+          chart:
+            repoURL: ghcr.io/super-phenix/charts
+            chart: sfs-iaas
+            targetRevision: "1.4.2"
+          protectedKeys:
+            - bgpSpeaker
+            - mtu
+            - mtuAutodetection
+            - quota
+            - global
 
   # -- Superphenix API, against which the operator binds the Organization and Project resources to existing
   # organizations and projects. The operator deploys

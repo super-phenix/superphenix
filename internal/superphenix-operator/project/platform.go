@@ -87,8 +87,8 @@ func (z zoneConfig) allows(organizationID string) bool {
 // values it enforces. SPXVersions replaces the chart and the versions according to the
 // Superphenix version of the cluster of the zone.
 type productConfig struct {
-	Chart    *chartConfig             `json:"chart,omitempty"`
-	Versions map[string]versionConfig `json:"versions,omitempty"`
+	Chart    *chartConfig    `json:"chart,omitempty"`
+	Versions []versionConfig `json:"versions,omitempty"`
 	// SPXVersions are keyed by the minimum Superphenix version they apply to: a zone uses the
 	// profile of the highest key lower than or equal to the version of its cluster. When set,
 	// the product is not offered in the zones no profile applies to.
@@ -102,12 +102,18 @@ type productConfig struct {
 
 // productProfile is the chart and the versions of a product for some Superphenix versions.
 type productProfile struct {
-	Chart    *chartConfig             `json:"chart,omitempty"`
-	Versions map[string]versionConfig `json:"versions,omitempty"`
+	Chart    *chartConfig    `json:"chart,omitempty"`
+	Versions []versionConfig `json:"versions,omitempty"`
 }
 
 // versionConfig is a version of the resources of a product, with its own chart when it differs.
 type versionConfig struct {
+	Version string       `json:"version"`
+	Chart   *chartConfig `json:"chart,omitempty"`
+}
+
+// versionOffer is a version offered in a zone, as sfs-gitops reads it: keyed by version.
+type versionOffer struct {
 	Chart *chartConfig `json:"chart,omitempty"`
 }
 
@@ -129,10 +135,10 @@ type platformZone struct {
 
 // platformProduct is a product offered in a zone, as sfs-gitops reads it.
 type platformProduct struct {
-	Chart         *chartConfig             `json:"chart"`
-	Versions      map[string]versionConfig `json:"versions,omitempty"`
-	Values        map[string]any           `json:"values,omitempty"`
-	ProtectedKeys []string                 `json:"protectedKeys,omitempty"`
+	Chart         *chartConfig            `json:"chart"`
+	Versions      map[string]versionOffer `json:"versions,omitempty"`
+	Values        map[string]any          `json:"values,omitempty"`
+	ProtectedKeys []string                `json:"protectedKeys,omitempty"`
 }
 
 // zoneTarget is a cluster an availability zone of a project deploys to.
@@ -207,11 +213,20 @@ func (c *platformConfig) validate() []string {
 	return errs
 }
 
-// validateCharts returns the errors of a chart and of the charts of versions.
-func validateCharts(path string, chart *chartConfig, versions map[string]versionConfig) []string {
+// validateCharts returns the errors of a chart and of versions.
+func validateCharts(path string, chart *chartConfig, versions []versionConfig) []string {
 	errs := validateChart(path+".chart", chart)
-	for _, version := range slices.Sorted(maps.Keys(versions)) {
-		errs = append(errs, validateChart(fmt.Sprintf("%s.versions[%q].chart", path, version), versions[version].Chart)...)
+	seen := map[string]bool{}
+	for i, version := range versions {
+		versionPath := fmt.Sprintf("%s.versions[%d]", path, i)
+		switch {
+		case version.Version == "":
+			errs = append(errs, versionPath+".version must be set")
+		case seen[version.Version]:
+			errs = append(errs, fmt.Sprintf("%s: version %q is listed twice", versionPath, version.Version))
+		}
+		seen[version.Version] = true
+		errs = append(errs, validateChart(versionPath+".chart", version.Chart)...)
 	}
 	return errs
 }
@@ -254,7 +269,14 @@ func (p productConfig) offer(spxVersion string) (platformProduct, bool) {
 	if chart == nil {
 		return platformProduct{}, false
 	}
-	return platformProduct{Chart: chart, Versions: versions, Values: p.Values, ProtectedKeys: p.ProtectedKeys}, true
+	var offered map[string]versionOffer
+	if len(versions) > 0 {
+		offered = make(map[string]versionOffer, len(versions))
+		for _, version := range versions {
+			offered[version.Version] = versionOffer{Chart: version.Chart}
+		}
+	}
+	return platformProduct{Chart: chart, Versions: offered, Values: p.Values, ProtectedKeys: p.ProtectedKeys}, true
 }
 
 // profile returns the profile of the highest key lower than or equal to spxVersion.

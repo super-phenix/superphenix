@@ -117,10 +117,14 @@ The Superphenix Operator is the core component responsible for managing the life
                 "repoURL": "ghcr.io/super-phenix/charts",
                 "targetRevision": "0.6.3"
               },
-              "versions": {
-                "v1.35.5": {},
-                "v1.36.3": {}
-              }
+              "versions": [
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
             },
             "0.10.0": {
               "chart": {
@@ -128,10 +132,14 @@ The Superphenix Operator is the core component responsible for managing the life
                 "repoURL": "ghcr.io/super-phenix/charts",
                 "targetRevision": "0.10.0"
               },
-              "versions": {
-                "v1.35.5": {},
-                "v1.36.3": {}
-              }
+              "versions": [
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
             },
             "0.11.0": {
               "chart": {
@@ -139,14 +147,19 @@ The Superphenix Operator is the core component responsible for managing the life
                 "repoURL": "ghcr.io/super-phenix/charts",
                 "targetRevision": "0.11.0"
               },
-              "versions": {
-                "v1.35.5": {},
-                "v1.36.3": {},
-                "v1.37.2": {}
-              }
+              "versions": [
+                {
+                  "version": "v1.37.2"
+                },
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
             }
-          },
-          "values": {}
+          }
         }
       }
     },
@@ -416,10 +429,14 @@ false
               "repoURL": "ghcr.io/super-phenix/charts",
               "targetRevision": "0.6.3"
             },
-            "versions": {
-              "v1.35.5": {},
-              "v1.36.3": {}
-            }
+            "versions": [
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
           },
           "0.10.0": {
             "chart": {
@@ -427,10 +444,14 @@ false
               "repoURL": "ghcr.io/super-phenix/charts",
               "targetRevision": "0.10.0"
             },
-            "versions": {
-              "v1.35.5": {},
-              "v1.36.3": {}
-            }
+            "versions": [
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
           },
           "0.11.0": {
             "chart": {
@@ -438,14 +459,19 @@ false
               "repoURL": "ghcr.io/super-phenix/charts",
               "targetRevision": "0.11.0"
             },
-            "versions": {
-              "v1.35.5": {},
-              "v1.36.3": {},
-              "v1.37.2": {}
-            }
+            "versions": [
+              {
+                "version": "v1.37.2"
+              },
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
           }
-        },
-        "values": {}
+        }
       }
     }
   },
@@ -491,7 +517,7 @@ none
 kubernetes, backups and iaas
 </pre>
 </td>
-			<td>Products offered in every zone, keyed like the products of the sfs-gitops chart: - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`). - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed. - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,   replacing `chart` and `versions`. The product is not offered where no key applies. - `values`: values enforced on every resource of the product. - `protectedKeys`: top-level values of the chart the values repository cannot set.</td>
+			<td>Products offered in every zone, keyed like the products of the sfs-gitops chart: - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`). - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed. - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,   replacing `chart` and `versions`. The product is not offered where no key applies. - `values`: values enforced on every resource of the product, e.g. the `azDomains` of sfs-kaas   keyed by zone short name, or a default `deviceMapping`. - `protectedKeys`: top-level values of the chart the values repository cannot set.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.platformConfigMap</td>

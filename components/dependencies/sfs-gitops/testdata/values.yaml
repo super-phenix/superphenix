@@ -20,12 +20,6 @@ kubernetes:
 backups:
   nightly: {name: nightly, location: az1, type: Full, scheduled: true, schedule: "0 2 * * *", retention: {expiryTime: 720h}}
 iaas:
-  # Platform values: removed by sfs-gitops.
-  quota: {requests.cpu: "999"}
-  storageClassMapping: {evil: not-a-class}
-  projectID: 00000000-0000-0000-0000-000000000001
-  bgpSpeaker: '{"enabled":true}'
-  # Resources.
   vpcs:
     main: {name: main, location: az1}
   subnets:

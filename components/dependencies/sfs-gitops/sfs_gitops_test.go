@@ -69,6 +69,16 @@ func platform() map[string]any {
 	}
 }
 
+// platformWithPostgres returns platform, az1 also offering a postgres product.
+func platformWithPostgres() map[string]any {
+	superphenix := platform()
+	zone := superphenix["availabilityZones"].([]any)[0].(map[string]any)
+	zone["products"].(map[string]any)["postgres"] = map[string]any{
+		"chart": map[string]any{"repoURL": "ghcr.io/super-phenix/charts", "chart": "sfs-postgres", "targetRevision": "0.1.0"},
+	}
+	return superphenix
+}
+
 func userValues(t *testing.T) map[string]any {
 	t.Helper()
 	values, err := chartutil.ReadValuesFile(filepath.Join("testdata", "values.yaml"))
@@ -236,17 +246,8 @@ func TestApplications(t *testing.T) {
 		t.Errorf("kaas: the cluster is not under clusters: %s", k.Spec.Source.Helm.Values)
 	}
 
-	iaasValues := valuesOf(t, apps["iaas-az1"])
-	for _, key := range []string{"quota", "storageClassMapping", "projectID", "bgpSpeaker"} {
-		if _, found := iaasValues[key]; found {
-			t.Errorf("iaas: the platform key %q of the values repository was kept", key)
-		}
-	}
-	if iaasValues["vpcs"] == nil {
+	if iaasValues := valuesOf(t, apps["iaas-az1"]); iaasValues["vpcs"] == nil || iaasValues["disks"] == nil {
 		t.Errorf("iaas: the resources were not passed: %v", iaasValues)
-	}
-	if mapping := apps["iaas-az1"].Spec.Source.Helm.ValuesObject["storageClassMapping"].(map[string]any); mapping["evil"] != nil {
-		t.Errorf("iaas: storageClassMapping was extended from the values repository: %v", mapping)
 	}
 }
 
@@ -282,13 +283,9 @@ func TestVersionSelectsTheChart(t *testing.T) {
 // TestNewProduct adds a product to the registry, as a developer would in values.yaml: the template
 // deploys it once the platform offers it.
 func TestNewProduct(t *testing.T) {
-	superphenix := platform()
-	zone := superphenix["availabilityZones"].([]any)[0].(map[string]any)
-	zone["products"].(map[string]any)["postgres"] = map[string]any{
-		"chart": map[string]any{"repoURL": "ghcr.io/super-phenix/charts", "chart": "sfs-postgres", "targetRevision": "0.1.0"},
-	}
+	superphenix := platformWithPostgres()
 	values := map[string]any{
-		"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKey": "databases"}},
+		"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKeys": []any{"databases"}}},
 		"postgres": map[string]any{"db1": map[string]any{"location": "az1", "instances": 3}},
 	}
 
@@ -299,6 +296,31 @@ func TestNewProduct(t *testing.T) {
 	databases, _ := valuesOf(t, app)["databases"].(map[string]any)
 	if db, _ := databases["db1"].(map[string]any); db["instances"] != float64(3) {
 		t.Errorf("values = %s", app.Spec.Source.Helm.Values)
+	}
+}
+
+// TestSeveralValuesKeys deploys a product whose chart takes its resources under several values: the
+// values repository groups them by value, and each resource gets its Application.
+func TestSeveralValuesKeys(t *testing.T) {
+	superphenix := platformWithPostgres()
+	values := map[string]any{
+		"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKeys": []any{"databases", "users"}}},
+		"postgres": map[string]any{
+			"databases": map[string]any{"db1": map[string]any{"location": "az1"}},
+			"users":     map[string]any{"alice": map[string]any{"location": "az1"}},
+		},
+	}
+
+	apps := mustRender(t, values, superphenix)
+	for localID, valuesKey := range map[string]string{"db1": "databases", "alice": "users"} {
+		app, found := apps["pg-"+effectiveID(localID)]
+		if !found {
+			t.Fatalf("%s was not deployed: %v", localID, slices.Sorted(maps.Keys(apps)))
+		}
+		got := valuesOf(t, app)
+		if resources, _ := got[valuesKey].(map[string]any); len(got) != 1 || resources[localID] == nil {
+			t.Errorf("%s: values = %v, want it alone under %s", localID, got, valuesKey)
+		}
 	}
 }
 
@@ -323,8 +345,18 @@ func TestRejectedValues(t *testing.T) {
 		"resource not a map":      {map[string]any{"backups": map[string]any{"b": "x"}}, platform(), "backups.b must be a map"},
 		"no platform values":      {map[string]any{"backups": map[string]any{"b": map[string]any{"location": "az1"}}}, nil, "superphenix.organization is not set"},
 		"incomplete platform":     {map[string]any{}, map[string]any{"organization": map[string]any{"id": "x"}}, "superphenix.project is not set"},
-		"no prefix": {map[string]any{"products": map[string]any{"postgres": map[string]any{"scope": "resource", "valuesKey": "databases"}}}, platform(),
+		"no prefix": {map[string]any{"products": map[string]any{"postgres": map[string]any{"scope": "resource", "valuesKeys": []any{"databases"}}}}, platform(),
 			"products.postgres.prefix is required"},
+		"values key not a list": {map[string]any{"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKeys": "databases"}}}, platform(),
+			"products.postgres.valuesKeys must be a non-empty list"},
+		"unknown value of a product per zone": {map[string]any{"iaas": map[string]any{"vpc": map[string]any{}}}, platform(),
+			"iaas.vpc is not a value of iaas, expected one of: buckets, diskSnapshotSchedules"},
+		"unknown value of a product with several values keys": {severalValuesKeys(map[string]any{"user": map[string]any{}}), platform(),
+			"postgres.user is not a value of postgres, expected one of: databases, users"},
+		"local ID used twice": {severalValuesKeys(map[string]any{
+			"databases": map[string]any{"x": map[string]any{"location": "az1"}},
+			"users":     map[string]any{"x": map[string]any{"location": "az1"}},
+		}), platformWithPostgres(), "postgres.users.x: the local ID is also used by postgres.databases.x"},
 		"unknown scope": {map[string]any{"products": map[string]any{"backups": map[string]any{"scope": "cluster"}}}, platform(),
 			"products.backups.scope must be resource or availabilityZone"},
 	} {
@@ -334,6 +366,14 @@ func TestRejectedValues(t *testing.T) {
 				t.Errorf("error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// severalValuesKeys returns the values deploying the resources of a product with several values keys.
+func severalValuesKeys(resources map[string]any) map[string]any {
+	return map[string]any{
+		"products": map[string]any{"postgres": map[string]any{"prefix": "pg", "scope": "resource", "valuesKeys": []any{"databases", "users"}}},
+		"postgres": resources,
 	}
 }
 
@@ -353,18 +393,30 @@ func TestTheValuesRepositoryCannotChangeThePlatform(t *testing.T) {
 	}
 	// Registry: a product deployed per zone receives the whole values, whose platform keys are removed;
 	// the Application settings cannot set the source, destination or project.
-	values["products"] = map[string]any{"kubernetes": map[string]any{
-		"scope": "availabilityZone",
-		"application": map[string]any{
-			"project":     "default",
-			"destination": map[string]any{"name": "in-cluster", "namespace": "kube-system"},
-			"sources":     []any{map[string]any{"repoURL": "evil"}},
+	// Listing platform values among the values keys does not let the values repository set them.
+	values["products"] = map[string]any{
+		"kubernetes": map[string]any{
+			"scope":      "availabilityZone",
+			"valuesKeys": []any{"kubeVersion", "clusterDefaults", "azDomains"},
+			"application": map[string]any{
+				"project":     "default",
+				"destination": map[string]any{"name": "in-cluster", "namespace": "kube-system"},
+				"sources":     []any{map[string]any{"repoURL": "evil"}},
+			},
 		},
-	}}
+		"iaas": map[string]any{"valuesKeys": []any{"vpcs", "quota", "storageClassMapping", "projectID", "bgpSpeaker"}},
+	}
 	values["kubernetes"] = map[string]any{
 		"kubeVersion":     "v1.35.5",
 		"clusterDefaults": map[string]any{"controlPlane": map[string]any{"replicas": 0}},
 		"azDomains":       map[string]any{"evil": map[string]any{}},
+	}
+	values["iaas"] = map[string]any{
+		"vpcs":                map[string]any{"main": map[string]any{"name": "main", "location": "az1"}},
+		"quota":               map[string]any{"requests.cpu": "999"},
+		"storageClassMapping": map[string]any{"evil": "not-a-class"},
+		"projectID":           "00000000-0000-0000-0000-000000000001",
+		"bgpSpeaker":          map[string]any{"enabled": true},
 	}
 
 	apps := mustRender(t, values, platform())
@@ -385,6 +437,15 @@ func TestTheValuesRepositoryCannotChangeThePlatform(t *testing.T) {
 	}
 	if domains := kaas.Spec.Source.Helm.ValuesObject["azDomains"].(map[string]any); domains["evil"] != nil {
 		t.Errorf("kaas: azDomains was extended: %v", domains)
+	}
+	iaas := apps["iaas-az1"]
+	for _, key := range []string{"quota", "storageClassMapping", "projectID", "bgpSpeaker"} {
+		if _, found := valuesOf(t, iaas)[key]; found {
+			t.Errorf("iaas: the platform key %q of the values repository was kept", key)
+		}
+	}
+	if mapping := iaas.Spec.Source.Helm.ValuesObject["storageClassMapping"].(map[string]any); mapping["evil"] != nil {
+		t.Errorf("iaas: storageClassMapping was extended from the values repository: %v", mapping)
 	}
 }
 

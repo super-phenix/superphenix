@@ -20,25 +20,48 @@ const testPlatform = `
 availabilityZones:
   - fullName: a
     shortName: fr-a
-    storageClassMapping: {default: spx-a.default}
-    bgpSpeaker: {enabled: true, asn: 64895}
+    storageClassMapping:
+      default: spx-a.default
+    bgpSpeaker:
+      enabled: true
+      asn: 64895
   - fullName: b
     shortName: fr-b
     private: true
-    organizationWhitelist: [` + testOrgaID + `]
+    organizationWhitelist:
+      - ` + testOrgaID + `
 products:
   kubernetes:
     spxVersions:
       "0.11.0":
-        chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: "0.11.0"}
-        versions: {v1.36.3: {}, v1.35.5: {}}
+        chart:
+          repoURL: ghcr.io/super-phenix/charts
+          chart: sfs-kaas
+          targetRevision: "0.11.0"
+        versions:
+          - version: v1.36.3
+          - version: v1.35.5
       "0.10.0":
-        chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-kaas, targetRevision: "0.10.0"}
-        versions: {v1.35.5: {chart: {repoURL: git.test/kaas.git, path: ., targetRevision: main}}}
-    values: {deviceMapping: {gpu: nvidia.com/default}}
-    protectedKeys: [clusterDefaults]
+        chart:
+          repoURL: ghcr.io/super-phenix/charts
+          chart: sfs-kaas
+          targetRevision: "0.10.0"
+        versions:
+          - version: v1.35.5
+            chart:
+              repoURL: git.test/kaas.git
+              path: .
+              targetRevision: main
+    values:
+      deviceMapping:
+        gpu: nvidia.com/default
+    protectedKeys:
+      - clusterDefaults
   backups:
-    chart: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-baas, targetRevision: "0.2.1"}
+    chart:
+      repoURL: ghcr.io/super-phenix/charts
+      chart: sfs-baas
+      targetRevision: "0.2.1"
 `
 
 // platformConfigMap returns the platform ConfigMap of newTestReconciler holding config.
@@ -146,24 +169,26 @@ func TestPlatformZones(t *testing.T) {
 
 func TestInvalidPlatform(t *testing.T) {
 	chart := "{repoURL: r, chart: c, targetRevision: '1'}"
-	for config, want := range map[string]string{
-		"availabilityZones: {}":                                                         "cannot unmarshal",
-		"availabilityZones: [{shortName: x}]":                                           "availabilityZones[0].fullName must be set",
-		"availabilityZones: [{fullName: x}]":                                            "availabilityZones[0].shortName must be set",
-		"availabilityZones: [{fullName: x, shortName: Not_A_Label}]":                    `shortName "Not_A_Label"`,
-		"availabilityZones: [{fullName: x, shortName: a}, {fullName: x, shortName: b}]": `fullName: "x" is used by another zone`,
-		"availabilityZones: [{fullName: x, shortName: a}, {fullName: z, shortName: a}]": `shortName: "a" is used by another zone`,
-		"products: {p: {}}":                                                                             "products.p must set chart or spxVersions",
-		"products: {p: {chart: {repoURL: r}}}":                                                          "products.p.chart must set repoURL and targetRevision",
-		"products: {p: {chart: {repoURL: r, targetRevision: '1'}}}":                                     "products.p.chart must set either chart or path",
-		"products: {p: {chart: " + chart + ", versions: {v1: {chart: {repoURL: r}}}}}":                  `products.p.versions["v1"].chart must set`,
-		"products: {p: {spxVersions: {latest: {chart: " + chart + "}}}}":                                `products.p.spxVersions["latest"]: key must be a semantic version`,
-		"products: {p: {spxVersions: {0.1.0: {chart: " + chart + "}, v0.1.0: {chart: " + chart + "}}}}": "same version as",
-		"products: {p: {spxVersions: {0.1.0: {}}}}":                                                     `products.p.spxVersions["0.1.0"].chart must be set`,
+	for _, tc := range []struct{ config, want string }{
+		{config: "availabilityZones: {}", want: "cannot unmarshal"},
+		{config: "availabilityZones: [{shortName: x}]", want: "availabilityZones[0].fullName must be set"},
+		{config: "availabilityZones: [{fullName: x}]", want: "availabilityZones[0].shortName must be set"},
+		{config: "availabilityZones: [{fullName: x, shortName: Not_A_Label}]", want: `shortName "Not_A_Label"`},
+		{config: "availabilityZones: [{fullName: x, shortName: a}, {fullName: x, shortName: b}]", want: `fullName: "x" is used by another zone`},
+		{config: "availabilityZones: [{fullName: x, shortName: a}, {fullName: z, shortName: a}]", want: `shortName: "a" is used by another zone`},
+		{config: "products: {p: {}}", want: "products.p must set chart or spxVersions"},
+		{config: "products: {p: {chart: {repoURL: r}}}", want: "products.p.chart must set repoURL and targetRevision"},
+		{config: "products: {p: {chart: {repoURL: r, targetRevision: '1'}}}", want: "products.p.chart must set either chart or path"},
+		{config: "products: {p: {chart: " + chart + ", versions: [{version: v1, chart: {repoURL: r}}]}}", want: "products.p.versions[0].chart must set"},
+		{config: "products: {p: {chart: " + chart + ", versions: [{chart: " + chart + "}]}}", want: "products.p.versions[0].version must be set"},
+		{config: "products: {p: {chart: " + chart + ", versions: [{version: v1}, {version: v1}]}}", want: `products.p.versions[1]: version "v1" is listed twice`},
+		{config: "products: {p: {spxVersions: {latest: {chart: " + chart + "}}}}", want: `products.p.spxVersions["latest"]: key must be a semantic version`},
+		{config: "products: {p: {spxVersions: {0.1.0: {chart: " + chart + "}, v0.1.0: {chart: " + chart + "}}}}", want: "same version as"},
+		{config: "products: {p: {spxVersions: {0.1.0: {}}}}", want: `products.p.spxVersions["0.1.0"].chart must be set`},
 	} {
-		_, err := parsePlatformConfig(config)
-		if !errors.Is(err, errPlatformInvalid) || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: error %v, want %q", config, err, want)
+		_, err := parsePlatformConfig(tc.config)
+		if !errors.Is(err, errPlatformInvalid) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want %q", tc.config, err, tc.want)
 		}
 	}
 	if _, err := parsePlatformConfig(""); err != nil {

@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/super-phenix/superphenix/pkg/utils/appproject"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
-
-	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,20 +24,20 @@ func (c *Client) ensureProject(ctx context.Context, orgaId, projectId string) er
 
 // ensureAppProject creates the project's AppProject, or reconciles the spec of an existing one.
 // The operator creates the same AppProject for its Projects: both use the definition of
-// pkg/superphenix-id.
+// pkg/utils/appproject.
 func (c *Client) ensureAppProject(ctx context.Context, orgaId, projectId string) error {
 	log := logger.GetLogger(ctx)
-	name := spxId.AppProjectName(projectId)
+	name := appproject.Name(projectId)
 
 	appProject := &v1alpha1.AppProject{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:       name,
 			Namespace:  c.opts.AppProjectNamespace,
-			Labels:     spxId.AppProjectLabels(orgaId, projectId),
+			Labels:     appproject.Labels(orgaId, projectId),
 			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
 		},
 	}
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(spxId.AppProjectSpec(projectId), &appProject.Spec); err != nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(appproject.Spec(projectId), &appProject.Spec); err != nil {
 		return fmt.Errorf("invalid AppProject spec: %w", err)
 	}
 

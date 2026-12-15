@@ -4,6 +4,14 @@ Shared utility module providing common helper packages used across Superphenix s
 
 ## Packages
 
+### `appproject`
+
+The Argo CD AppProject of a Superphenix project, shared by the Superphenix API and the operator, which both create it.
+
+- `Name(projectID)` — Name of the AppProject (`spx-<project id>`).
+- `Spec(projectID)` — Its spec, as an unstructured object: Applications from the project namespace, deploying to the project namespace and `velero-system`.
+- `Labels(orgaID, projectID)` — Its labels.
+
 ### `decoder`
 
 JSON request body decoder with strict validation (disallows unknown fields, enforces single JSON object, size limits).

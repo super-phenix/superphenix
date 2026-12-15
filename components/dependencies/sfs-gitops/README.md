@@ -26,14 +26,16 @@ kubernetes:          # sfs-kaas, each value as under `.clusters`
     name: my-cluster
     location: fr01-agc01
     kubeVersion: v1.35.5
-    workers: {...}
+    workers:
+      ...
 backups:             # sfs-baas, each value as under `.backups`
   nightly:
     location: fr01-agc01
     type: VM
     scheduled: true
     schedule: "0 2 */1 * *"
-    retention: {expiryTime: 168}
+    retention:
+      expiryTime: 168
 iaas:                # sfs-iaas values, deployed in every zone of the project
   vms:
     my-vm:
@@ -70,10 +72,15 @@ products:
   postgres:
     prefix: pg                 # Applications are named pg-<effective ID>
     scope: resource            # one Application per resource (or availabilityZone: one per zone)
-    valuesKey: databases       # the chart receives the resource under databases.<local ID>
+    valuesKeys:                # the chart receives the resource under databases.<local ID>; with
+      - databases              # several keys, the values repository groups the resources by key
     versionKey: version        # optional: field selecting the version among those offered
     application:               # optional: syncPolicy, ignoreDifferences, revisionHistoryLimit, info
-      ignoreDifferences: []
+      ignoreDifferences:
+        - group: batch
+          kind: Job
+          jsonPointers:
+            - /spec
 ```
 
 Since `products` and `application` are values, the values repository can override them: they only
@@ -86,9 +93,4 @@ Applications, and the values the platform enforces, come from `superphenix`.
 |-----|------|---------|-------------|
 | application | object | `{"revisionHistoryLimit":3,"syncPolicy":{"syncOptions":["ApplyOutOfSyncOnly=true","RespectIgnoreDifferences=true","CreateNamespace=false"]}}` | Application settings of every product: syncPolicy, ignoreDifferences, revisionHistoryLimit and info. The other fields of the Applications come from the platform. The Applications are not synced automatically: the users of the project sync them, and prune what was removed from the values repository, in Argo CD. |
 | products | object | kubernetes, backups and iaas | Products the chart deploys, keyed by their key in the values repository. Adding a product is adding an entry here and offering it in the platform configuration of the Superphenix operator, which gives its chart and the values the platform enforces. An entry only describes how resources map to Applications: the values repository can override it, the chart, destination and Argo CD project of the Applications never come from it. |
-| products.kubernetes.application | object | `{"ignoreDifferences":[{"group":"batch","jsonPointers":["/metadata/labels/app.kubernetes.io~1version","/metadata/labels/helm.sh~1chart","/metadata/labels/superphenix.net~1gitops","/spec"],"kind":"Job"},{"group":"infrastructure.cluster.x-k8s.io","jsonPointers":["/metadata/labels/app.kubernetes.io~1version","/metadata/labels/helm.sh~1chart","/metadata/labels/superphenix.net~1gitops","/spec"],"kind":"KubevirtMachineTemplate"}]}` | Application settings of the product, merged over `application` |
-| products.kubernetes.prefix | string | `"kaas"` | Prefix of the Application names: <prefix>-<effective ID>, or <prefix>-<zone> per zone |
-| products.kubernetes.scope | string | `"resource"` | `resource`: an Application per resource, the chart receiving it under `valuesKey`. `availabilityZone`: an Application per zone, the chart receiving the whole product values. |
-| products.kubernetes.valuesKey | string | `"clusters"` | Chart value holding the resources, keyed by local ID |
-| products.kubernetes.versionKey | string | `"kubeVersion"` | Field of a resource holding its version, among the versions the platform offers |
 | superphenix | object | set by the Superphenix operator | Platform values, set by the Superphenix operator from its GitOps platform configuration, in the Application's valuesObject which takes precedence over the values repository. Everything the chart reads in it is a scalar or inside a list, which a values file cannot extend: keep it that way. |

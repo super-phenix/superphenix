@@ -878,12 +878,41 @@ func TestResolveManifestLocation(t *testing.T) {
 // platform values the operator builds, as Argo CD would: they replace the platform values a
 // values repository could set.
 func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
+	app := renderKaaSApplication(t, "0.11.0")
+	eid := spxId.ToSPXID(uuid.NewSHA1(uuid.MustParse(testProjectID), []byte("k1")).String())
+	if app.Name != "kaas-"+eid || app.Spec.Project != "spx-"+testProjectID ||
+		app.Spec.Destination.Name != "in-cluster" || app.Spec.Destination.Namespace != "spx-"+testProjectID {
+		t.Errorf("unexpected Application %s: project %q, destination %+v", app.Name, app.Spec.Project, app.Spec.Destination)
+	}
+	if source := app.Spec.Source; source.Chart != "sfs-kaas" || source.TargetRevision != "0.11.0" {
+		t.Errorf("source = %+v, want the chart of the 0.11.0 profile", source)
+	}
+	if enforced := app.Spec.Source.Helm.ValuesObject; enforced == nil || !strings.Contains(string(enforced.Raw), `"default":"spx-a.default"`) {
+		t.Errorf("the values of the zone are not enforced: %v", enforced)
+	}
+}
+
+// TestSfsGitopsDeploysTheChartOfTheVersion checks that the chart a Superphenix version profile gives a
+// Kubernetes version reaches the Application of the cluster.
+func TestSfsGitopsDeploysTheChartOfTheVersion(t *testing.T) {
+	source := renderKaaSApplication(t, "0.10.0").Spec.Source
+	if source.RepoURL != "git.test/kaas.git" || source.Path != "." || source.Chart != "" || source.TargetRevision != "main" {
+		t.Errorf("source = %+v, want the chart of v1.35.5 in the 0.10.0 profile", source)
+	}
+}
+
+// renderKaaSApplication renders the sfs-gitops chart of this repository with the platform values the
+// operator builds from testPlatform, for a cluster a running spxVersion, as Argo CD would: they
+// replace the platform values a values repository could set. It returns the Application of a
+// v1.35.5 cluster.
+func renderKaaSApplication(t *testing.T, spxVersion string) argov1alpha1.Application {
+	t.Helper()
 	project := newTestProject()
 	platform, err := parsePlatformConfig(testPlatform)
 	if err != nil {
 		t.Fatal(err)
 	}
-	zones, _ := platform.zones(testOrgaID, []zoneTarget{{Cluster: "a", Destination: "in-cluster", Version: "0.11.0"}})
+	zones, _ := platform.zones(testOrgaID, []zoneTarget{{Cluster: "a", Destination: "in-cluster", Version: spxVersion}})
 	data, err := helmValues(project, boundOrganization(), zones)
 	if err != nil {
 		t.Fatal(err)
@@ -913,12 +942,5 @@ func TestSfsGitopsRendersThePlatformValues(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(rendered["sfs-gitops/templates/applications.yaml"]), &app); err != nil {
 		t.Fatal(err)
 	}
-	eid := spxId.ToSPXID(uuid.NewSHA1(uuid.MustParse(testProjectID), []byte("k1")).String())
-	if app.Name != "kaas-"+eid || app.Spec.Project != "spx-"+testProjectID ||
-		app.Spec.Destination.Name != "in-cluster" || app.Spec.Destination.Namespace != "spx-"+testProjectID {
-		t.Errorf("unexpected Application %s: project %q, destination %+v", app.Name, app.Spec.Project, app.Spec.Destination)
-	}
-	if enforced := app.Spec.Source.Helm.ValuesObject; enforced == nil || !strings.Contains(string(enforced.Raw), `"default":"spx-a.default"`) {
-		t.Errorf("the values of the zone are not enforced: %v", enforced)
-	}
+	return app
 }

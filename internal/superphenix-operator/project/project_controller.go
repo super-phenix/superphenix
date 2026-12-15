@@ -36,6 +36,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-operator/version"
 	adminclient "github.com/super-phenix/superphenix/pkg/superphenix-admin-client"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
+	"github.com/super-phenix/superphenix/pkg/utils/appproject"
 )
 
 const (
@@ -580,7 +581,7 @@ func helmValues(proj *operatorv1alpha1.Project, org *operatorv1alpha1.Organizati
 		Organization:      named{ID: org.Spec.OrganizationID, Name: cmp.Or(org.Spec.Name, org.Name)},
 		Project:           named{ID: proj.Spec.ProjectID, Name: cmp.Or(proj.Spec.Name, proj.Name)},
 		Namespace:         spxId.ToSPXID(proj.Spec.ProjectID),
-		AppProject:        spxId.AppProjectName(proj.Spec.ProjectID),
+		AppProject:        appproject.Name(proj.Spec.ProjectID),
 		AvailabilityZones: zones,
 	}})
 }
@@ -593,7 +594,7 @@ func (r *Reconciler) ensureAppProject(ctx context.Context, orgaID, projectID str
 	}
 	project := &unstructured.Unstructured{}
 	project.SetGroupVersionKind(argocd.AppProjectGVK)
-	project.SetName(spxId.AppProjectName(projectID))
+	project.SetName(appproject.Name(projectID))
 	project.SetNamespace(r.OperatorNamespace)
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, project, func() error {
@@ -601,10 +602,10 @@ func (r *Reconciler) ensureAppProject(ctx context.Context, orgaID, projectID str
 		if labels == nil {
 			labels = map[string]string{}
 		}
-		maps.Copy(labels, spxId.AppProjectLabels(orgaID, projectID))
+		maps.Copy(labels, appproject.Labels(orgaID, projectID))
 		project.SetLabels(labels)
 		controllerutil.AddFinalizer(project, argocd.ResourcesFinalizer)
-		return unstructured.SetNestedMap(project.Object, spxId.AppProjectSpec(projectID), "spec")
+		return unstructured.SetNestedMap(project.Object, appproject.Spec(projectID), "spec")
 	})
 	if err != nil {
 		return fmt.Errorf("failed to reconcile AppProject %s: %w", project.GetName(), err)

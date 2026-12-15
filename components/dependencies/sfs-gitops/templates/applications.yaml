@@ -25,15 +25,20 @@ products deployed per zone.
 ) $common) }}
 
 {{- else }}
-{{- range $localID, $resource := $productResources }}
+{{- /* With a single values key, the resources are directly under the product. */}}
+{{- $byValuesKey := $productResources }}
+{{- if eq (len $product.valuesKeys) 1 }}{{ $byValuesKey = dict (first $product.valuesKeys) $productResources }}{{ end }}
+{{- range $valuesKey := $product.valuesKeys }}
+{{- range $localID, $resource := get $byValuesKey $valuesKey | default dict }}
 {{- if eq (toString $resource.location) $zone.name }}
 {{- $effectiveID := include "sfs-gitops.effectiveID" (dict "projectID" $superphenix.project.id "localID" $localID) }}
 {{- include "sfs-gitops.application" (merge (dict
     "name" (printf "%s-%s" $product.prefix $effectiveID)
-    "values" (dict $product.valuesKey (dict $localID $resource))
+    "values" (dict $valuesKey (dict $localID $resource))
     "version" (get $resource ($product.versionKey | default ""))
     "resource" (dict "localID" $localID "effectiveID" $effectiveID "name" ($resource.name | default $localID))
 ) $common) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
