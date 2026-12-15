@@ -1,0 +1,48 @@
+{{- /*
+Deploys the resources of the values repository: in each availability zone, and for each product
+offered there, one Argo CD Application per resource located in the zone, or a single one for the
+products deployed per zone.
+
+  _validate.tpl     checks the values, so that this file does not have to
+  _application.tpl  renders an Application
+*/}}
+{{- $resources := omit .Values "superphenix" "products" "application" }}
+{{- if or .Values.superphenix (values $resources | compact) }}
+{{- include "sfs-gitops.validate" . }}
+{{- $superphenix := .Values.superphenix }}
+
+{{- range $zone := $superphenix.availabilityZones }}
+{{- range $productKey, $product := $.Values.products }}
+{{- $offer := get ($zone.products | default dict) $productKey }}
+{{- $productResources := get $resources $productKey | default dict }}
+{{- if not (and $offer $productResources) }}{{ continue }}{{ end }}
+{{- $common := dict "root" $ "zone" $zone "product" $product "offer" $offer }}
+
+{{- if eq $product.scope "availabilityZone" }}
+{{- include "sfs-gitops.application" (merge (dict
+    "name" (printf "%s-%s" $product.prefix $zone.name)
+    "values" $productResources
+) $common) }}
+
+{{- else }}
+{{- /* With a single values key, the resources are directly under the product. */}}
+{{- $byValuesKey := $productResources }}
+{{- if eq (len $product.valuesKeys) 1 }}{{ $byValuesKey = dict (first $product.valuesKeys) $productResources }}{{ end }}
+{{- range $valuesKey := $product.valuesKeys }}
+{{- range $localID, $resource := get $byValuesKey $valuesKey | default dict }}
+{{- if eq (toString $resource.location) $zone.name }}
+{{- $effectiveID := include "sfs-gitops.effectiveID" (dict "projectID" $superphenix.project.id "localID" $localID) }}
+{{- include "sfs-gitops.application" (merge (dict
+    "name" (printf "%s-%s" $product.prefix $effectiveID)
+    "values" (dict $valuesKey (dict $localID $resource))
+    "version" (get $resource ($product.versionKey | default ""))
+    "resource" (dict "localID" $localID "effectiveID" $effectiveID "name" ($resource.name | default $localID))
+) $common) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- end }}
+{{- end }}
+{{- end }}

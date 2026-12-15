@@ -49,7 +49,7 @@ const (
 
 func TestGetResourceName(t *testing.T) {
 	validUUID := uuid.New()
-	prefixedResourceID := fmt.Sprintf("%s-%s", spxId.FrameworkPrefix(), validUUID.String())
+	prefixedResourceID := fmt.Sprintf("%s-%s", spxId.FrameworkPrefix, validUUID.String())
 
 	tests := []struct {
 		name           string

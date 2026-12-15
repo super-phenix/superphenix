@@ -46,7 +46,6 @@ func TestValidate(t *testing.T) {
 func TestApplyAndDelete(t *testing.T) {
 	fakeClient := fake.NewClientset()
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	hard, err := Validate(map[string]string{"requests.cpu": "4", "pods": "10"})
@@ -99,7 +98,6 @@ func TestApplyAdoptsChartQuota(t *testing.T) {
 		Spec: v1.ResourceQuotaSpec{Hard: v1.ResourceList{v1.ResourcePods: resource.MustParse("100")}},
 	})
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	hard, _ := Validate(map[string]string{"pods": "5"})
@@ -138,7 +136,6 @@ func TestGitopsQuotaIsSkipped(t *testing.T) {
 		Spec: v1.ResourceQuotaSpec{Hard: v1.ResourceList{v1.ResourcePods: resource.MustParse("100")}},
 	})
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	hard, _ := Validate(map[string]string{"pods": "5"})
@@ -167,7 +164,6 @@ func TestGitopsQuotaIsSkipped(t *testing.T) {
 func TestGet(t *testing.T) {
 	fakeClient := fake.NewClientset()
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	hard, used, err := Get(ctx, projectId)
@@ -209,7 +205,6 @@ func TestApplyRefusesLoweringBelowUsage(t *testing.T) {
 		}},
 	})
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	apply := func(cpu, memory string) error {
@@ -255,7 +250,6 @@ func TestApplyRefusesLoweringBelowUsage(t *testing.T) {
 func TestApplyWithRevision(t *testing.T) {
 	fakeClient := fake.NewClientset()
 	config.K8sClient = fakeClient
-	config.Global.SpxPrefix = "spx"
 	ctx := context.Background()
 
 	hard, err := Validate(map[string]string{"requests.cpu": "4"})

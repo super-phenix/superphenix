@@ -11,6 +11,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/super-phenix/superphenix/pkg/chi-helper v0.0.0
 	github.com/super-phenix/superphenix/pkg/permify-wrapper v0.0.0
+	github.com/super-phenix/superphenix/pkg/superphenix-admin-client v0.0.0
 	github.com/super-phenix/superphenix/pkg/superphenix-id v0.0.0
 	github.com/super-phenix/superphenix/pkg/utils v0.0.0
 	github.com/swaggo/swag v1.16.6
@@ -238,3 +239,4 @@ replace (
 	// Avoid CVE-2022-28948
 	gopkg.in/yaml.v3 => gopkg.in/yaml.v3 v3.0.1
 )
+replace github.com/super-phenix/superphenix/pkg/superphenix-admin-client => ../../pkg/superphenix-admin-client

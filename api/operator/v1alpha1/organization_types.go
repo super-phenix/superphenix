@@ -5,8 +5,8 @@ import (
 )
 
 // OrganizationSpec defines the desired state of Organization.
-// Organizations are onboarded via GitOps and mirror organizations created
-// in the Superphenix console.
+// Organizations are bound to organizations of Superphenix, created through the Superphenix API or
+// console: the operator never creates them.
 type OrganizationSpec struct {
 	// OrganizationID is the Superphenix organization UUID.
 	// It must be a valid UUIDv4 and is immutable once set.
@@ -15,7 +15,7 @@ type OrganizationSpec struct {
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	OrganizationID string `json:"organizationID"`
 
-	// Name allows overriding the name of the organization.
+	// Name allows overriding the name of the organization in the GitOps resources.
 	// It must be a valid Kubernetes label value (RFC 1123/6399).
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
@@ -50,6 +50,8 @@ type OrganizationStatus struct {
 // The spec cannot be removed once set: that would bypass the organizationID immutability rule.
 // Organizations created without a spec stay updatable (e.g. to remove their finalizer).
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || has(self.spec)",message="spec cannot be removed"
+// The name is used in the GitOps resources: it must be an RFC 1123 label.
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be an RFC 1123 label: at most 63 lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character"
 
 // Organization represents a Superphenix organization onboarded via GitOps.
 type Organization struct {

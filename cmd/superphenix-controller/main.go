@@ -13,8 +13,6 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/metrics"
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/opentelemetry/tracing"
 
-	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
-
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -29,8 +27,6 @@ func main() {
 	startLogging()
 	startTracing()
 	startMetrics()
-
-	spxId.SetFrameworkPrefix(config.Global.SpxPrefix)
 
 	config.InitK8SConfig()
 

@@ -5,4 +5,7 @@ metadata:
   labels:
     {{- include "sfs-iaas.labels" $ | nindent 4 }}
   annotations:
+    # The namespace holds every resource of the project, including those created through the
+    # Superphenix API: deleting this release must not delete it.
+    argocd.argoproj.io/sync-options: Delete=false
     {{- include "sfs-iaas.replicationStrategy" $ | nindent 4 }}

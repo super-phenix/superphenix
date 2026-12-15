@@ -10,10 +10,19 @@ const (
 
 	// ReasonBoundFound is used when the resource is found in the Superphenix Database.
 	ReasonBoundFound = "Found"
-	// ReasonBoundCreated is used when the resource is created in the Superphenix Database.
-	ReasonBoundCreated = "Created"
+	// ReasonBoundNotFound is used when the organization or project does not exist in Superphenix:
+	// the operator does not create it.
+	ReasonBoundNotFound = "NotFound"
 	// ReasonBoundFailed is used when the resource binding fails.
 	ReasonBoundFailed = "Failed"
+	// ReasonAPIUnavailable is used when the Superphenix API cannot be reached or is not configured.
+	ReasonAPIUnavailable = "APIUnavailable"
+	// ReasonAPIError is used when the Superphenix API answers with an unexpected error.
+	ReasonAPIError = "APIError"
+	// ReasonOrganizationNotFound is used when the Project's Organization resource does not exist.
+	ReasonOrganizationNotFound = "OrganizationNotFound"
+	// ReasonOrganizationNotBound is used when the Project's Organization is not bound.
+	ReasonOrganizationNotBound = "OrganizationNotBound"
 
 	// ConditionTypeAvailabilityZonesReady represents whether the availability zones are valid and ready.
 	ConditionTypeAvailabilityZonesReady = "AvailabilityZonesReady"
@@ -43,6 +52,11 @@ const (
 	ReasonRepositorySecretReconcileFailed = "RepositorySecretReconcileFailed"
 	// ReasonHelmValuesFailed is used when the GitOps Application Helm values cannot be built.
 	ReasonHelmValuesFailed = "HelmValuesFailed"
+	// ReasonPlatformUnavailable means the GitOps platform configuration (the availability zones and
+	// products of the GitOps resources) is not set or cannot be read.
+	ReasonPlatformUnavailable = "PlatformUnavailable"
+	// ReasonPlatformInvalid means the GitOps platform configuration is invalid.
+	ReasonPlatformInvalid = "PlatformInvalid"
 	// ReasonApplicationReconcileFailed (shared with Cluster) is used when the ArgoCD Application reconciliation fails.
 
 	// ConditionTypeDeleting represents the progress of the deletion of a Project or a Cluster. Only set while the resource is being deleted.
@@ -59,6 +73,8 @@ const (
 )
 
 // ProjectSpec defines the desired state of Project.
+// Projects are bound to projects of Superphenix, created through the Superphenix API or console:
+// the operator never creates them.
 type ProjectSpec struct {
 	// ProjectID is the Superphenix project UUID.
 	// It must be a valid UUIDv4 and is immutable once set.
@@ -67,7 +83,7 @@ type ProjectSpec struct {
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	ProjectID string `json:"projectID"`
 
-	// Name allows overriding the name of the project.
+	// Name allows overriding the name of the project in the GitOps resources.
 	// It must be a valid Kubernetes label value (RFC 1123/6399).
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
@@ -104,7 +120,11 @@ type ProjectManifestLocationSpec struct {
 	// +optional
 	RepoURL string `json:"repoURL,omitempty"`
 
-	// Path overrides the default path.
+	// Chart overrides the default chart name, for a Helm or OCI repository.
+	// +optional
+	Chart string `json:"chart,omitempty"`
+
+	// Path overrides the default path, for a Git repository.
 	// +optional
 	Path string `json:"path,omitempty"`
 
@@ -220,6 +240,8 @@ type AvailableZoneStatus struct {
 // +kubebuilder:printcolumn:name="GitOps",type=string,JSONPath=`.status.conditions[?(@.type=="GitOpsReady")].reason`
 // +kubebuilder:printcolumn:name="Available AZs",type=integer,JSONPath=`.status.availableAZsCount`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// The name is used in the GitOps resources: it must be an RFC 1123 label.
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be an RFC 1123 label: at most 63 lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character"
 
 // Project represents a Superphenix project onboarded via GitOps.
 type Project struct {

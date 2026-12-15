@@ -95,8 +95,6 @@ type Config struct {
 		BaseURL string `yaml:"baseUrl"`
 	} `yaml:"swagger"`
 
-	SpxPrefix string `yaml:"spxPrefix"`
-
 	ProductsConfig struct {
 		NatGatewayDefault struct {
 			ExternalSubnets []string `yaml:"externalSubnets"`
@@ -184,7 +182,6 @@ metrics:
   port: 9090
 swagger:
   baseURL: "localhost:8080"
-spxPrefix: "spx"
 containerDiskCatalog: {}
 productsConfig:
   natGatewayDefault:

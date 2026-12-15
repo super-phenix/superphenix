@@ -1,48 +1,18 @@
 {{/*
-Expand the name of the chart.
-*/}}
-{{- define "sfs-gitops.name" -}}
-{{- default .Chart.Name .Values.global.project.name | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
-{{/*
-Create chart name and version as used by the chart label.
-*/}}
-{{- define "sfs-gitops.chart" -}}
-{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
-{{/*
-Common labels
+Labels of every object of the chart.
 */}}
 {{- define "sfs-gitops.labels" -}}
-helm.sh/chart: {{ include "sfs-gitops.chart" . }}
-{{ include "sfs-gitops.selectorLabels" . }}
-{{- if .Chart.AppVersion }}
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
-{{- end }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
-Selector labels
+Effective ID of a resource, as the Superphenix API computes it: "spx-" and the UUIDv5 of its local
+ID in the namespace of its project ID.
+Arguments: projectID, localID.
 */}}
-{{- define "sfs-gitops.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "sfs-gitops.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-{{- end }}
-
-{{/*
-Returns the SPX effective ID of a resource
-*/}}
-{{- define "sfs-gitops.spxEID" -}}
-{{- printf "spx-%s" (include "sfs-gitops.getUUIDv5" (dict "NS" .project "NAME" .localID)) }}
-{{- end }}
-
-
-{{/*
-Helper to include "self-service-projects.labels" as requested in the snippet.
-*/}}
-{{- define "self-service-projects.labels" -}}
-{{ include "sfs-gitops.labels" . }}
+{{- define "sfs-gitops.effectiveID" -}}
+{{- printf "spx-%s" (include "sfs-gitops.getUUIDv5" (dict "NS" .projectID "NAME" .localID)) }}
 {{- end }}

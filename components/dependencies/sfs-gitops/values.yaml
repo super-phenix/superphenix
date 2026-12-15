@@ -1,57 +1,127 @@
-# -- Global configuration
-global:
-  # -- Organization information
-  organization:
-    # -- Organization ID (does not include the "spx" prefix)
-    organizationID: ""
-    # -- Name of the organization
-    name: ""
+# Values of a Superphenix GitOps project.
+#
+# The project's values repository adds its resources: every top-level key other than the three below
+# is a product, holding the resources keyed by their local ID (or, for a product deployed per
+# availability zone, the values of its chart). Every resource selects its zone with `location`.
 
-  # -- Project information
-  project:
-    # -- Project ID (does not include the "spx" prefix)
-    projectID: ""
-    # -- Name af the project
-    name: ""
+# -- Application settings of every product: syncPolicy, ignoreDifferences, revisionHistoryLimit and
+# info. The other fields of the Applications come from the platform. The Applications are not synced
+# automatically: the users of the project sync them, and prune what was removed from the values
+# repository, in Argo CD.
+application:
+  revisionHistoryLimit: 3
+  syncPolicy:
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true
+      - CreateNamespace=false
 
-    # -- Availability zones as defined in the Project status
-    availabilityZones: []
-      # - name: fr01-agc01    # minimized name (region-az)
-      #   cluster: cluster-1  # full cluster name
+# -- Platform values, set by the Superphenix operator from its GitOps platform configuration, in the
+# Application's valuesObject which takes precedence over the values repository. Everything the chart
+# reads in it is a scalar or inside a list, which a values file cannot extend: keep it that way.
+# @default -- set by the Superphenix operator
+superphenix: {}
+#  organization:
+#    id: <uuid>
+#    name: <name>
+#  project:
+#    id: <uuid>
+#    name: <name>
+#  namespace: spx-<project id>        # namespace of the Applications and of the resources
+#  appProject: spx-<project id>       # Argo CD project of the Applications
+#  availabilityZones:
+#    - name: fr01-agc01               # the `location` of its resources
+#      destination: cluster-1         # its Argo CD cluster
+#      values:                        # enforced values of every product, over those of the product
+#        storageClassMapping:
+#          default: spx-fr01-agc01-storage01.default
+#      products:                      # the products offered in the zone, keyed like `products`
+#        kubernetes:
+#          chart:
+#            repoURL: ghcr.io/super-phenix/charts
+#            chart: sfs-kaas
+#            targetRevision: 0.11.0
+#          versions:                  # versions offered, with their own chart if any
+#            v1.35.5:
+#              chart:
+#                repoURL: ghcr.io/super-phenix/charts
+#                chart: sfs-kaas
+#                targetRevision: 0.10.0
+#          values:                    # enforced values
+#            azCount: 1
+#          protectedKeys:             # top-level values the values repository cannot set
+#            - clusterDefaults
 
-    # -- GitOps configuration
-    gitops:
-      # -- Values location configuration
-      valuesLocation:
-        repoURL: ""
-        targetRevision: ""
-        # -- Credentials for the values repository
-        credentials:
-          username: ""
-          password: ""
-          insecure: false
-          forceHttpBasicAuth: false
-          enableLfs: false
-          sshPrivateKey: ""
-
-  # -- KAAS global configuration
-  kaas: {}
-
-  # -- BAAS global configuration
-  baas: {}
-
-  # -- Storage class mapping
-  storageClassMapping: {}
-
-  # -- Product-specific global configuration
-  products:
-    # -- Kubernetes product global configuration
-    kubernetes: {}
-    # -- Backups product global configuration
-    backups: {}
-
-# -- Kubernetes clusters configuration
-kubernetes: {}
-
-# -- Backups configuration
-backups: {}
+# -- Products the chart deploys, keyed by their key in the values repository. Adding a product is
+# adding an entry here and offering it in the platform configuration of the Superphenix operator,
+# which gives its chart and the values the platform enforces.
+# An entry only describes how resources map to Applications: the values
+# repository can override it, the chart, destination and Argo CD project of the Applications never
+# come from it.
+# @default -- kubernetes, backups and iaas
+products:
+  # A product, with every field:
+  #
+  # postgres:
+  #   # Prefix of the Application names: pg-<effective ID>, or pg-<zone> per zone.
+  #   prefix: pg
+  #   # `resource`: an Application per resource, the chart receiving it under its values key.
+  #   # `availabilityZone`: an Application per zone, the chart receiving the product values.
+  #   scope: resource
+  #   # Chart values the values repository sets for the product. With the `resource` scope, they
+  #   # hold the resources keyed by local ID: with a single key, the resources are directly under
+  #   # the product, otherwise grouped by key. With the `availabilityZone` scope, they are the
+  #   # values the chart receives, and deploys in each zone. Any other key is rejected.
+  #   valuesKeys:
+  #     - databases
+  #     - users
+  #   # Optional: field of a resource holding its version, among the versions the platform offers.
+  #   versionKey: version
+  #   # Optional: Application settings of the product, merged over `application`.
+  #   application:
+  #     ignoreDifferences:
+  #       - group: batch
+  #         kind: Job
+  #         jsonPointers:
+  #           - /spec
+  kubernetes:
+    prefix: kaas
+    scope: resource
+    valuesKeys:
+      - clusters
+    versionKey: kubeVersion
+    application:
+      ignoreDifferences:
+        - group: batch
+          kind: Job
+          jsonPointers: &generatedFields
+            - /metadata/labels/app.kubernetes.io~1version
+            - /metadata/labels/helm.sh~1chart
+            - /metadata/labels/superphenix.net~1gitops
+            - /spec
+        - group: infrastructure.cluster.x-k8s.io
+          kind: KubevirtMachineTemplate
+          jsonPointers: *generatedFields
+  backups:
+    prefix: baas
+    scope: resource
+    valuesKeys:
+      - backups
+  iaas:
+    prefix: iaas
+    scope: availabilityZone
+    valuesKeys:
+      - vpcs
+      - subnets
+      - eips
+      - loadbalancers
+      - networkPolicies
+      - disks
+      - diskSnapshots
+      - diskSnapshotSchedules
+      - vms
+      - vmSnapshots
+      - vmRestores
+      - buckets
+      - ssh
+      - replication

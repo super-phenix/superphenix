@@ -33,7 +33,7 @@ import (
 //	@Router			/billing/project/{projectId} [get]
 func (h *Service) GetProjectName(w http.ResponseWriter, r *http.Request) {
 	spxProjectId := chi.URLParam(r, "projectId")
-	projectId, _ := strings.CutPrefix(spxProjectId, fmt.Sprintf("%s-", spxId.FrameworkPrefix()))
+	projectId, _ := strings.CutPrefix(spxProjectId, fmt.Sprintf("%s-", spxId.FrameworkPrefix))
 
 	projectUuid, err := uuid.Parse(projectId)
 	if err != nil {
@@ -68,7 +68,7 @@ func (h *Service) GetProjectName(w http.ResponseWriter, r *http.Request) {
 //	@Router			/billing/organization/{orgaId} [get]
 func (h *Service) GetOrgaName(w http.ResponseWriter, r *http.Request) {
 	spxOrgaId := chi.URLParam(r, "orgaId")
-	orgaId, _ := strings.CutPrefix(spxOrgaId, fmt.Sprintf("%s-", spxId.FrameworkPrefix()))
+	orgaId, _ := strings.CutPrefix(spxOrgaId, fmt.Sprintf("%s-", spxId.FrameworkPrefix))
 
 	orgaUuid, err := uuid.Parse(orgaId)
 	if err != nil {

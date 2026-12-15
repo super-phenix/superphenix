@@ -1,0 +1,13 @@
+{{- with .Values.config.gitops.platformConfigMap }}
+# The platform of the GitOps resources of the Projects: their availability zones and products.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ . }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "superphenix-operator.labels" $ | nindent 4 }}
+data:
+  platform.yaml: |
+    {{- toYaml $.Values.config.gitops.platform | nindent 4 }}
+{{- end }}

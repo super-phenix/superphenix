@@ -46,6 +46,14 @@ The Superphenix Operator is the core component responsible for managing the life
 			<td><pre lang="json">
 {
   "allowInsecureClusterConnections": false,
+  "api": {
+    "adminSecret": {
+      "key": "admin-secret",
+      "name": "superphenix-api-admin"
+    },
+    "adminURL": "",
+    "resyncPeriod": "10m"
+  },
   "argocd": {
     "chart": {
       "url": "",
@@ -67,9 +75,97 @@ The Superphenix Operator is the core component responsible for managing the life
   "disableVersionValidation": false,
   "enableHTTP2": false,
   "gitops": {
-    "path": ".",
+    "chart": "",
+    "path": "",
+    "platform": {
+      "availabilityZones": [],
+      "products": {
+        "backups": {
+          "chart": {
+            "chart": "sfs-baas",
+            "repoURL": "ghcr.io/super-phenix/charts",
+            "targetRevision": "0.2.1"
+          }
+        },
+        "iaas": {
+          "chart": {
+            "chart": "sfs-iaas",
+            "repoURL": "ghcr.io/super-phenix/charts",
+            "targetRevision": "1.4.2"
+          },
+          "protectedKeys": [
+            "bgpSpeaker",
+            "mtu",
+            "mtuAutodetection",
+            "quota",
+            "global"
+          ]
+        },
+        "kubernetes": {
+          "protectedKeys": [
+            "azDomains",
+            "azCount",
+            "defaultImageUrl",
+            "clusterDefaults",
+            "dataStoreDefaults",
+            "kubevirtCsi"
+          ],
+          "spxVersions": {
+            "0.0.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.6.3"
+              },
+              "versions": [
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
+            },
+            "0.10.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.10.0"
+              },
+              "versions": [
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
+            },
+            "0.11.0": {
+              "chart": {
+                "chart": "sfs-kaas",
+                "repoURL": "ghcr.io/super-phenix/charts",
+                "targetRevision": "0.11.0"
+              },
+              "versions": [
+                {
+                  "version": "v1.37.2"
+                },
+                {
+                  "version": "v1.36.3"
+                },
+                {
+                  "version": "v1.35.5"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "platformConfigMap": "superphenix-gitops-platform",
     "repoURL": "",
-    "targetRevision": "HEAD"
+    "targetRevision": ""
   },
   "redfishInsecureSkipVerify": false,
   "syncPeriod": "5m",
@@ -104,6 +200,58 @@ false
 </pre>
 </td>
 			<td>Allow cluster connection Secrets to set `insecure: "true"`, which disables TLS verification of the remote cluster API server (`--allow-insecure-cluster-connections`). When false, such Secrets are rejected and the cluster is reported with an InvalidSecret condition: provide `caData` instead. Not recommended.</td>
+		</tr>
+		<tr>
+			<td>config.api</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "adminSecret": {
+    "key": "admin-secret",
+    "name": "superphenix-api-admin"
+  },
+  "adminURL": "",
+  "resyncPeriod": "10m"
+}
+</pre>
+</td>
+			<td>Superphenix API, against which the operator binds the Organization and Project resources to existing organizations and projects. The operator deploys the API: it starts without it, and binds the resources once the API answers.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminSecret.key</td>
+			<td>string</td>
+			<td><pre lang="json">
+"admin-secret"
+</pre>
+</td>
+			<td>Key of the admin secret in the Secret.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminSecret.name</td>
+			<td>string</td>
+			<td><pre lang="json">
+"superphenix-api-admin"
+</pre>
+</td>
+			<td>Secret, in the operator namespace, holding the API admin secret. The superphenix-api chart generates it.</td>
+		</tr>
+		<tr>
+			<td>config.api.adminURL</td>
+			<td>string</td>
+			<td><pre lang="json">
+""
+</pre>
+</td>
+			<td>Root URL of the API admin server. Defaults to http://superphenix-api.<operator namespace>.svc:7000.</td>
+		</tr>
+		<tr>
+			<td>config.api.resyncPeriod</td>
+			<td>string</td>
+			<td><pre lang="json">
+"10m"
+</pre>
+</td>
+			<td>How often bound Organizations and Projects are checked again, to report those deleted through the API.</td>
 		</tr>
 		<tr>
 			<td>config.argocd.chart</td>
@@ -147,13 +295,29 @@ false
 			<td>Arbitrary Helm values merged under the "argocd" ConfigMap key.</td>
 		</tr>
 		<tr>
+			<td>config.database</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "autoConnect": false,
+  "host": "",
+  "name": "",
+  "password": "",
+  "port": "",
+  "user": ""
+}
+</pre>
+</td>
+			<td>Superphenix Database, used by the toolbox only (see `toolbox.injectDatabaseCredentials`).</td>
+		</tr>
+		<tr>
 			<td>config.database.autoConnect</td>
 			<td>bool</td>
 			<td><pre lang="json">
 false
 </pre>
 </td>
-			<td>Automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret.</td>
+			<td>Use the default deployed PostgreSQL, through the 'postgres' secret.</td>
 		</tr>
 		<tr>
 			<td>config.database.host</td>
@@ -219,13 +383,150 @@ false
 			<td>Enable HTTP/2 for the metrics and webhook servers.</td>
 		</tr>
 		<tr>
+			<td>config.gitops</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "chart": "",
+  "path": "",
+  "platform": {
+    "availabilityZones": [],
+    "products": {
+      "backups": {
+        "chart": {
+          "chart": "sfs-baas",
+          "repoURL": "ghcr.io/super-phenix/charts",
+          "targetRevision": "0.2.1"
+        }
+      },
+      "iaas": {
+        "chart": {
+          "chart": "sfs-iaas",
+          "repoURL": "ghcr.io/super-phenix/charts",
+          "targetRevision": "1.4.2"
+        },
+        "protectedKeys": [
+          "bgpSpeaker",
+          "mtu",
+          "mtuAutodetection",
+          "quota",
+          "global"
+        ]
+      },
+      "kubernetes": {
+        "protectedKeys": [
+          "azDomains",
+          "azCount",
+          "defaultImageUrl",
+          "clusterDefaults",
+          "dataStoreDefaults",
+          "kubevirtCsi"
+        ],
+        "spxVersions": {
+          "0.0.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.6.3"
+            },
+            "versions": [
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
+          },
+          "0.10.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.10.0"
+            },
+            "versions": [
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
+          },
+          "0.11.0": {
+            "chart": {
+              "chart": "sfs-kaas",
+              "repoURL": "ghcr.io/super-phenix/charts",
+              "targetRevision": "0.11.0"
+            },
+            "versions": [
+              {
+                "version": "v1.37.2"
+              },
+              {
+                "version": "v1.36.3"
+              },
+              {
+                "version": "v1.35.5"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "platformConfigMap": "superphenix-gitops-platform",
+  "repoURL": "",
+  "targetRevision": ""
+}
+</pre>
+</td>
+			<td>Default chart of the GitOps Application of the Projects, which deploys the resources of their values repository. A Project can override it with spec.gitops.manifestLocation. Left empty, it is the sfs-gitops chart of ghcr.io/super-phenix/charts; another repository without `chart` nor `path` is a Git repository holding the chart at its root.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.chart</td>
+			<td>string</td>
+			<td><pre lang="json">
+""
+</pre>
+</td>
+			<td>Chart name, in a Helm or OCI repository. Defaults to sfs-gitops in the default repository.</td>
+		</tr>
+		<tr>
 			<td>config.gitops.path</td>
 			<td>string</td>
 			<td><pre lang="json">
-"."
+""
 </pre>
 </td>
-			<td>Default path for project GitOps applications.</td>
+			<td>Path of the chart, in a Git repository. Defaults to the root of the repository.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platform.availabilityZones</td>
+			<td>list</td>
+			<td><pre lang="">
+none
+</pre>
+</td>
+			<td>Availability zones the GitOps resources can deploy to, one per Cluster. `fullName` is the name of the Cluster, `shortName` the `location` of the resources in the values repository and the name of the zone in the Application names. A `private` zone is only available to the organizations of `organizationWhitelist`. Every other field is a value of every product deployed in the zone, enforced over the values of the product.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platform.products</td>
+			<td>object</td>
+			<td><pre lang="">
+kubernetes, backups and iaas
+</pre>
+</td>
+			<td>Products offered in every zone, keyed like the products of the sfs-gitops chart: - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`). - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed. - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,   replacing `chart` and `versions`. The product is not offered where no key applies. - `values`: values enforced on every resource of the product, e.g. the `azDomains` of sfs-kaas   keyed by zone short name, or a default `deviceMapping`. - `protectedKeys`: top-level values of the chart the values repository cannot set.</td>
+		</tr>
+		<tr>
+			<td>config.gitops.platformConfigMap</td>
+			<td>string</td>
+			<td><pre lang="json">
+"superphenix-gitops-platform"
+</pre>
+</td>
+			<td>What the platform provides to the GitOps resources of the Projects, rendered into the ConfigMap `platformConfigMap` read by the operator. It is independent of the configuration of the console (superphenix-api), so GitOps and the console can differ.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.repoURL</td>
@@ -234,16 +535,16 @@ false
 ""
 </pre>
 </td>
-			<td>Default repository URL for project GitOps applications.</td>
+			<td>Repository of the chart. Defaults to ghcr.io/super-phenix/charts.</td>
 		</tr>
 		<tr>
 			<td>config.gitops.targetRevision</td>
 			<td>string</td>
 			<td><pre lang="json">
-"HEAD"
+""
 </pre>
 </td>
-			<td>Default target revision for project GitOps applications.</td>
+			<td>Version of the chart, or Git revision. Defaults to the sfs-gitops version of the operator, or HEAD.</td>
 		</tr>
 		<tr>
 			<td>config.redfishInsecureSkipVerify</td>
@@ -590,6 +891,11 @@ false
     "annotations": {},
     "enabled": false,
     "rules": {
+      "apiUnreachable": {
+        "enabled": true,
+        "for": "10m",
+        "severity": "critical"
+      },
       "argocdSyncLag": {
         "enabled": true,
         "for": "15m",
@@ -602,11 +908,6 @@ false
         "severity": "warning"
       },
       "clusterUnreachable": {
-        "enabled": true,
-        "for": "10m",
-        "severity": "critical"
-      },
-      "databaseDisconnected": {
         "enabled": true,
         "for": "10m",
         "severity": "critical"
@@ -660,6 +961,11 @@ false
   "annotations": {},
   "enabled": false,
   "rules": {
+    "apiUnreachable": {
+      "enabled": true,
+      "for": "10m",
+      "severity": "critical"
+    },
     "argocdSyncLag": {
       "enabled": true,
       "for": "15m",
@@ -672,11 +978,6 @@ false
       "severity": "warning"
     },
     "clusterUnreachable": {
-      "enabled": true,
-      "for": "10m",
-      "severity": "critical"
-    },
-    "databaseDisconnected": {
       "enabled": true,
       "for": "10m",
       "severity": "critical"
@@ -734,6 +1035,11 @@ false
 			<td>object</td>
 			<td><pre lang="json">
 {
+  "apiUnreachable": {
+    "enabled": true,
+    "for": "10m",
+    "severity": "critical"
+  },
   "argocdSyncLag": {
     "enabled": true,
     "for": "15m",
@@ -750,11 +1056,6 @@ false
     "for": "10m",
     "severity": "critical"
   },
-  "databaseDisconnected": {
-    "enabled": true,
-    "for": "10m",
-    "severity": "critical"
-  },
   "reconcileErrors": {
     "enabled": true,
     "for": "30m",
@@ -764,6 +1065,19 @@ false
 </pre>
 </td>
 			<td>Built-in alerts. Each can be disabled or tuned individually.</td>
+		</tr>
+		<tr>
+			<td>metrics.prometheusRule.rules.apiUnreachable</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "enabled": true,
+  "for": "10m",
+  "severity": "critical"
+}
+</pre>
+</td>
+			<td>The operator cannot use the admin server of the Superphenix API (unreachable or wrong admin secret), so Organizations and Projects are not bound.</td>
 		</tr>
 		<tr>
 			<td>metrics.prometheusRule.rules.argocdSyncLag</td>
@@ -804,19 +1118,6 @@ false
 </pre>
 </td>
 			<td>The operator cannot reach the API server of a cluster.</td>
-		</tr>
-		<tr>
-			<td>metrics.prometheusRule.rules.databaseDisconnected</td>
-			<td>object</td>
-			<td><pre lang="json">
-{
-  "enabled": true,
-  "for": "10m",
-  "severity": "critical"
-}
-</pre>
-</td>
-			<td>The operator is disconnected from its database (only exported when a database is configured).</td>
 		</tr>
 		<tr>
 			<td>metrics.prometheusRule.rules.reconcileErrors</td>

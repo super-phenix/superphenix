@@ -1,4 +1,4 @@
 apiVersion: v2
 name: sfs-gitops
-description: A Helm chart for Superphenix GitOps projects
-version: 0.1.1
+description: Deploys the resources a Superphenix project declares in its values repository, one Argo CD Application per resource
+version: 0.2.0

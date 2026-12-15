@@ -1,6 +1,6 @@
 # SFS-IAAS
 
-![Version: 1.4.1](https://img.shields.io/badge/Version-1.4.1-informational?style=flat-square)  ![Version: 1.4.1](https://img.shields.io/badge/Version-1.4.1-informational?style=flat-square)
+![Version: 1.4.2](https://img.shields.io/badge/Version-1.4.2-informational?style=flat-square)  ![Version: 1.4.2](https://img.shields.io/badge/Version-1.4.2-informational?style=flat-square)
 
 This Helm Chart is used by the self-service ArgoCDs of Superphenix to generate IaaS resources
 

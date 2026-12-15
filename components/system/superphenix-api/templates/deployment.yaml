@@ -35,13 +35,24 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- if or .Values.jwtSecret.generate .Values.jwtSecret.secretName }}
+          {{- $jwt := or .Values.jwtSecret.generate .Values.jwtSecret.secretName }}
+          {{- $admin := or .Values.adminSecret.generate .Values.adminSecret.secretName }}
+          {{- if or $jwt $admin }}
           env:
+            {{- if $jwt }}
             - name: SUPERPHENIX-API_AUTHENTICATION_JWTSECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.jwtSecret.secretName | default (printf "%s-jwt" (include "superphenix-api.fullname" .)) }}
                   key: jwt-secret
+            {{- end }}
+            {{- if $admin }}
+            - name: SUPERPHENIX-API_ADMINHTTP_AUTHSECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "superphenix-api.adminSecretName" . }}
+                  key: admin-secret
+            {{- end }}
           {{- end }}
           ports:
             - name: http

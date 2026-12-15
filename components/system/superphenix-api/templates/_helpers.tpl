@@ -68,3 +68,18 @@ Defaults to the release namespace.
 {{- define "superphenix-api.operatorNamespace" -}}
 {{- dig "operator" "namespace" "" .Values.config | default .Release.Namespace }}
 {{- end }}
+
+{{/*
+Name of the Secret holding the admin secret, under the admin-secret key.
+*/}}
+{{- define "superphenix-api.adminSecretName" -}}
+{{- .Values.adminSecret.secretName | default (printf "%s-admin" (include "superphenix-api.fullname" .)) }}
+{{- end }}
+
+{{/*
+Admin secret set in the configuration (config.adminHttp.authSecret), if any. The chart then stores it
+in the admin Secret instead of generating one, so that the clients already using it keep working.
+*/}}
+{{- define "superphenix-api.configuredAdminSecret" -}}
+{{- dig "adminHttp" "authSecret" "" (.Values.config | default dict) }}
+{{- end }}

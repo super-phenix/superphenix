@@ -44,7 +44,7 @@ securityContext:
 admissionPolicy:
   # -- Deny writes by the controller service account outside the project
   # namespaces (`spx-*`), namespaces not named `spx-*`, and pod changes other than
-  # metadata (requires Kubernetes 1.30+). The `spx` prefix follows `config.spxPrefix`.
+  # metadata (requires Kubernetes 1.30+).
   enabled: true
   # -- Namespaces, besides `spx-*`, where the controller may write
   # (velero-system: BaaS DeleteBackupRequests).

@@ -67,6 +67,10 @@ func TestValidate(t *testing.T) {
 		{name: "no kaas versions", mutate: withVersions(nil), wantErr: "kubernetes.versions must not be empty"},
 		{name: "kaas version key not semver", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"latest": validProfile}), wantErr: `versions["latest"]: key must be a semantic version`},
 		{name: "kaas version keys normalised to the same version", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"0.8.0": validProfile, "v0.8.0": validProfile}), wantErr: "same version as"},
+		{name: "kaas version with an incomplete repo", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"0.8.0": {
+			Repo:         validProfile.Repo,
+			KubeVersions: []KubeVersionConfig{{Version: "v1.35.5", Repo: &RepoArgoAppConfig{RepoURL: "ghcr.io/x"}}},
+		}}), wantErr: `kubeVersions v1.35.5: .repo must set repoURL and targetRevision`},
 		{name: "kaas profile without repo", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"0.8.0": {KubeVersions: validProfile.KubeVersions}}), wantErr: `versions["0.8.0"].repo must set repoURL and targetRevision`},
 		{name: "kaas profile without kube versions", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"0.8.0": {Repo: validProfile.Repo}}), wantErr: `versions["0.8.0"].kubeVersions must not be empty`},
 		{name: "several kaas profiles", mutate: withVersions(VersionedProfiles[KaasVersionProfile]{"0.0.0": validProfile, "0.7.0": validProfile, "0.8.0": validProfile}), wantErr: ""},

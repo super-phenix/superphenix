@@ -6,6 +6,7 @@ use (
 	./internal/superphenix-controller
 	./pkg/chi-helper
 	./pkg/permify-wrapper
+	./pkg/superphenix-admin-client
 	./pkg/superphenix-id
 	./pkg/utils
 )

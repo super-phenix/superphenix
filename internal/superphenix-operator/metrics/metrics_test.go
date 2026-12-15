@@ -74,20 +74,20 @@ func TestClusterGaugesLifecycle(t *testing.T) {
 	}
 }
 
-func TestDatabaseConnectedGauge(t *testing.T) {
+func TestAPIReachableGauge(t *testing.T) {
 	// Register into a test-local registry so repeated runs (-count=N) do not hit AlreadyRegistered.
 	orig := crmetrics.Registry
 	crmetrics.Registry = prometheus.NewRegistry()
 	t.Cleanup(func() { crmetrics.Registry = orig })
 
 	connected := false
-	if err := RegisterDatabaseConnected(func() bool { return connected }); err != nil {
+	if err := RegisterAPIReachable(func() bool { return connected }); err != nil {
 		t.Fatal(err)
 	}
-	const name = "superphenix_operator_database_connected"
+	const name = "superphenix_operator_api_reachable"
 	expect := func(v string) {
 		t.Helper()
-		want := "# HELP " + name + " Whether the Superphenix database answered the operator's last health check (1) or not (0).\n" +
+		want := "# HELP " + name + " Whether the Superphenix API admin server answered the operator's last health check with its admin secret (1) or not (0).\n" +
 			"# TYPE " + name + " gauge\n" + name + " " + v + "\n"
 		if err := testutil.GatherAndCompare(crmetrics.Registry, strings.NewReader(want), name); err != nil {
 			t.Fatal(err)

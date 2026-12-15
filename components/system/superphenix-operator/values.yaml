@@ -125,8 +125,9 @@ metrics:
         enabled: true
         for: 10m
         severity: critical
-      # -- The operator is disconnected from its database (only exported when a database is configured).
-      databaseDisconnected:
+      # -- The operator cannot use the admin server of the Superphenix API (unreachable or wrong admin secret),
+      # so Organizations and Projects are not bound.
+      apiUnreachable:
         enabled: true
         for: 10m
         severity: critical
@@ -290,16 +291,126 @@ config:
     # -- Version of the system chart. If none provided, inherits from the operator chart.
     version: ""
 
+  # -- Default chart of the GitOps Application of the Projects, which deploys the resources of their
+  # values repository. A Project can override it with spec.gitops.manifestLocation. Left empty, it is
+  # the sfs-gitops chart of ghcr.io/super-phenix/charts; another repository without `chart` nor `path`
+  # is a Git repository holding the chart at its root.
   gitops:
-    # -- Default repository URL for project GitOps applications.
+    # -- Repository of the chart. Defaults to ghcr.io/super-phenix/charts.
     repoURL: ""
-    # -- Default path for project GitOps applications.
-    path: "."
-    # -- Default target revision for project GitOps applications.
-    targetRevision: "HEAD"
+    # -- Chart name, in a Helm or OCI repository. Defaults to sfs-gitops in the default repository.
+    chart: ""
+    # -- Path of the chart, in a Git repository. Defaults to the root of the repository.
+    path: ""
+    # -- Version of the chart, or Git revision. Defaults to the sfs-gitops version of the operator, or HEAD.
+    targetRevision: ""
 
+    # -- What the platform provides to the GitOps resources of the Projects, rendered into the ConfigMap
+    # `platformConfigMap` read by the operator. It is independent of the configuration of the console
+    # (superphenix-api), so GitOps and the console can differ.
+    platformConfigMap: superphenix-gitops-platform
+    platform:
+      # -- Availability zones the GitOps resources can deploy to, one per Cluster. `fullName` is the
+      # name of the Cluster, `shortName` the `location` of the resources in the values repository and
+      # the name of the zone in the Application names. A `private` zone is only available to the
+      # organizations of `organizationWhitelist`. Every other field is a value of every product
+      # deployed in the zone, enforced over the values of the product.
+      # @default -- none
+      availabilityZones: []
+      #  - fullName: spx-fr01-krclyo01-virt01
+      #    shortName: fr01-krclyo01
+      #    private: true
+      #    organizationWhitelist:
+      #      - bb36a4ed-d236-4a4c-b3e4-36a627fcc2e1
+      #    storageClassMapping:
+      #      default: spx-fr01-krclyo01-storage01.default
+      #    deviceMapping:
+      #      gpu-a100: nvidia.com/A100
+      #    bgpSpeaker:
+      #      enabled: true
+      #      asn: 64895
+      #      remoteAsn: 64894
+      #      neighbors:
+      #        - 100.81.7.1
+
+      # -- Products offered in every zone, keyed like the products of the sfs-gitops chart:
+      # - `chart`: the chart deploying the product (`repoURL`, `chart` or `path`, `targetRevision`).
+      # - `versions`: the versions of the resources users can deploy, each with its own `chart` if needed.
+      # - `spxVersions`: chart and versions by minimum Superphenix version of the cluster of the zone,
+      #   replacing `chart` and `versions`. The product is not offered where no key applies.
+      # - `values`: values enforced on every resource of the product, e.g. the `azDomains` of sfs-kaas
+      #   keyed by zone short name, or a default `deviceMapping`.
+      # - `protectedKeys`: top-level values of the chart the values repository cannot set.
+      # @default -- kubernetes, backups and iaas
+      products:
+        kubernetes:
+          spxVersions:
+            "0.11.0":
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.11.0"
+              versions:
+                - version: v1.37.2
+                - version: v1.36.3
+                - version: v1.35.5
+            "0.10.0":
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.10.0"
+              versions:
+                - version: v1.36.3
+                - version: v1.35.5
+            "0.0.0":
+              chart:
+                repoURL: ghcr.io/super-phenix/charts
+                chart: sfs-kaas
+                targetRevision: "0.6.3"
+              versions:
+                - version: v1.36.3
+                - version: v1.35.5
+          protectedKeys:
+            - azDomains
+            - azCount
+            - defaultImageUrl
+            - clusterDefaults
+            - dataStoreDefaults
+            - kubevirtCsi
+        backups:
+          chart:
+            repoURL: ghcr.io/super-phenix/charts
+            chart: sfs-baas
+            targetRevision: "0.2.1"
+        iaas:
+          chart:
+            repoURL: ghcr.io/super-phenix/charts
+            chart: sfs-iaas
+            targetRevision: "1.4.2"
+          protectedKeys:
+            - bgpSpeaker
+            - mtu
+            - mtuAutodetection
+            - quota
+            - global
+
+  # -- Superphenix API, against which the operator binds the Organization and Project resources to existing
+  # organizations and projects. The operator deploys
+  # the API: it starts without it, and binds the resources once the API answers.
+  api:
+    # -- Root URL of the API admin server. Defaults to http://superphenix-api.<operator namespace>.svc:7000.
+    adminURL: ""
+    adminSecret:
+      # -- Secret, in the operator namespace, holding the API admin secret. The superphenix-api chart generates it.
+      name: superphenix-api-admin
+      # -- Key of the admin secret in the Secret.
+      key: admin-secret
+    # -- How often bound Organizations and Projects are checked again, to report those deleted through the API.
+    resyncPeriod: 10m
+
+  # -- Superphenix Database, used by the toolbox only (see `toolbox.injectDatabaseCredentials`).
   database:
-    # -- Automatically connect to the default deployed PostgreSQL by probing the 'postgres' secret.
+    # -- Use the default deployed PostgreSQL, through the 'postgres' secret.
     autoConnect: false
     # -- The host of the Superphenix Database.
     host: ""

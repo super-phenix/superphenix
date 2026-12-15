@@ -45,9 +45,6 @@ func reqWithParams(method, target string, params map[string]string) *http.Reques
 }
 
 func TestGetVMClusterPreferenceAdvancedOptionsHandler(t *testing.T) {
-	origPrefix := config.Global.SpxPrefix
-	config.Global.SpxPrefix = "spx"
-	t.Cleanup(func() { config.Global.SpxPrefix = origPrefix })
 
 	const projectId, pref = "proj", "windows.2k25.virtio"
 	namespace := "spx-" + projectId

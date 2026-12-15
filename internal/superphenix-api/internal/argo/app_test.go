@@ -59,7 +59,6 @@ func TestCreateAppSideEffects(t *testing.T) {
 	if _, err := c.Apps().Applications(namespace).Get(context.Background(), "kaas-1", metav1.GetOptions{}); err != nil {
 		t.Errorf("Application was not created: %v", err)
 	}
-	// The AppProject name uses a literal "spx-" prefix, independent of spxPrefix.
 	if _, err := c.Apps().AppProjects("superphenix-system").Get(context.Background(), "spx-"+testProjectId, metav1.GetOptions{}); err != nil {
 		t.Errorf("AppProject was not created: %v", err)
 	}

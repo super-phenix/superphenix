@@ -1,0 +1,28 @@
+# Values of a project's values repository, used by sfs_gitops_test.go. The kubernetes and backups
+# entries follow the sfs-kaas and sfs-baas syntax, iaas the sfs-iaas one.
+kubernetes:
+  k1:
+    name: first
+    location: az1
+    kubeVersion: v1.35.5
+    kaasEssentials: {version: 0.1.0}
+    controlPlane:
+      dataStore: {dedicated: true, storageClassName: default, storage: 8Gi}
+      network: {defaultPolicies: default}
+    workers:
+      network: {defaultPolicies: strict}
+      instances:
+        pool1:
+          deployment: {replicas: 2}
+          template:
+            interfaces: [{subnet: default}]
+            bootDisk: {storageClassName: default, storage: 40Gi, imageTag: v1.10.0}
+backups:
+  nightly: {name: nightly, location: az1, type: Full, scheduled: true, schedule: "0 2 * * *", retention: {expiryTime: 720h}}
+iaas:
+  vpcs:
+    main: {name: main, location: az1}
+  subnets:
+    default: {name: default, location: az1, vpc: main, cidrBlock: 10.32.0.0/24, natGateway: {enabled: false}}
+  disks:
+    d1: {name: d1, location: az1, storage: 10G, class: standard}

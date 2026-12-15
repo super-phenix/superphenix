@@ -1,8 +1,10 @@
 package organization
 
 import (
-	"errors"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,18 +18,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	operatorv1alpha1 "github.com/super-phenix/superphenix/api/operator/v1alpha1"
-	"github.com/super-phenix/superphenix/internal/superphenix-operator/db/dbtest"
+	"github.com/super-phenix/superphenix/internal/superphenix-operator/apiclient/apiclienttest"
+	adminclient "github.com/super-phenix/superphenix/pkg/superphenix-admin-client"
 )
 
 const (
 	testOrganizationID = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f"
 	testProjectID      = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+	testOwnerID        = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+	resync             = 10 * time.Minute
 )
 
 var _ = Describe("Organization Controller", func() {
 	var (
 		namespace string
-		store     *dbtest.Fake
+		api       *apiclienttest.Fake
 		r         *Reconciler
 	)
 
@@ -78,13 +83,13 @@ var _ = Describe("Organization Controller", func() {
 
 	BeforeEach(func() {
 		namespace = newNamespace()
-		store = dbtest.NewConnected()
-		store.AddOrganization(testOrganizationID)
+		api = &apiclienttest.Fake{}
+		api.AddOrganization(adminclient.Organization{ID: testOrganizationID, Name: "existing", OwnerID: testOwnerID})
 		r = &Reconciler{
 			Client:            k8sClient,
 			Scheme:            k8sClient.Scheme(),
 			OperatorNamespace: namespace,
-			DB:                store,
+			API:               api,
 		}
 	})
 
@@ -104,61 +109,97 @@ var _ = Describe("Organization Controller", func() {
 		})
 	})
 
-	Context("when binding to the database", func() {
-		It("should set Bound=True when the Organization exists in the database", func() {
+	expectBound := func(org *operatorv1alpha1.Organization, status metav1.ConditionStatus, reason string) *metav1.Condition {
+		cond := boundCondition(org)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(status))
+		Expect(cond.Reason).To(Equal(reason))
+		return cond
+	}
+
+	expectRequeue := func(org *operatorv1alpha1.Organization, after time.Duration) {
+		res, err := reconcileOrg(org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(after))
+	}
+
+	Context("when binding to the Superphenix API", func() {
+		It("should bind to an existing organization", func() {
 			org := createOrganization("bound", "")
 
-			res, err := reconcileOrg(org)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(res).To(Equal(ctrl.Result{}))
-
-			cond := boundCondition(org)
-			Expect(cond).NotTo(BeNil())
-			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-			Expect(cond.Reason).To(Equal(operatorv1alpha1.ReasonBoundFound))
+			expectRequeue(org, resync)
+			cond := expectBound(org, metav1.ConditionTrue, operatorv1alpha1.ReasonBoundFound)
+			Expect(cond.Message).To(Equal("Organization is bound to Superphenix"))
 		})
 
-		It("should set Bound=False when the Organization is not in the database", func() {
-			r.DB = dbtest.NewConnected()
-			org := createOrganization("unbound", "")
+		It("should not create a missing organization", func() {
+			api.DeleteOrganization(testOrganizationID)
+			org := createOrganization("missing", "")
 
-			res, err := reconcileOrg(org)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(res).To(Equal(ctrl.Result{}))
-
-			cond := boundCondition(org)
-			Expect(cond).NotTo(BeNil())
-			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-			Expect(cond.Reason).To(Equal(operatorv1alpha1.ReasonBoundFailed))
-			Expect(cond.Message).To(Equal("Organization not found in Superphenix Database"))
+			expectRequeue(org, 30*time.Second)
+			cond := expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound)
+			Expect(cond.Message).To(Equal("Organization " + testOrganizationID + " does not exist in Superphenix"))
 		})
 
-		DescribeTable("should requeue while the database is not connected",
-			func(disconnect func()) {
-				disconnect()
-				org := createOrganization("disconnected", "")
+		It("should report an organization deleted through the API", func() {
+			org := createOrganization("deleted", "")
+			expectRequeue(org, resync)
 
-				res, err := reconcileOrg(org)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(res.RequeueAfter).To(Equal(30 * time.Second))
+			api.DeleteOrganization(testOrganizationID)
+			expectRequeue(org, 30*time.Second)
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonBoundNotFound)
+		})
 
-				cond := boundCondition(org)
-				Expect(cond).NotTo(BeNil())
-				Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				Expect(cond.Message).To(ContainSubstring("connection not initialized"))
-			},
-			Entry("store not connected", func() { store.SetConnected(false) }),
-			Entry("nil store", func() { r.DB = nil }),
-		)
+		It("should report an API that is not configured", func() {
+			api.SetConfigured(false)
+			org := createOrganization("unconfigured", "")
 
-		It("should return the database error and leave the status untouched", func() {
-			storeErr := errors.New("db down")
-			store.SetError(storeErr)
-			org := createOrganization("db-error", "")
+			expectRequeue(org, 30*time.Second)
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIUnavailable)
+		})
 
-			_, err := reconcileOrg(org)
-			Expect(err).To(MatchError(storeErr))
-			Expect(boundCondition(org)).To(BeNil())
+		It("should report an organization when the API is nil", func() {
+			r.API = nil
+			org := createOrganization("nil-api", "")
+
+			expectRequeue(org, 30*time.Second)
+			expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIUnavailable)
+		})
+
+		It("should report API errors", func() {
+			api.SetError(&adminclient.Error{StatusCode: 500, Body: "boom"})
+			org := createOrganization("api-error", "")
+
+			expectRequeue(org, 30*time.Second)
+			cond := expectBound(org, metav1.ConditionFalse, operatorv1alpha1.ReasonAPIError)
+			Expect(cond.Message).To(ContainSubstring("boom"))
+		})
+	})
+
+	Context("when validating Organizations", func() {
+		It("should require an organizationID", func() {
+			org := &operatorv1alpha1.Organization{
+				ObjectMeta: metav1.ObjectMeta{Name: "no-id", Namespace: namespace},
+				Spec:       operatorv1alpha1.OrganizationSpec{Name: "Acme"},
+			}
+			Expect(k8sClient.Create(ctx, org)).NotTo(Succeed())
+		})
+
+		It("should reject changing the organizationID", func() {
+			org := createOrganization("change-id", "Acme")
+			stored := fetch(org)
+			stored.Spec.OrganizationID = uuid.NewString()
+			Expect(k8sClient.Update(ctx, stored)).To(MatchError(ContainSubstring("organizationID is immutable")))
+		})
+
+		It("should reject names that are not RFC 1123 labels", func() {
+			org := &operatorv1alpha1.Organization{
+				ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("a", 64), Namespace: namespace},
+				Spec:       operatorv1alpha1.OrganizationSpec{OrganizationID: testOrganizationID},
+			}
+			Expect(k8sClient.Create(ctx, org)).To(MatchError(ContainSubstring("RFC 1123 label")))
+			org.Name = "with.dot"
+			Expect(k8sClient.Create(ctx, org)).To(MatchError(ContainSubstring("RFC 1123 label")))
 		})
 	})
 

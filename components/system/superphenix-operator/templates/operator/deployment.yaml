@@ -63,30 +63,24 @@ spec:
             {{- if .Values.config.gitops.repoURL }}
             - {{ printf "--gitops-repo-url=%v" (.Values.config.gitops.repoURL) | quote }}
             {{- end }}
+            {{- if .Values.config.gitops.chart }}
+            - {{ printf "--gitops-chart=%v" (.Values.config.gitops.chart) | quote }}
+            {{- end }}
             {{- if .Values.config.gitops.path }}
             - {{ printf "--gitops-path=%v" (.Values.config.gitops.path) | quote }}
             {{- end }}
             {{- if .Values.config.gitops.targetRevision }}
             - {{ printf "--gitops-target-revision=%v" (.Values.config.gitops.targetRevision) | quote }}
             {{- end }}
-            {{- if .Values.config.database.autoConnect }}
-            - --auto-database-connect
+            {{- with .Values.config.gitops.platformConfigMap }}
+            - {{ printf "--gitops-platform-configmap=%v" . | quote }}
             {{- end }}
-            {{- if .Values.config.database.host }}
-            - {{ printf "--database-host=%v" (.Values.config.database.host) | quote }}
+            {{- with .Values.config.api.adminURL }}
+            - {{ printf "--api-admin-url=%v" . | quote }}
             {{- end }}
-            {{- if .Values.config.database.port }}
-            - {{ printf "--database-port=%v" (.Values.config.database.port) | quote }}
-            {{- end }}
-            {{- if .Values.config.database.user }}
-            - {{ printf "--database-user=%v" (.Values.config.database.user) | quote }}
-            {{- end }}
-            {{- if .Values.config.database.password }}
-            - {{ printf "--database-password=%v" (.Values.config.database.password) | quote }}
-            {{- end }}
-            {{- if .Values.config.database.name }}
-            - {{ printf "--database-name=%v" (.Values.config.database.name) | quote }}
-            {{- end }}
+            - {{ printf "--api-admin-secret-name=%v" .Values.config.api.adminSecret.name | quote }}
+            - {{ printf "--api-admin-secret-key=%v" .Values.config.api.adminSecret.key | quote }}
+            - {{ printf "--organization-resync-period=%v" .Values.config.api.resyncPeriod | quote }}
             {{- if .Values.config.system.repoURL }}
             - {{ printf "--system-chart-url=%v" (.Values.config.system.repoURL) | quote }}
             {{- end }}

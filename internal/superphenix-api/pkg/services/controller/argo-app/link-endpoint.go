@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	ctrlutils "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/utils"
+	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
 
@@ -57,7 +58,7 @@ func (h *Service) GetArgoCdLink(w http.ResponseWriter, r *http.Request) {
 		appName = fmt.Sprintf("iaas-%s", azDb.Destination)
 	}
 
-	link := fmt.Sprintf("%s/applications/%s-%s/%s", argoCdUrl, h.cfg.SpxPrefix, projectDb.ID, appName)
+	link := fmt.Sprintf("%s/applications/%s/%s", argoCdUrl, spxId.ToSPXID(projectDb.ID.String()), appName)
 
 	response := ArgoCdLinkResponse{Link: link}
 	w.Header().Set("Content-Type", "application/json")

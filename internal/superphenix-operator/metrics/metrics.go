@@ -96,17 +96,15 @@ func Result(res ctrl.Result, err error, resync time.Duration) string {
 	}
 }
 
-// RegisterDatabaseConnected exports superphenix_operator_database_connected from connected,
-// evaluated at scrape time, so connected must be cheap (e.g. a cached health check). Call it only
-// when a database is configured, so that an operator running without one does not report a
-// permanently disconnected database.
-func RegisterDatabaseConnected(connected func() bool) error {
+// RegisterAPIReachable exports superphenix_operator_api_reachable from reachable, evaluated at
+// scrape time, so reachable must be cheap (e.g. a cached health check).
+func RegisterAPIReachable(reachable func() bool) error {
 	return crmetrics.Registry.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Namespace: namespace,
-		Name:      "database_connected",
-		Help:      "Whether the Superphenix database answered the operator's last health check (1) or not (0).",
+		Name:      "api_reachable",
+		Help:      "Whether the Superphenix API admin server answered the operator's last health check with its admin secret (1) or not (0).",
 	}, func() float64 {
-		if connected() {
+		if reachable() {
 			return 1
 		}
 		return 0

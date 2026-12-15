@@ -829,6 +829,7 @@ func getKaaSConfig(ctx context.Context, az config.AZConfig, orgId, projectId str
 			Str("status", resp.Status).Int("statusCode", resp.StatusCode).
 			Str("azCode", az.Code).
 			Msg("Failed to get KaaS config")
+		return argokaas.KaaSConfig{}, fmt.Errorf("controller of AZ %s answered %s", az.Code, resp.Status)
 	}
 
 	// read response body

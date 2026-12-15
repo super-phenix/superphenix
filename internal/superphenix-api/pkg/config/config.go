@@ -251,7 +251,6 @@ type Config struct {
 	// controller replaces the <generated_password> placeholder.
 	DefaultCloudInit string `yaml:"defaultCloudInit"`
 
-	SpxPrefix string `yaml:"spxPrefix"`
 	ArgoCdUrl string `yaml:"argoCdUrl"`
 
 	ProductsConfig struct {
@@ -402,7 +401,6 @@ azs: {}
 operator:
   kubeconfig: ""
   namespace: ""
-spxPrefix: "spx"
 argoCdUrl: "https://<argocd-host>"
 productsConfig:
   argoApp:

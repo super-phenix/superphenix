@@ -109,7 +109,7 @@ func ToSPXID(id string) string {
 		return ""
 	}
 
-	return fmt.Sprintf("%s-%s", FrameworkPrefix(), id)
+	return fmt.Sprintf("%s-%s", FrameworkPrefix, id)
 }
 
 // computeEffectiveID creates the effective ID of the resource using its local ID/project ID

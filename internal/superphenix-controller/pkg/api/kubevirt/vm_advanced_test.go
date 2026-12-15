@@ -75,9 +75,6 @@ func projectVM(namespace, name string, d v1.DomainSpec) *v1.VirtualMachine {
 }
 
 func TestGetInstanceAdvancedOptionsHandler(t *testing.T) {
-	origPrefix := config.Global.SpxPrefix
-	config.Global.SpxPrefix = "spx"
-	t.Cleanup(func() { config.Global.SpxPrefix = origPrefix })
 
 	const projectId, eid = "proj", "vm-1"
 	namespace := "spx-" + projectId
