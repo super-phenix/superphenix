@@ -34,7 +34,9 @@ const (
 
 	SpxResourceNotFound      = "Failed to get resource."
 	SpxAZNotFound            = "Failed to get az."
-	SpxOrgNotFound           = "Failed to get organization."
+	SpxOrgNotFound           = "Organization not found."
+	SpxOrgFailed             = "Failed to get organization."
 	SpxProjectNotFound       = "Failed to get project."
+	SpxOwnerNotFound         = "Failed to get owner."
 	SpxProjectAndOrgMismatch = "Project doesn't belong to the organization provided."
 )

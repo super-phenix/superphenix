@@ -247,6 +247,152 @@ func TestGetOrgaName(t *testing.T) {
 	}
 }
 
+func TestGetOrgaInfo(t *testing.T) {
+	orgaUUID := uuid.New()
+	ownerUUID := uuid.New()
+
+	expectOrga := func(mock sqlmock.Sqlmock, administrative, billing, technical any) {
+		mock.ExpectQuery(`SELECT .* FROM "organizations"`).
+			WithArgs(orgaUUID, orgaUUID, 1).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "name", "owner_id", "administrative_contact", "billing_contact", "technical_contact"}).
+				AddRow(orgaUUID, "orga-alpha", ownerUUID, administrative, billing, technical))
+	}
+	expectOwner := func(mock sqlmock.Sqlmock, firstname, lastname any) {
+		mock.ExpectQuery(`SELECT .* FROM "users"`).
+			WithArgs(ownerUUID, ownerUUID, 1).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "firstname", "lastname", "email"}).
+				AddRow(ownerUUID, firstname, lastname, "ada@example.com"))
+	}
+
+	tests := []struct {
+		name           string
+		orgaID         string
+		mockSetup      func(mock sqlmock.Sqlmock)
+		expectedStatus int
+		expectedJSON   string
+		expectedBody   string
+	}{
+		{
+			name:   successTestName,
+			orgaID: orgaUUID.String(),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				expectOrga(mock, "admin@example.com", "billing@example.com", "tech@example.com")
+				expectOwner(mock, "Ada", "Lovelace")
+			},
+			expectedStatus: http.StatusOK,
+			expectedJSON: `{
+				"ownerName": "Ada Lovelace",
+				"ownerEmail": "ada@example.com",
+				"administrativeContact": "admin@example.com",
+				"billingContact": "billing@example.com",
+				"technicalContact": "tech@example.com"
+			}`,
+		},
+		{
+			name:   "prefixed id and unset contacts returns empty contacts",
+			orgaID: fmt.Sprintf("%s-%s", spxId.FrameworkPrefix(), orgaUUID),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				expectOrga(mock, nil, nil, nil)
+				expectOwner(mock, "Ada", "Lovelace")
+			},
+			expectedStatus: http.StatusOK,
+			expectedJSON: `{
+				"ownerName": "Ada Lovelace",
+				"ownerEmail": "ada@example.com",
+				"administrativeContact": "",
+				"billingContact": "",
+				"technicalContact": ""
+			}`,
+		},
+		{
+			name:   "owner without lastname returns firstname only",
+			orgaID: orgaUUID.String(),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				expectOrga(mock, nil, nil, nil)
+				expectOwner(mock, "Ada", nil)
+			},
+			expectedStatus: http.StatusOK,
+			expectedJSON: `{
+				"ownerName": "Ada",
+				"ownerEmail": "ada@example.com",
+				"administrativeContact": "",
+				"billingContact": "",
+				"technicalContact": ""
+			}`,
+		},
+		{
+			name:   "owner without name returns empty name",
+			orgaID: orgaUUID.String(),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				expectOrga(mock, nil, nil, nil)
+				expectOwner(mock, nil, nil)
+			},
+			expectedStatus: http.StatusOK,
+			expectedJSON: `{
+				"ownerName": "",
+				"ownerEmail": "ada@example.com",
+				"administrativeContact": "",
+				"billingContact": "",
+				"technicalContact": ""
+			}`,
+		},
+		{
+			name:           invalidUUIDTestName,
+			orgaID:         "invalid-id",
+			mockSetup:      func(mock sqlmock.Sqlmock) {},
+			expectedStatus: http.StatusBadRequest,
+			expectedBody:   consts.SpxWrongPathParam,
+		},
+		{
+			name:   "orga not found returns 404",
+			orgaID: orgaUUID.String(),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				mock.ExpectQuery(`SELECT .* FROM "organizations"`).
+					WillReturnError(gorm.ErrRecordNotFound)
+			},
+			expectedStatus: http.StatusNotFound,
+			expectedBody:   consts.SpxOrgNotFound,
+		},
+		{
+			name:   "owner not found returns 404",
+			orgaID: orgaUUID.String(),
+			mockSetup: func(mock sqlmock.Sqlmock) {
+				expectOrga(mock, nil, nil, nil)
+				mock.ExpectQuery(`SELECT .* FROM "users"`).
+					WillReturnError(gorm.ErrRecordNotFound)
+			},
+			expectedStatus: http.StatusNotFound,
+			expectedBody:   consts.SpxOwnerNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock, cleanup := setupMockDB(t)
+			defer cleanup()
+
+			tt.mockSetup(mock)
+
+			r := chi.NewRouter()
+			svc := New(&config.Global)
+			r.Get("/billing/organization/{orgaId}/info", svc.GetOrgaInfo)
+
+			req := httptest.NewRequest(http.MethodGet, "/billing/organization/"+tt.orgaID+"/info", nil)
+			rr := httptest.NewRecorder()
+
+			r.ServeHTTP(rr, req)
+
+			assert.Equal(t, tt.expectedStatus, rr.Code)
+			if tt.expectedJSON != "" {
+				assert.JSONEq(t, tt.expectedJSON, rr.Body.String())
+			} else {
+				assert.Contains(t, rr.Body.String(), tt.expectedBody)
+			}
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func TestBillingRoutesRegistration(t *testing.T) {
 	reg := router.New()
 	cfg := &config.Config{}
@@ -257,9 +403,10 @@ func TestBillingRoutesRegistration(t *testing.T) {
 	assert.Equal(t, "/billing", mod.Mount)
 
 	expectedRoutes := map[string]string{
-		"/project/{projectId}":   http.MethodGet,
-		"/organization/{orgaId}": http.MethodGet,
-		"/resource/{resourceId}": http.MethodGet,
+		"/project/{projectId}":        http.MethodGet,
+		"/organization/{orgaId}":      http.MethodGet,
+		"/organization/{orgaId}/info": http.MethodGet,
+		"/resource/{resourceId}":      http.MethodGet,
 	}
 
 	for path, method := range expectedRoutes {
