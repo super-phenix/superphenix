@@ -19,6 +19,10 @@ spec:
       expression: object.metadata.labels[{{ include "policies.projectIDLabel" "" }}]
     - name: testMissingLabel
       expression: r{{ include "policies.testMissingLabel" "" }}
+    - name: peerings
+      expression: "has(object.spec.vpcPeerings) ? object.spec.vpcPeerings : []"
+    - name: spxidRegex
+      expression: r{{ include "policies.regex" "spxid" }}
   failurePolicy: Fail
   {{- include "policies.matchConditions" $val | nindent 2 }}
   matchConstraints:
@@ -45,6 +49,23 @@ spec:
       messageExpression: |
         "##### " + object.kind + " has PolicyRoutes, which are not allowed. #####"
       message: "##### VPC cannot have PolicyRoutes #####"
+    # Check that there are at most 16 peerings
+    - expression: "variables.peerings.size() <= 16"
+      messageExpression: |
+        "##### " + object.kind + " has " + string(variables.peerings.size()) + " VpcPeerings, at most 16 are allowed. #####"
+      message: "##### VPC cannot have more than 16 VpcPeerings #####"
+    # Check that peerings target SPXIDs through addresses of 169.254.0.0/16 (prefix /16 to /30)
+    # and/or of the peering ULA fd00:169:254::/112 (prefix /112 to /126)
+    - expression: |
+        variables.peerings.all(p,
+          has(p.remoteVpc) && p.remoteVpc.matches(variables.spxidRegex) &&
+          has(p.localConnectIP) && p.localConnectIP.split(",").all(ip,
+            ip.matches(r"^169\.254\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(1[6-9]|2[0-9]|30)$") ||
+            ip.matches(r"^fd00:169:254::[0-9a-f]{1,4}/(11[2-9]|12[0-6])$")))
+      messageExpression: |
+        "##### " + object.kind + " has invalid VpcPeerings, the remote VPC must be an SPXID " +
+        "and the localConnectIP addresses of 169.254.0.0/16 and/or fd00:169:254::/112. #####"
+      message: "##### Invalid VpcPeerings #####"
 
 ---
 apiVersion: admissionregistration.k8s.io/v1

@@ -444,5 +444,5 @@ List of CIDRs allowed within customer-owned subnets
 List of reserved (unavailable) CIDRs
 */}}
 {{- define "policies.reservedCidrs" -}}
-["198.18.0.0/16"]
+["198.18.0.0/16", "fd00:169:254::/48"]
 {{- end }}

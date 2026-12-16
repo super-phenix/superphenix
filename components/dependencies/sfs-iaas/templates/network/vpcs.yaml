@@ -16,10 +16,19 @@ spec:
   namespaces:
   - {{ $.Release.Namespace | quote }}
 
+  {{- $peerings := (include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $vpc) | fromYaml).peerings }}
+  {{- with $peerings }}
+  vpcPeerings:
+  {{- range . }}
+  - remoteVpc: {{ .remoteVpc | quote }}
+    localConnectIP: {{ .localConnectIP | quote }}
+  {{- end }}
+  {{- end }}
+
   {{- $hasNatGateway := false }}
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}
     {{- if eq $localID $subnet.vpc }}
-      {{- if $subnet.natGateway.enabled }}
+      {{- if ($subnet.natGateway | default dict).enabled }}
         {{- $hasNatGateway = true }}
         {{- break }}
       {{- end }}
