@@ -16,9 +16,9 @@ spec:
     - name: cidrBlock
       expression: object.spec.cidrBlock.split(",")
     - name: allowedCidrs
-      expression: {{- include "policies.allowedCidrs" $ | quote | indent 1 }}
+      expression: {{- include "policies.allowedCidrs" $val | quote | indent 1 }}
     - name: reservedCidrs
-      expression: {{- include "policies.reservedCidrs" $ | quote | indent 1 }}
+      expression: {{- include "policies.reservedCidrs" $val | quote | indent 1 }}
   failurePolicy: Fail
   {{- include "policies.matchConditions" $val | nindent 2 }}
   matchConstraints:

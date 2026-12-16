@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 
 	"github.com/rs/zerolog/log"
 )
@@ -180,7 +181,7 @@ func parseSubnetCIDR(protocol, cidr string) (string, string, error) {
 
 func isCIDRAllowed(network *net.IPNet) bool {
 	// Check if CIDR is allowed
-	for _, allowedCIDR := range allowedCIDRs {
+	for _, allowedCIDR := range config.Global.ProductsConfig.Subnets.AllowedNetworks {
 		if utils.ContainsNet(allowedCIDR, network) {
 			return true
 		}

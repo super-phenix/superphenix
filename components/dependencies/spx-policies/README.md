@@ -316,6 +316,23 @@ false
 			<td>Check that CIDRs used by network resources are allowed</td>
 		</tr>
 		<tr>
+			<td>policies.network-cidr.allowedCidrs</td>
+			<td>list</td>
+			<td><pre lang="json">
+[
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "224.0.0.0/4",
+  "240.0.0.0/4",
+  "fc00::/7",
+  "64:ff9b:1::/48"
+]
+</pre>
+</td>
+			<td>CIDRs customer subnets must fit in. Keep in sync with the superphenix-controller `productsConfig.subnets.allowedCidrs`.</td>
+		</tr>
+		<tr>
 			<td>policies.network-cidr.debug</td>
 			<td>bool</td>
 			<td><pre lang="json">
@@ -332,6 +349,18 @@ false
 </pre>
 </td>
 			<td>Match conditions to target only specific resources. Possible values are: "spxid" (either orgID, projectID, resEffID, namespace, or name is an SPXID), "notGenerated" (doesn't have a "generated" label), "notSourcedVolSnap" (volume snapshot without labels starting with "snapshot.kubevirt.io/source-vm"), "notCsiDriver" (volume snapshot without a "csi-driver/cluster" label), "notTmpSnapshot" (volume snapshot without a name starting with "tmp-snapshot-*"), "virtLauncher" (pod whose name starts with "virt-launcher"), "systemWorkloads" (pod with certain "superphenix.net/workloadClass" label values), ”notNabok” (has label “plan-name” that starts with “migration”). If multiple conditions are provided, ALL must be true for a policy to be evaluated. If ANY is false, there is no match.</td>
+		</tr>
+		<tr>
+			<td>policies.network-cidr.reservedCidrs</td>
+			<td>list</td>
+			<td><pre lang="json">
+[
+  "198.18.0.0/16",
+  "fd00:169:254::/48"
+]
+</pre>
+</td>
+			<td>Reserved (unavailable) CIDRs.</td>
 		</tr>
 		<tr>
 			<td>policies.network-cidr.validationActions</td>

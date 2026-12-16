@@ -2,11 +2,20 @@ package subnet
 
 import (
 	"net"
+	"os"
 	"reflect"
 	"testing"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
+
+func TestMain(m *testing.M) {
+	if err := config.LoadDefaults(); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 func TestParseNetworkInfo(t *testing.T) {
 	tests := []struct {
@@ -305,5 +314,24 @@ func TestIsCIDRAllowed(t *testing.T) {
 				t.Errorf("isCIDRAllowed() = %v, want %v", got, tt.allowed)
 			}
 		})
+	}
+}
+
+func TestIsCIDRAllowedOverride(t *testing.T) {
+	old := config.Global.ProductsConfig.Subnets.AllowedNetworks
+	t.Cleanup(func() { config.Global.ProductsConfig.Subnets.AllowedNetworks = old })
+
+	_, custom, _ := net.ParseCIDR("100.64.0.0/10")
+	config.Global.ProductsConfig.Subnets.AllowedNetworks = []*net.IPNet{custom}
+
+	for cidr, want := range map[string]bool{
+		"100.64.1.0/24":  true,
+		"10.0.0.0/24":    false,
+		"192.168.1.0/24": false,
+	} {
+		_, ipNet, _ := net.ParseCIDR(cidr)
+		if got := isCIDRAllowed(ipNet); got != want {
+			t.Errorf("isCIDRAllowed(%s) = %v, want %v", cidr, got, want)
+		}
 	}
 }

@@ -434,15 +434,20 @@ Annotations with value : true
 */}}
 
 {{/*
-List of CIDRs allowed within customer-owned subnets
+List of CIDRs allowed within customer-owned subnets, as a CEL list.
+Takes the network-cidr policy values.
 */}}
 {{- define "policies.allowedCidrs" -}}
-["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "fc00::/7", "64:ff9b:1::/48"]
+{{- if empty .allowedCidrs }}
+{{- fail "policies.network-cidr.allowedCidrs must not be empty" }}
+{{- end }}
+{{- toJson .allowedCidrs }}
 {{- end }}
 
 {{/*
-List of reserved (unavailable) CIDRs
+List of reserved (unavailable) CIDRs, as a CEL list.
+Takes the network-cidr policy values.
 */}}
 {{- define "policies.reservedCidrs" -}}
-["198.18.0.0/16", "fd00:169:254::/48"]
+{{- toJson (.reservedCidrs | default list) }}
 {{- end }}
