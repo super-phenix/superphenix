@@ -115,3 +115,32 @@ func TestValidateBucketConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateNameOverride(t *testing.T) {
+	tests := []struct {
+		name    string
+		prefix  string
+		wantErr bool
+	}{
+		{name: "empty is allowed", prefix: ""},
+		{name: "simple", prefix: "my-bucket"},
+		{name: "digits first", prefix: "1bucket"},
+		{name: "max length", prefix: strings.Repeat("a", maxNameOverrideLen)},
+		{name: "too long", prefix: strings.Repeat("a", maxNameOverrideLen+1), wantErr: true},
+		{name: "uppercase", prefix: "MyBucket", wantErr: true},
+		{name: "dot", prefix: "my.bucket", wantErr: true},
+		{name: "underscore", prefix: "my_bucket", wantErr: true},
+		{name: "leading hyphen", prefix: "-bucket", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateNameOverride(tt.prefix)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}

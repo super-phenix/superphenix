@@ -32,10 +32,23 @@ func (info *CreateBucketInfo) CreateBucket(ctx context.Context, namespace string
 		return err
 	}
 
+	if err := validateNameOverride(info.General.NameOverride); err != nil {
+		log.Err(err).Str("namespace", namespace).Any("info", info).Msg("Invalid bucket name prefix")
+		return err
+	}
+
 	eid := metadata.GetResourceEffectiveID()
 	spec := map[string]interface{}{
-		"bucketName":       eid,
 		"storageClassName": storageClassName,
+	}
+	// bucketName takes precedence over generateBucketName in the provisioner,
+	// so only one of them is set. With generateBucketName, the provisioner
+	// composes "<nameOverride>-<uuid>" and writes it into spec.bucketName
+	// before provisioning; generateBucketName itself is left untouched.
+	if info.General.NameOverride != "" {
+		spec["generateBucketName"] = info.General.NameOverride
+	} else {
+		spec["bucketName"] = eid
 	}
 	if additionalConfig := info.General.Config.additionalConfig(); len(additionalConfig) > 0 {
 		spec["additionalConfig"] = additionalConfig

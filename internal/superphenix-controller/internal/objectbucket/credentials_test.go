@@ -29,6 +29,10 @@ func TestGetCredentials(t *testing.T) {
 		wantNotFound bool
 		wantEndpoint string
 		wantRegion   string
+		// obcBucketName overrides the OBC spec.bucketName, as the provisioner
+		// does when it generates a name from spec.generateBucketName.
+		obcBucketName  string
+		wantBucketName string
 	}{
 		{
 			name:         "endpoint and region from OB",
@@ -47,6 +51,13 @@ func TestGetCredentials(t *testing.T) {
 			name:         "empty endpoint when no OB",
 			seedOB:       false,
 			wantEndpoint: "",
+		},
+		{
+			name:           "generated name from OBC when no OB",
+			seedOB:         false,
+			obcBucketName:  "friendly-0b5c8f4e-3c1a-4f7e-9d2b-6a1e2f3c4d5e",
+			wantEndpoint:   "",
+			wantBucketName: "friendly-0b5c8f4e-3c1a-4f7e-9d2b-6a1e2f3c4d5e",
 		},
 		{
 			name:         "OBC missing",
@@ -72,7 +83,11 @@ func TestGetCredentials(t *testing.T) {
 
 			var objs []runtime.Object
 			if !tt.noOBC {
-				objs = append(objs, withObjectBucketName(newOBC(t, namespace, "rook-ceph-bucket", nil, nil), obName))
+				obc := withObjectBucketName(newOBC(t, namespace, "rook-ceph-bucket", nil, nil), obName)
+				if tt.obcBucketName != "" {
+					_ = unstructured.SetNestedField(obc.Object, tt.obcBucketName, "spec", "bucketName")
+				}
+				objs = append(objs, obc)
 			}
 			stores := []*unstructured.Unstructured{}
 			if tt.seedOB {
@@ -114,8 +129,12 @@ func TestGetCredentials(t *testing.T) {
 			if credentials.Endpoint != tt.wantEndpoint {
 				t.Errorf("Endpoint = %q, want %q", credentials.Endpoint, tt.wantEndpoint)
 			}
-			if credentials.BucketName != eid {
-				t.Errorf("BucketName = %q, want %q", credentials.BucketName, eid)
+			wantBucketName := tt.wantBucketName
+			if wantBucketName == "" {
+				wantBucketName = eid
+			}
+			if credentials.BucketName != wantBucketName {
+				t.Errorf("BucketName = %q, want %q", credentials.BucketName, wantBucketName)
 			}
 			if credentials.Region != tt.wantRegion {
 				t.Errorf("Region = %q, want %q", credentials.Region, tt.wantRegion)

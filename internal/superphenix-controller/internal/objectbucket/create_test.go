@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
@@ -24,6 +25,7 @@ func TestCreateBucket(t *testing.T) {
 		maxSizeCap           string
 		maxObjectsCap        uint64
 		storageClass         string
+		nameOverride         string
 		config               BucketConfig
 		existing             bool
 		wantErr              bool
@@ -94,6 +96,50 @@ func TestCreateBucket(t *testing.T) {
 			wantValidationErr: true,
 		},
 		{
+			name:         "generated bucket name",
+			mapping:      mapping,
+			storageClass: "standard",
+			nameOverride: "my-friendly-bucket",
+		},
+		{
+			name:         "generated bucket name at max length",
+			mapping:      mapping,
+			storageClass: "standard",
+			nameOverride: strings.Repeat("a", MaxNameOverrideLen),
+		},
+		{
+			name:              "generated bucket name too long",
+			mapping:           mapping,
+			storageClass:      "standard",
+			nameOverride:      strings.Repeat("a", MaxNameOverrideLen+1),
+			wantErr:           true,
+			wantValidationErr: true,
+		},
+		{
+			name:              "generated bucket name with uppercase",
+			mapping:           mapping,
+			storageClass:      "standard",
+			nameOverride:      "MyBucket",
+			wantErr:           true,
+			wantValidationErr: true,
+		},
+		{
+			name:              "generated bucket name with dots",
+			mapping:           mapping,
+			storageClass:      "standard",
+			nameOverride:      "my.bucket",
+			wantErr:           true,
+			wantValidationErr: true,
+		},
+		{
+			name:              "generated bucket name starting with hyphen",
+			mapping:           mapping,
+			storageClass:      "standard",
+			nameOverride:      "-bucket",
+			wantErr:           true,
+			wantValidationErr: true,
+		},
+		{
 			name:         "already exists",
 			mapping:      mapping,
 			storageClass: "standard",
@@ -115,6 +161,7 @@ func TestCreateBucket(t *testing.T) {
 
 			info := CreateBucketInfo{Metadata: testMetadata(t)}
 			info.General.StorageClass = tt.storageClass
+			info.General.NameOverride = tt.nameOverride
 			info.General.Config = tt.config
 
 			err := info.CreateBucket(context.Background(), namespace)
@@ -137,9 +184,18 @@ func TestCreateBucket(t *testing.T) {
 				t.Fatalf("created OBC not found: %v", err)
 			}
 
+			// bucketName and generateBucketName are mutually exclusive.
+			wantBucketName := eid
+			if tt.nameOverride != "" {
+				wantBucketName = ""
+			}
 			bucketName, _, _ := unstructured.NestedString(obc.Object, "spec", "bucketName")
-			if bucketName != eid {
-				t.Errorf("spec.bucketName = %q, want %q", bucketName, eid)
+			if bucketName != wantBucketName {
+				t.Errorf("spec.bucketName = %q, want %q", bucketName, wantBucketName)
+			}
+			nameOverride, _, _ := unstructured.NestedString(obc.Object, "spec", "generateBucketName")
+			if nameOverride != tt.nameOverride {
+				t.Errorf("spec.generateBucketName = %q, want %q", nameOverride, tt.nameOverride)
 			}
 
 			storageClassName, _, _ := unstructured.NestedString(obc.Object, "spec", "storageClassName")

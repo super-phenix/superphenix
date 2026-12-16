@@ -53,6 +53,17 @@ func TestBuildCreateControllerBody(t *testing.T) {
 			},
 		},
 		{
+			name: "generated bucket name carried over",
+			body: func() CreateBucketBody {
+				var b CreateBucketBody
+				b.General.ProductName = "my-bucket"
+				b.General.StorageClass = "standard"
+				b.General.NameOverride = "friendly"
+				return b
+			},
+			wantContains: []string{`"nameOverride":"friendly"`},
+		},
+		{
 			name: "unset optional fields omitted from JSON",
 			body: func() CreateBucketBody {
 				var b CreateBucketBody
@@ -61,7 +72,7 @@ func TestBuildCreateControllerBody(t *testing.T) {
 				return b
 			},
 			wantContains: []string{`"storageClass":"standard"`},
-			wantAbsent:   []string{"maxObjects", "maxSize", "policy", "lifecycle", "productName"},
+			wantAbsent:   []string{"maxObjects", "maxSize", "policy", "lifecycle", "productName", "nameOverride"},
 		},
 	}
 

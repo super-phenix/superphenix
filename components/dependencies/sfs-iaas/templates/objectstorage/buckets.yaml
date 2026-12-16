@@ -5,6 +5,16 @@
 {{- $storageClass := get $.Values.storageClassMapping $class }}
 
 {{- $effectiveID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" $localID) }}
+
+{{- /* The provisioner appends "-<uuid>" (37 chars) and silently truncates longer prefixes: cap at 26 to stay within S3's 63 chars. */}}
+{{- with $bucket.nameOverride }}
+{{- if gt (len .) 26 }}
+{{- fail (printf "bucket %s: nameOverride must be at most 26 characters" $localID) }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*$" .) }}
+{{- fail (printf "bucket %s: nameOverride must contain only lowercase letters, digits and hyphens, and start with a letter or digit" $localID) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: objectbucket.io/v1alpha1
 kind: ObjectBucketClaim
@@ -19,7 +29,12 @@ metadata:
     superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $bucket.name | quote }}
 spec:
+  {{- /* nameOverride maps to the OBC generateBucketName. bucketName and generateBucketName are mutually exclusive, the provisioner composes "<nameOverride>-<uuid>" and writes it into bucketName, generateBucketName is left untouched. */}}
+  {{- if $bucket.nameOverride }}
+  generateBucketName: {{ $bucket.nameOverride | quote }}
+  {{- else }}
   bucketName: {{ $effectiveID | quote }}
+  {{- end }}
   storageClassName: {{ (required "No storageclass found" $storageClass) | quote }}
   {{- with $bucket.config }}
   additionalConfig:
