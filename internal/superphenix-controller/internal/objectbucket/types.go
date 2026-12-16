@@ -17,7 +17,12 @@ type BucketConfig struct {
 type CreateBucketInfo struct {
 	spxId.Metadata
 	General struct {
-		StorageClass string       `json:"storageClass"`
+		StorageClass string `json:"storageClass"`
+		// NameOverride is optional. By default, the name of the bucket is its
+		// ID (spx-***). This parameter gives the bucket a custom name followed
+		// by a random suffix ("<nameOverride>-<uuid>"). Immutable once created.
+		// Maps to the OBC spec.generateBucketName.
+		NameOverride string       `json:"nameOverride,omitempty"`
 		Config       BucketConfig `json:"config"`
 	} `json:"general"`
 }

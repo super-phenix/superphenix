@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 
@@ -21,6 +22,30 @@ func (e ValidationError) Error() string {
 
 func newValidationError(format string, args ...interface{}) ValidationError {
 	return ValidationError{msg: fmt.Sprintf(format, args...)}
+}
+
+// MaxNameOverrideLen is the longest prefix the provisioner keeps as-is:
+// it appends "-<uuid>" (37 chars) and S3 names are capped at 63 characters.
+// Longer prefixes are silently truncated by the provisioner, so they are
+// rejected instead.
+const MaxNameOverrideLen = 26
+
+// nameOverrideRegexp restricts the prefix to the S3 naming rules,
+// without dots (they break virtual-hosted-style TLS).
+var nameOverrideRegexp = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// validateNameOverride checks the optional bucket name prefix.
+func validateNameOverride(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+	if len(prefix) > MaxNameOverrideLen {
+		return newValidationError("nameOverride must be at most %d characters", MaxNameOverrideLen)
+	}
+	if !nameOverrideRegexp.MatchString(prefix) {
+		return newValidationError("nameOverride must contain only lowercase letters, digits and hyphens, and start with a letter or digit")
+	}
+	return nil
 }
 
 // resolveStorageClass maps a friendly class name to the real OBC storage class.

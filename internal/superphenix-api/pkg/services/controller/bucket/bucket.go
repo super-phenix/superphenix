@@ -42,8 +42,13 @@ type BucketConfig struct {
 
 type CreateBucketBody struct {
 	General struct {
-		ProductName  string       `json:"productName" validate:"required,max=63"`
-		StorageClass string       `json:"storageClass" validate:"required"`
+		ProductName  string `json:"productName" validate:"required,max=63"`
+		StorageClass string `json:"storageClass" validate:"required"`
+		// NameOverride is optional. By default, the name of the bucket is its
+		// ID (spx-***). This parameter gives the bucket a custom name followed
+		// by a random suffix ("<nameOverride>-<uuid>"). Immutable once created.
+		// Maps to the OBC spec.generateBucketName.
+		NameOverride string       `json:"nameOverride,omitempty"`
 		Config       BucketConfig `json:"config"`
 	} `json:"general"`
 }
@@ -60,6 +65,7 @@ type CreateBucketSpxControllerBody struct {
 	spxId.Metadata
 	General struct {
 		StorageClass string       `json:"storageClass"`
+		NameOverride string       `json:"nameOverride,omitempty"`
 		Config       BucketConfig `json:"config"`
 	} `json:"general"`
 }
@@ -296,6 +302,12 @@ func (h *Service) CreateBucket(w http.ResponseWriter, r *http.Request) {
 
 	var body CreateBucketBody
 	if err := decoder.HandleHTTPJSON(w, r, &body, h.cfg.PublicHTTP.MaxBodySize); err != nil {
+		return
+	}
+
+	if err := ValidateNameOverride(body.General.NameOverride); err != nil {
+		log.Err(err).Msg("Create Bucket Body not valid")
+		httpError.Http(w, r, http.StatusBadRequest).Str("reason", err.Error()).Msg(http.StatusText(http.StatusBadRequest))
 		return
 	}
 
@@ -555,6 +567,7 @@ func buildCreateControllerBody(body CreateBucketBody, m spxId.Metadata) CreateBu
 		Metadata: m,
 	}
 	newBody.General.StorageClass = body.General.StorageClass
+	newBody.General.NameOverride = body.General.NameOverride
 	newBody.General.Config = body.General.Config
 	return newBody
 }

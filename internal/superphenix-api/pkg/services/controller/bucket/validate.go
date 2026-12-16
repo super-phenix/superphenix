@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 
@@ -13,6 +14,27 @@ import (
 // defaultMaxMinifiedJSONLen caps policy/lifecycle JSON after minification when
 // no limit is configured.
 const defaultMaxMinifiedJSONLen = 5 * 1000
+
+// maxNameOverrideLen is the longest prefix the bucket provisioner keeps
+// as-is: it appends "-<uuid>" (37 chars) and S3 names are capped at 63.
+const maxNameOverrideLen = 26
+
+// nameOverrideRegexp follows the S3 naming rules, without dots.
+var nameOverrideRegexp = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// ValidateNameOverride checks the optional friendly bucket name prefix.
+func ValidateNameOverride(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+	if len(prefix) > maxNameOverrideLen {
+		return fmt.Errorf("nameOverride must be at most %d characters", maxNameOverrideLen)
+	}
+	if !nameOverrideRegexp.MatchString(prefix) {
+		return fmt.Errorf("nameOverride must contain only lowercase letters, digits and hyphens, and start with a letter or digit")
+	}
+	return nil
+}
 
 // maxMinifiedJSONLen returns the configured cap, or the default when unset.
 func maxMinifiedJSONLen() int {

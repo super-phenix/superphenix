@@ -256,6 +256,9 @@ buckets: {}
 #    location: ""
 #    # -- Storage class to use for the bucket
 #    class: ""
+#    # -- By default, the name of the bucket is its ID (spx-***). This parameter gives the bucket a custom name
+#    # followed by a random suffix, e.g. "my-bucket" becomes "my-bucket-<uuid>" (optional, max 26 chars, immutable).
+#    nameOverride: ""
 #    # -- Additional configuration for the bucket (maxSize, etc.)
 #    # @section -- Storage
 #    config:

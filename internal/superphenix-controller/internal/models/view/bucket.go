@@ -19,7 +19,8 @@ type Bucket struct {
 }
 
 type BucketView struct {
-	Name              string `json:"name"` // S3 bucket name (spec.bucketName)
+	Name              string `json:"name"`                   // S3 bucket name (spec.bucketName), empty until generated
+	NameOverride      string `json:"nameOverride,omitempty"` // friendly prefix, when the name is generated
 	StorageClass      string `json:"storageClass"`
 	Phase             string `json:"phase,omitempty"`
 	Endpoint          string `json:"endpoint,omitempty"`
@@ -34,6 +35,7 @@ func BucketToResource(obc *unstructured.Unstructured, endpoint string) Bucket {
 	labels := obc.GetLabels()
 
 	bucketName, _, _ := unstructured.NestedString(obc.Object, "spec", "bucketName")
+	nameOverride, _, _ := unstructured.NestedString(obc.Object, "spec", "generateBucketName")
 	storageClassName, _, _ := unstructured.NestedString(obc.Object, "spec", "storageClassName")
 	phase, _, _ := unstructured.NestedString(obc.Object, "status", "phase")
 	additionalConfig, _, _ := unstructured.NestedStringMap(obc.Object, "spec", "additionalConfig")
@@ -47,6 +49,7 @@ func BucketToResource(obc *unstructured.Unstructured, endpoint string) Bucket {
 		},
 		Bucket: BucketView{
 			Name:              bucketName,
+			NameOverride:      nameOverride,
 			StorageClass:      convertS3StorageClassName(storageClassName),
 			Phase:             phase,
 			Endpoint:          endpoint,
