@@ -141,11 +141,16 @@ apps:
     helm:
       chart: kube-ovn-v2
       releaseName: kube-ovn
+
+    parameters:
+      # Drop the chart's default `kube-ovn/role: master` selector so only the control-plane label is used.
+      - name: "masterNodesLabels.kube-ovn/role"
+        value: "null"
+
     values:
       # Node labels used to select where the OVS/OVN control plane is scheduled.
       masterNodesLabels:
         node-role.kubernetes.io/control-plane: ""
-        kube-ovn/role: null
 
       # Control-plane node IPs (comma-separated). Must be overridden per cluster.
       masterNodes: "invalid,invalid,invalid"

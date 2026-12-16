@@ -43,6 +43,23 @@ A handful of top-level values act as blast-radius controls over every generated 
 | `forceManual`        | Force `syncPolicy.automated.enabled = false` on every Application, regardless of per-app `automation.enabled`. |
 | `cleanupOnDeletion`  | Add the `resources-finalizer.argocd.argoproj.io` finalizer on every Application, forcing cascade delete.   |
 
+### Helm parameters
+
+Besides `values` (rendered as `valuesObject`), each app can declare a list of Helm `parameters`, passed to Argo CD as `spec.source.helm.parameters` (the equivalent of `helm --set`). Values go through `tpl`, like `values`.
+
+This is mainly useful to **remove** a key coming from the upstream chart's defaults: a `null` in `valuesObject` is dropped before reaching Helm, whereas a parameter set to `"null"` deletes the key.
+
+```yaml
+apps:
+  kubeovn:
+    parameters:
+      - name: "masterNodesLabels.kube-ovn/role"
+        value: "null"
+      # - name: "some.key"
+      #   value: "123"
+      #   forceString: true   # optional, keep the value as a string
+```
+
 ### Version parity
 
 Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVersion` — the tag of this Git repository. That keeps every Superphenix-owned component in lockstep with the release of this chart.
