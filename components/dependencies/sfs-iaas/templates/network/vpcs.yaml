@@ -16,20 +16,46 @@ spec:
   namespaces:
   - {{ $.Release.Namespace | quote }}
 
+  {{- $peerings := (include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $vpc) | fromYaml).peerings }}
+  {{- with $peerings }}
+  vpcPeerings:
+  {{- range . }}
+  - remoteVpc: {{ .remoteVpc | quote }}
+    localConnectIP: {{ .localConnectIP | quote }}
+  {{- end }}
+  {{- end }}
+
+  {{- $hasPeeringRoutes := false }}
+  {{- range $peerings }}
+    {{- if .routes }}
+      {{- $hasPeeringRoutes = true }}
+    {{- end }}
+  {{- end }}
+
   {{- $hasNatGateway := false }}
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}
     {{- if eq $localID $subnet.vpc }}
-      {{- if $subnet.natGateway.enabled }}
+      {{- if ($subnet.natGateway | default dict).enabled }}
         {{- $hasNatGateway = true }}
         {{- break }}
       {{- end }}
     {{- end }}
   {{- end }}
 
-  {{- if or $hasNatGateway $vpc.staticRoutes }}
+  {{- if or $hasNatGateway $vpc.staticRoutes $hasPeeringRoutes }}
   staticRoutes:
   {{- with $vpc.staticRoutes }}
   {{- . | toYaml | nindent 2 }}
+  {{- end }}
+
+  {{- range $peerings }}
+  {{- $peering := . }}
+  {{- range .routes }}
+  # Route traffic to the peered VPC '{{ $peering.remoteVpc }}'
+  - cidr: {{ .cidr | quote }}
+    nextHopIP: {{ .nextHopIP | quote }}
+    policy: policyDst
+  {{- end }}
   {{- end }}
 
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}

@@ -93,10 +93,26 @@ vpcs:
   #  # @section -- Default VPC
   #  policyRoutes: []
   #
-  #  # -- VPC peerings added to the VPC
-  #  # Scope: ADMIN
+  #  # -- VPCs peered with this VPC, at most 16. The peer must declare the peering too.
+  #  # Both VPCs must be in the same location. The connection IPs are picked in 169.254.0.0/16 for IPv4
+  #  # and in the ULA fd00:169:254::/48 for IPv6 (169.254.X.Y/P becomes fd00:169:254::XXYY/96+P), the
+  #  # families follow the protocol of the subnets of the VPC (both if it has none in these values).
   #  # @section -- Default VPC
-  #  vpcPeerings: []
+  #  peerings:
+  #    # -- Peer VPC: its localID if it belongs to the project, its effectiveID (spx-<uuid>) otherwise
+  #  - vpc: "other-vpc"
+  #    # -- IPv4/IPv6 CIDRs routed to the peer VPC (usually the CIDRs of its subnets)
+  #    routes:
+  #    - "10.33.0.0/16"
+  #    # -- Overrides the /30 of the peering, picked from a hash of the two VPCs by default, the IPv6
+  #    # range follows it.
+  #    # The peer must set the same range. Mutually exclusive with localConnectIP/remoteConnectIP
+  #    range: "169.254.10.0/30"
+  #    # -- Overrides the address of this VPC (169.254.x.y/z, z between 16 and 30).
+  #    # Requires remoteConnectIP, the peer must set the mirrored addresses. The IPv6 addresses follow them
+  #    localConnectIP: "169.254.10.1/30"
+  #    # -- Overrides the address of the peer VPC (169.254.x.y), in the network of localConnectIP
+  #    remoteConnectIP: "169.254.10.2"
 
 # -- Each key defines a new Subnet, each key should be unique
 # @section -- Subnets
