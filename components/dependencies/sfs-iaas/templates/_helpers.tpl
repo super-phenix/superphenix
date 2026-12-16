@@ -78,8 +78,8 @@ Returns the peerings of a VPC as YAML: {"peerings": [{"remoteVpc", "localConnect
 
 A peer is referenced by its localID when it belongs to the project, or by its effectiveID otherwise.
 Kube-OVN connects the two VPC routers with a pair of router ports that must sit in the same
-network: both VPCs must declare the peering, and each side must find the same range without
-knowing the other's values. The range is a /30 of 169.254.0.0/16 derived from a hash of the two
+network: both VPCs must declare the peering (it is up to the users, it is not checked), and each
+side must find the same range without knowing the other's values. The range is a /30 of 169.254.0.0/16 derived from a hash of the two
 effectiveIDs (sorted, so both sides compute the same one); the VPC with the lowest effectiveID
 takes the first address, the other the second. 169.254.0.0/24 and 169.254.255.0/24 (reserved by
 RFC 3927) and 169.254.169.0/24 (metadata services) are never used.
@@ -126,15 +126,6 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-     $peer := get $root.Values.vpcs $ref }}
 {{-     if ne (toString $peer.location) (toString $vpc.location) }}
 {{-       fail (printf "vpcs.%s.peerings[%d]: VPC %s is in %q, peered VPCs must be in the same location (%q)" $localID $index $ref (toString $peer.location) (toString $vpc.location)) }}
-{{-     end }}
-{{-     $reciprocal := false }}
-{{-     range ($peer.peerings | default list) }}
-{{-       if has (toString .vpc) (list $localID $selfID) }}
-{{-         $reciprocal = true }}
-{{-       end }}
-{{-     end }}
-{{-     if not $reciprocal }}
-{{-       fail (printf "vpcs.%s.peerings[%d]: VPC %s must also declare a peering to %s" $localID $index $ref $localID) }}
 {{-     end }}
 {{-     $peerID = include "sfs-iaas.spxEID" (dict "projectID" $root.Values.projectID "localID" $ref) }}
 {{-   else if regexMatch "^spx-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $ref }}
