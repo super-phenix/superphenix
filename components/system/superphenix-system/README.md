@@ -43,6 +43,23 @@ A handful of top-level values act as blast-radius controls over every generated 
 | `forceManual`        | Force `syncPolicy.automated.enabled = false` on every Application, regardless of per-app `automation.enabled`. |
 | `cleanupOnDeletion`  | Add the `resources-finalizer.argocd.argoproj.io` finalizer on every Application, forcing cascade delete.   |
 
+### Helm parameters
+
+Besides `values` (rendered as `valuesObject`), each app can declare a list of Helm `parameters`, passed to Argo CD as `spec.source.helm.parameters` (the equivalent of `helm --set`). Values go through `tpl`, like `values`.
+
+This is mainly useful to **remove** a key coming from the upstream chart's defaults: a `null` in `valuesObject` is dropped before reaching Helm, whereas a parameter set to `"null"` deletes the key.
+
+```yaml
+apps:
+  kubeovn:
+    parameters:
+      - name: "masterNodesLabels.kube-ovn/role"
+        value: "null"
+      # - name: "some.key"
+      #   value: "123"
+      #   forceString: true   # optional, keep the value as a string
+```
+
 ### Version parity
 
 Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVersion` — the tag of this Git repository. That keeps every Superphenix-owned component in lockstep with the release of this chart.
@@ -817,6 +834,12 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       "DecoupledWorkload"
     ],
     "namespace": "kube-system",
+    "parameters": [
+      {
+        "name": "masterNodesLabels.kube-ovn/role",
+        "value": "null"
+      }
+    ],
     "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
     "targetRevision": "v1.16.0",
     "values": {
@@ -903,7 +926,6 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       },
       "masterNodes": "invalid,invalid,invalid",
       "masterNodesLabels": {
-        "kube-ovn/role": null,
         "node-role.kubernetes.io/control-plane": ""
       },
       "natGw": {
@@ -1016,9 +1038,9 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
             "nodeLabelSelector": {}
           },
           "migrations": {
-            "allowAutoConverge": false,
+            "allowAutoConverge": true,
             "allowPostCopy": false,
-            "allowWorkloadDisruption": true,
+            "allowWorkloadDisruption": false,
             "bandwidthPerMigration": "64Mi",
             "completionTimeoutPerGiB": 120,
             "parallelMigrationsPerCluster": 10,
@@ -1821,6 +1843,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
             "parameters": {
               "csi.storage.k8s.io/controller-expand-secret-name": "rook-csi-rbd-provisioner",
               "csi.storage.k8s.io/controller-expand-secret-namespace": "spx-storage",
+              "csi.storage.k8s.io/controller-publish-secret-name": "rook-csi-rbd-provisioner",
+              "csi.storage.k8s.io/controller-publish-secret-namespace": "spx-storage",
               "csi.storage.k8s.io/fstype": "ext4",
               "csi.storage.k8s.io/node-stage-secret-name": "rook-csi-rbd-node",
               "csi.storage.k8s.io/node-stage-secret-namespace": "spx-storage",
@@ -2019,6 +2043,56 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
                 "local": {
                   "external": "%s.{{ (index $.Values.apps \"superphenix-console\").values.domain }}",
                   "internal": "{{ (index $.Values.apps \"superphenix-console\").values.domain }}"
+                }
+              },
+              "versions": {
+                "0.0.0": {
+                  "kubeVersions": [
+                    {
+                      "version": "v1.36.3"
+                    },
+                    {
+                      "version": "v1.35.5"
+                    }
+                  ],
+                  "repo": {
+                    "chart": "sfs-kaas",
+                    "repoURL": "ghcr.io/super-phenix/charts",
+                    "targetRevision": "0.6.3"
+                  }
+                },
+                "0.10.0": {
+                  "kubeVersions": [
+                    {
+                      "version": "v1.36.3"
+                    },
+                    {
+                      "version": "v1.35.5"
+                    }
+                  ],
+                  "repo": {
+                    "chart": "sfs-kaas",
+                    "repoURL": "ghcr.io/super-phenix/charts",
+                    "targetRevision": "0.10.0"
+                  }
+                },
+                "0.11.0": {
+                  "kubeVersions": [
+                    {
+                      "version": "v1.37.2"
+                    },
+                    {
+                      "version": "v1.36.3"
+                    },
+                    {
+                      "version": "v1.35.5"
+                    }
+                  ],
+                  "repo": {
+                    "chart": "sfs-kaas",
+                    "repoURL": "ghcr.io/super-phenix/charts",
+                    "targetRevision": "0.11.0"
+                  }
                 }
               }
             }
@@ -2257,7 +2331,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       },
       "deployment": {
         "enabled": true,
-        "kind": "DaemonSet"
+        "kind": "DaemonSet",
+        "terminationGracePeriodSeconds": 240
       },
       "extraObjects": [
         "apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: superphenix-self-signed\nspec:\n  commonName: superphenix-self-signed\n  secretName: superphenix-self-signed\n  duration: 168h\n  renewBefore: 24h\n  issuerRef:\n    name: selfsigned\n    kind: ClusterIssuer\n"
@@ -2336,7 +2411,15 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
           "port": 80
         },
         "websecure": {
-          "port": 443
+          "port": 443,
+          "transport": {
+            "lifeCycle": {
+              "graceTimeOut": "3m"
+            },
+            "respondingTimeouts": {
+              "readTimeout": "1h"
+            }
+          }
         }
       },
       "providers": {
@@ -2345,6 +2428,9 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
         },
         "kubernetesIngressNGINX": {
           "enabled": true,
+          "proxyBodySize": 104857600,
+          "proxyReadTimeout": 36000,
+          "proxySendTimeout": 36000,
           "watchIngressWithoutClass": true
         }
       },
@@ -3655,6 +3741,12 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     "DecoupledWorkload"
   ],
   "namespace": "kube-system",
+  "parameters": [
+    {
+      "name": "masterNodesLabels.kube-ovn/role",
+      "value": "null"
+    }
+  ],
   "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
   "targetRevision": "v1.16.0",
   "values": {
@@ -3741,7 +3833,6 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     },
     "masterNodes": "invalid,invalid,invalid",
     "masterNodesLabels": {
-      "kube-ovn/role": null,
       "node-role.kubernetes.io/control-plane": ""
     },
     "natGw": {
@@ -3870,9 +3961,9 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
           "nodeLabelSelector": {}
         },
         "migrations": {
-          "allowAutoConverge": false,
+          "allowAutoConverge": true,
           "allowPostCopy": false,
-          "allowWorkloadDisruption": true,
+          "allowWorkloadDisruption": false,
           "bandwidthPerMigration": "64Mi",
           "completionTimeoutPerGiB": 120,
           "parallelMigrationsPerCluster": 10,
@@ -4854,6 +4945,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
           "parameters": {
             "csi.storage.k8s.io/controller-expand-secret-name": "rook-csi-rbd-provisioner",
             "csi.storage.k8s.io/controller-expand-secret-namespace": "spx-storage",
+            "csi.storage.k8s.io/controller-publish-secret-name": "rook-csi-rbd-provisioner",
+            "csi.storage.k8s.io/controller-publish-secret-namespace": "spx-storage",
             "csi.storage.k8s.io/fstype": "ext4",
             "csi.storage.k8s.io/node-stage-secret-name": "rook-csi-rbd-node",
             "csi.storage.k8s.io/node-stage-secret-namespace": "spx-storage",
@@ -5077,6 +5170,56 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
                 "external": "%s.{{ (index $.Values.apps \"superphenix-console\").values.domain }}",
                 "internal": "{{ (index $.Values.apps \"superphenix-console\").values.domain }}"
               }
+            },
+            "versions": {
+              "0.0.0": {
+                "kubeVersions": [
+                  {
+                    "version": "v1.36.3"
+                  },
+                  {
+                    "version": "v1.35.5"
+                  }
+                ],
+                "repo": {
+                  "chart": "sfs-kaas",
+                  "repoURL": "ghcr.io/super-phenix/charts",
+                  "targetRevision": "0.6.3"
+                }
+              },
+              "0.10.0": {
+                "kubeVersions": [
+                  {
+                    "version": "v1.36.3"
+                  },
+                  {
+                    "version": "v1.35.5"
+                  }
+                ],
+                "repo": {
+                  "chart": "sfs-kaas",
+                  "repoURL": "ghcr.io/super-phenix/charts",
+                  "targetRevision": "0.10.0"
+                }
+              },
+              "0.11.0": {
+                "kubeVersions": [
+                  {
+                    "version": "v1.37.2"
+                  },
+                  {
+                    "version": "v1.36.3"
+                  },
+                  {
+                    "version": "v1.35.5"
+                  }
+                ],
+                "repo": {
+                  "chart": "sfs-kaas",
+                  "repoURL": "ghcr.io/super-phenix/charts",
+                  "targetRevision": "0.11.0"
+                }
+              }
             }
           }
         }
@@ -5155,6 +5298,64 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
 </pre>
 </td>
 			<td>Permify endpoint used for authorization checks.</td>
+		</tr>
+		<tr>
+			<td>apps.superphenix-api.values.config.productsConfig.argoApp.kubernetes.versions</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "0.0.0": {
+    "kubeVersions": [
+      {
+        "version": "v1.36.3"
+      },
+      {
+        "version": "v1.35.5"
+      }
+    ],
+    "repo": {
+      "chart": "sfs-kaas",
+      "repoURL": "ghcr.io/super-phenix/charts",
+      "targetRevision": "0.6.3"
+    }
+  },
+  "0.10.0": {
+    "kubeVersions": [
+      {
+        "version": "v1.36.3"
+      },
+      {
+        "version": "v1.35.5"
+      }
+    ],
+    "repo": {
+      "chart": "sfs-kaas",
+      "repoURL": "ghcr.io/super-phenix/charts",
+      "targetRevision": "0.10.0"
+    }
+  },
+  "0.11.0": {
+    "kubeVersions": [
+      {
+        "version": "v1.37.2"
+      },
+      {
+        "version": "v1.36.3"
+      },
+      {
+        "version": "v1.35.5"
+      }
+    ],
+    "repo": {
+      "chart": "sfs-kaas",
+      "repoURL": "ghcr.io/super-phenix/charts",
+      "targetRevision": "0.11.0"
+    }
+  }
+}
+</pre>
+</td>
+			<td>KaaS profiles keyed by the minimum SPX version of the AZ they apply to. An AZ uses the profile with the highest key lower than or equal to its version.</td>
 		</tr>
 		<tr>
 			<td>apps.superphenix-api.values.ingress</td>
@@ -5421,7 +5622,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     },
     "deployment": {
       "enabled": true,
-      "kind": "DaemonSet"
+      "kind": "DaemonSet",
+      "terminationGracePeriodSeconds": 240
     },
     "extraObjects": [
       "apiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: superphenix-self-signed\nspec:\n  commonName: superphenix-self-signed\n  secretName: superphenix-self-signed\n  duration: 168h\n  renewBefore: 24h\n  issuerRef:\n    name: selfsigned\n    kind: ClusterIssuer\n"
@@ -5500,7 +5702,15 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
         "port": 80
       },
       "websecure": {
-        "port": 443
+        "port": 443,
+        "transport": {
+          "lifeCycle": {
+            "graceTimeOut": "3m"
+          },
+          "respondingTimeouts": {
+            "readTimeout": "1h"
+          }
+        }
       }
     },
     "providers": {
@@ -5509,6 +5719,9 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       },
       "kubernetesIngressNGINX": {
         "enabled": true,
+        "proxyBodySize": 104857600,
+        "proxyReadTimeout": 36000,
+        "proxySendTimeout": 36000,
         "watchIngressWithoutClass": true
       }
     },
