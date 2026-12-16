@@ -96,7 +96,7 @@ vpcs:
   #  # -- VPCs peered with this VPC, at most 16. The peer must declare the peering too.
   #  # Both VPCs must be in the same location. The connection IPs are picked in 169.254.0.0/16 for IPv4
   #  # and in the ULA fd00:169:254::/48 for IPv6 (169.254.X.Y/P becomes fd00:169:254::XXYY/96+P), the
-  #  # families follow the protocol of the subnets of the VPC (both if it has none in these values).
+  #  # link is always dual-stack.
   #  # @section -- Default VPC
   #  peerings:
   #    # -- Peer VPC: its localID if it belongs to the project, its effectiveID (spx-<uuid>) otherwise

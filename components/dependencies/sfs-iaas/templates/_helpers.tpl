@@ -84,10 +84,10 @@ effectiveIDs (sorted, so both sides compute the same one); the VPC with the lowe
 takes the first address, the other the second. 169.254.0.0/24 and 169.254.255.0/24 (reserved by
 RFC 3927) and 169.254.169.0/24 (metadata services) are never used.
 
-The families of the link follow the protocol of the subnets of the VPC (IPv4, IPv6 or Dual, both
-when the VPC has no subnet in the values). The IPv6 link uses the ULA fd00:169:254::/48, reserved
-for peerings: it is the image of the IPv4 link, 169.254.X.Y/P giving fd00:169:254::XXYY/(96+P),
-so the overrides below and the overlap checks apply to both families.
+The link is always dual-stack, whatever the protocol of the subnets of the VPC: an unused address
+is harmless, and the link does not change when subnets are added. The IPv6 link uses the ULA
+fd00:169:254::/48, reserved for peerings: it is the image of the IPv4 link, 169.254.X.Y/P giving
+fd00:169:254::XXYY/(96+P), so the overrides below and the overlap checks apply to both families.
 
 The range can be overridden with .range (a /30 of 169.254.0.0/16, the addresses are still
 assigned by effectiveID order), or both addresses with .localConnectIP (169.254.x.y/z, z between
@@ -118,19 +118,12 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{- $ipv6CIDR := "^[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$" }}
 {{- $ranges := list }}
 
-{{- $families := include "sfs-iaas.vpcFamilies" (dict "root" $root "localID" $localID "vpc" $vpc) | fromYaml }}
-{{- $ipv4 := $families.ipv4 }}
-{{- $ipv6 := $families.ipv6 }}
-{{- if and $peerings (not (or $ipv4 $ipv6)) }}
-{{-   fail (printf "vpcs.%s: the protocol of its subnets must be IPv4, IPv6 or Dual to peer it" $localID) }}
-{{- end }}
 {{- $result := list }}
 {{- range $index, $peering := $peerings }}
 {{-   $ref := required (printf "vpcs.%s.peerings[%d].vpc is required" $localID $index) $peering.vpc | toString }}
 
 {{- /* Resolve the peer: a VPC of the project or an effectiveID */}}
 {{-   $peerID := "" }}
-{{-   $peerFamilies := dict "ipv4" true "ipv6" true }}
 {{-   if hasKey ($root.Values.vpcs | default dict) $ref }}
 {{-     $peer := get $root.Values.vpcs $ref }}
 {{-     if ne (toString $peer.location) (toString $vpc.location) }}
@@ -146,7 +139,6 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-       fail (printf "vpcs.%s.peerings[%d]: VPC %s must also declare a peering to %s" $localID $index $ref $localID) }}
 {{-     end }}
 {{-     $peerID = include "sfs-iaas.spxEID" (dict "projectID" $root.Values.projectID "localID" $ref) }}
-{{-     $peerFamilies = include "sfs-iaas.vpcFamilies" (dict "root" $root "localID" $ref "vpc" $peer) | fromYaml }}
 {{-   else if regexMatch "^spx-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $ref }}
 {{-     $peerID = $ref }}
 {{-   else }}
@@ -237,17 +229,9 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-   end }}
 {{-   $ranges = append $ranges (dict "start" $start "size" $size "ref" $ref) }}
 {{- /* The IPv6 link is the image of the IPv4 one in fd00:169:254::/112: 169.254.X.Y/P is fd00:169:254::XXYY/(96+P) */}}
-{{-   $localConnectIPs := list }}
-{{-   $nextHopIP := "" }}
-{{-   $nextHopIP6 := "" }}
-{{-   if $ipv4 }}
-{{-     $localConnectIPs = append $localConnectIPs (printf "169.254.%d.%d/%d" (div $localValue 256) (mod $localValue 256) $prefix) }}
-{{-     $nextHopIP = printf "169.254.%d.%d" (div $peerValue 256) (mod $peerValue 256) }}
-{{-   end }}
-{{-   if $ipv6 }}
-{{-     $localConnectIPs = append $localConnectIPs (printf "fd00:169:254::%x/%d" $localValue (add 96 $prefix)) }}
-{{-     $nextHopIP6 = printf "fd00:169:254::%x" $peerValue }}
-{{-   end }}
+{{-   $localConnectIP := printf "169.254.%d.%d/%d,fd00:169:254::%x/%d" (div $localValue 256) (mod $localValue 256) $prefix $localValue (add 96 $prefix) }}
+{{-   $nextHopIP := printf "169.254.%d.%d" (div $peerValue 256) (mod $peerValue 256) }}
+{{-   $nextHopIP6 := printf "fd00:169:254::%x" $peerValue }}
 
 {{- /* CIDRs routed through the peering */}}
 {{-   $routes := $peering.routes | default list }}
@@ -258,53 +242,16 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-   range $routes }}
 {{-     $route := toString . }}
 {{-     if regexMatch $ipv4CIDR $route }}
-{{-       if not $ipv4 }}
-{{-         fail (printf "vpcs.%s.peerings[%d].routes: %s is IPv4 but the subnets of the VPC are IPv6 only" $localID $index $route) }}
-{{-       end }}
-{{-       if not $peerFamilies.ipv4 }}
-{{-         fail (printf "vpcs.%s.peerings[%d].routes: %s is IPv4 but the subnets of VPC %s are IPv6 only" $localID $index $route $ref) }}
-{{-       end }}
 {{-       $resolvedRoutes = append $resolvedRoutes (dict "cidr" $route "nextHopIP" $nextHopIP) }}
 {{-     else if regexMatch $ipv6CIDR $route }}
-{{-       if not $ipv6 }}
-{{-         fail (printf "vpcs.%s.peerings[%d].routes: %s is IPv6 but the subnets of the VPC are IPv4 only" $localID $index $route) }}
-{{-       end }}
-{{-       if not $peerFamilies.ipv6 }}
-{{-         fail (printf "vpcs.%s.peerings[%d].routes: %s is IPv6 but the subnets of VPC %s are IPv4 only" $localID $index $route $ref) }}
-{{-       end }}
 {{-       $resolvedRoutes = append $resolvedRoutes (dict "cidr" $route "nextHopIP" $nextHopIP6) }}
 {{-     else }}
 {{-       fail (printf "vpcs.%s.peerings[%d].routes: %q is not an IPv4 or IPv6 CIDR" $localID $index $route) }}
 {{-     end }}
 {{-   end }}
 
-{{-   $result = append $result (dict "remoteVpc" $peerID "localConnectIP" (join "," $localConnectIPs) "routes" $resolvedRoutes) }}
+{{-   $result = append $result (dict "remoteVpc" $peerID "localConnectIP" $localConnectIP "routes" $resolvedRoutes) }}
 {{- end }}
 {{- toYaml (dict "peerings" $result) }}
 {{- end }}
 
-{{/*
-Returns the IP families of a VPC as YAML: {"ipv4": bool, "ipv6": bool}. They are those of the
-subnets of the VPC in its location (protocol IPv4, IPv6 or Dual, Dual by default), both when the
-VPC has no subnet in the values: its subnets may be created through the Superphenix API.
-
-Usage: include "sfs-iaas.vpcFamilies" (dict "root" $ "localID" $localID "vpc" $vpc)
-*/}}
-{{- define "sfs-iaas.vpcFamilies" -}}
-{{- $ipv4 := false }}
-{{- $ipv6 := false }}
-{{- $hasSubnet := false }}
-{{- range $subnetID, $subnet := .root.Values.subnets | default dict }}
-{{-   if and (eq (toString $subnet.vpc) $.localID) (eq (toString $subnet.location) (toString $.vpc.location)) }}
-{{-     $hasSubnet = true }}
-{{-     $protocol := $subnet.protocol | default "Dual" }}
-{{-     if has $protocol (list "IPv4" "Dual") }}
-{{-       $ipv4 = true }}
-{{-     end }}
-{{-     if has $protocol (list "IPv6" "Dual") }}
-{{-       $ipv6 = true }}
-{{-     end }}
-{{-   end }}
-{{- end }}
-{{- toYaml (dict "ipv4" (or $ipv4 (not $hasSubnet)) "ipv6" (or $ipv6 (not $hasSubnet))) }}
-{{- end }}
