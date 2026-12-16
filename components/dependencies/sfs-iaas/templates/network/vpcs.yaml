@@ -25,13 +25,6 @@ spec:
   {{- end }}
   {{- end }}
 
-  {{- $hasPeeringRoutes := false }}
-  {{- range $peerings }}
-    {{- if .routes }}
-      {{- $hasPeeringRoutes = true }}
-    {{- end }}
-  {{- end }}
-
   {{- $hasNatGateway := false }}
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}
     {{- if eq $localID $subnet.vpc }}
@@ -42,20 +35,10 @@ spec:
     {{- end }}
   {{- end }}
 
-  {{- if or $hasNatGateway $vpc.staticRoutes $hasPeeringRoutes }}
+  {{- if or $hasNatGateway $vpc.staticRoutes }}
   staticRoutes:
   {{- with $vpc.staticRoutes }}
   {{- . | toYaml | nindent 2 }}
-  {{- end }}
-
-  {{- range $peerings }}
-  {{- $peering := . }}
-  {{- range .routes }}
-  # Route traffic to the peered VPC '{{ $peering.remoteVpc }}'
-  - cidr: {{ .cidr | quote }}
-    nextHopIP: {{ .nextHopIP | quote }}
-    policy: policyDst
-  {{- end }}
   {{- end }}
 
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}

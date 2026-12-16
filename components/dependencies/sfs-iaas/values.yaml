@@ -96,14 +96,11 @@ vpcs:
   #  # -- VPCs peered with this VPC, at most 16. The peer must declare the peering too.
   #  # Both VPCs must be in the same location. The connection IPs are picked in 169.254.0.0/16 for IPv4
   #  # and in the ULA fd00:169:254::/48 for IPv6 (169.254.X.Y/P becomes fd00:169:254::XXYY/96+P), the
-  #  # link is always dual-stack.
+  #  # link is always dual-stack. No route is added: add staticRoutes towards the address of the peer.
   #  # @section -- Default VPC
   #  peerings:
   #    # -- Peer VPC: its localID if it belongs to the project, its effectiveID (spx-<uuid>) otherwise
   #  - vpc: "other-vpc"
-  #    # -- IPv4/IPv6 CIDRs routed to the peer VPC (usually the CIDRs of its subnets)
-  #    routes:
-  #    - "10.33.0.0/16"
   #    # -- Overrides the /30 of the peering, picked from a hash of the two VPCs by default, the IPv6
   #    # range follows it.
   #    # The peer must set the same range. Mutually exclusive with localConnectIP/remoteConnectIP

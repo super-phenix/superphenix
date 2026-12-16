@@ -74,7 +74,7 @@ replication.superphenix.net/classSelector: {{ $class | quote }}
 {{- end }}
 
 {{/*
-Returns the peerings of a VPC as YAML: {"peerings": [{"remoteVpc", "localConnectIP", "routes": [{"cidr", "nextHopIP"}]}]}
+Returns the peerings of a VPC as YAML: {"peerings": [{"remoteVpc", "localConnectIP"}]}
 
 A peer is referenced by its localID when it belongs to the project, or by its effectiveID otherwise.
 Kube-OVN connects the two VPC routers with a pair of router ports that must sit in the same
@@ -113,9 +113,7 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{- fail (printf "vpcs.%s.peerings has %d peers, at most %d are allowed" $localID (len $peerings) $maxPeerings) }}
 {{- end }}
 {{- $digits := "0123456789abcdef" }}
-{{- $ipv4CIDR := "^(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})(\\.(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})){3}/([0-9]|[12][0-9]|3[0-2])$" }}
 {{- $peers := dict }}
-{{- $ipv6CIDR := "^[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$" }}
 {{- $ranges := list }}
 
 {{- $result := list }}
@@ -187,7 +185,7 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-       fail (printf "vpcs.%s.peerings[%d]: localConnectIP %s and remoteConnectIP %s must be two different addresses of the same network" $localID $index $local $remote) }}
 {{-     end }}
 {{-     range (list $localValue $peerValue) }}
-{{-       if has (mod . $size) (list 0 (sub $size 1)) }}
+{{-       if or (eq (mod . $size) 0) (eq (mod . $size) (sub $size 1)) }}
 {{-         fail (printf "vpcs.%s.peerings[%d]: %s is the network or broadcast address of %s" $localID $index (printf "169.254.%d.%d" (div . 256) (mod . 256)) $local) }}
 {{-       end }}
 {{-     end }}
@@ -218,7 +216,6 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-       $start = add (mul $third 256) (mul (mod $block 64) 4) }}
 {{-     end }}
 {{-     $localValue = add $start (ternary 1 2 $first) }}
-{{-     $peerValue = add $start (ternary 2 1 $first) }}
 {{-   end }}
 
 {{- /* The networks of the peerings of a VPC cannot overlap */}}
@@ -230,27 +227,7 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-   $ranges = append $ranges (dict "start" $start "size" $size "ref" $ref) }}
 {{- /* The IPv6 link is the image of the IPv4 one in fd00:169:254::/112: 169.254.X.Y/P is fd00:169:254::XXYY/(96+P) */}}
 {{-   $localConnectIP := printf "169.254.%d.%d/%d,fd00:169:254::%x/%d" (div $localValue 256) (mod $localValue 256) $prefix $localValue (add 96 $prefix) }}
-{{-   $nextHopIP := printf "169.254.%d.%d" (div $peerValue 256) (mod $peerValue 256) }}
-{{-   $nextHopIP6 := printf "fd00:169:254::%x" $peerValue }}
-
-{{- /* CIDRs routed through the peering */}}
-{{-   $routes := $peering.routes | default list }}
-{{-   if not (kindIs "slice" $routes) }}
-{{-     fail (printf "vpcs.%s.peerings[%d].routes must be a list" $localID $index) }}
-{{-   end }}
-{{-   $resolvedRoutes := list }}
-{{-   range $routes }}
-{{-     $route := toString . }}
-{{-     if regexMatch $ipv4CIDR $route }}
-{{-       $resolvedRoutes = append $resolvedRoutes (dict "cidr" $route "nextHopIP" $nextHopIP) }}
-{{-     else if regexMatch $ipv6CIDR $route }}
-{{-       $resolvedRoutes = append $resolvedRoutes (dict "cidr" $route "nextHopIP" $nextHopIP6) }}
-{{-     else }}
-{{-       fail (printf "vpcs.%s.peerings[%d].routes: %q is not an IPv4 or IPv6 CIDR" $localID $index $route) }}
-{{-     end }}
-{{-   end }}
-
-{{-   $result = append $result (dict "remoteVpc" $peerID "localConnectIP" $localConnectIP "routes" $resolvedRoutes) }}
+{{-   $result = append $result (dict "remoteVpc" $peerID "localConnectIP" $localConnectIP) }}
 {{- end }}
 {{- toYaml (dict "peerings" $result) }}
 {{- end }}
