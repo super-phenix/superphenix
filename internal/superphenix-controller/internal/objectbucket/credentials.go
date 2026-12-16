@@ -44,14 +44,13 @@ func GetCredentials(ctx context.Context, namespace, effectiveId string) (Credent
 	}
 
 	ob := resolveOBEndpoint(ctx, obc)
-	// The OB is authoritative; before it is bound fall back to the OBC, which
-	// carries the generated name as soon as the provisioner picked it.
+	// The OB is authoritative. If it can't be read, fall back to the OBC
+	// spec.bucketName: we set it to the effective ID, or, with nameOverride,
+	// the provisioner writes "<nameOverride>-<uuid>" there before provisioning.
+	// Never guess the effective ID, it is wrong for generated names.
 	bucketName := ob.BucketName
 	if bucketName == "" {
 		bucketName, _, _ = unstructured.NestedString(obc.Object, "spec", "bucketName")
-	}
-	if bucketName == "" {
-		bucketName = effectiveId
 	}
 
 	return Credentials{

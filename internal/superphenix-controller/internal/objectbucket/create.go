@@ -42,8 +42,9 @@ func (info *CreateBucketInfo) CreateBucket(ctx context.Context, namespace string
 		"storageClassName": storageClassName,
 	}
 	// bucketName takes precedence over generateBucketName in the provisioner,
-	// so only one of them is set. The provisioner writes the generated name
-	// back into spec.bucketName once it has picked it.
+	// so only one of them is set. With generateBucketName, the provisioner
+	// composes "<nameOverride>-<uuid>" and writes it into spec.bucketName
+	// before provisioning; generateBucketName itself is left untouched.
 	if info.General.NameOverride != "" {
 		spec["generateBucketName"] = info.General.NameOverride
 	} else {

@@ -29,7 +29,7 @@ metadata:
     superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $bucket.name | quote }}
 spec:
-  {{- /* nameOverride maps to the OBC generateBucketName. bucketName and generateBucketName are mutually exclusive, the provisioner writes the generated name back into bucketName. */}}
+  {{- /* nameOverride maps to the OBC generateBucketName. bucketName and generateBucketName are mutually exclusive, the provisioner composes "<nameOverride>-<uuid>" and writes it into bucketName, generateBucketName is left untouched. */}}
   {{- if $bucket.nameOverride }}
   generateBucketName: {{ $bucket.nameOverride | quote }}
   {{- else }}
