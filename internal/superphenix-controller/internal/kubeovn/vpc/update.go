@@ -2,6 +2,7 @@ package vpc
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/informers"
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/models/view"
@@ -22,7 +23,11 @@ const (
 )
 
 type UpdateVPCInfo struct {
-	StaticRoutes []view.StaticRoute `json:"staticRoutes"`
+	// StaticRoutes replaces the static routes of the VPC, they are kept when absent
+	StaticRoutes *[]view.StaticRoute `json:"staticRoutes"`
+	// Peerings replaces the peerings of the VPC, they are kept when absent and all removed when empty.
+	// No static route is added: route the traffic towards the next hop of the links with StaticRoutes
+	Peerings *[]PeeringInput `json:"peerings"`
 }
 
 func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string) error {
@@ -43,7 +48,101 @@ func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string
 		return err
 	}
 
-	return updateVPC(ctx, vpc, namespace, name, info.StaticRoutes)
+	original := vpc.DeepCopy()
+
+	var planned []plannedPeering
+	if info.Peerings != nil {
+		planned, err = planPeerings(vpc, *info.Peerings, projectVPCs(namespace))
+		if err != nil {
+			log.Warn().Err(err).Str("name", name).Msg("Invalid VPC peerings")
+			return err
+		}
+		if err := applyPeerings(vpc, planned); err != nil {
+			log.Error().Err(err).Str("name", name).Msg("Failed to apply VPC peerings")
+			return err
+		}
+	}
+
+	// The static routes are validated against the new peerings even when they are kept: a peering cannot be
+	// removed while a static route goes through it
+	staticRoutes := currentStaticRoutes(vpc)
+	if info.StaticRoutes != nil {
+		staticRoutes = *info.StaticRoutes
+	}
+	if err := updateVPC(ctx, vpc, namespace, name, staticRoutes); err != nil {
+		return err
+	}
+
+	if err := declareReciprocals(ctx, vpc.Name, planned); err != nil {
+		log.Error().Err(err).Str("name", name).Msg("Failed to declare the reciprocal peerings, rolling back the peerings of the VPC")
+		rollbackPeerings(ctx, original)
+		return err
+	}
+	return nil
+}
+
+// currentStaticRoutes returns the static routes of a VPC, as given to updateVPC
+func currentStaticRoutes(vpc *v1.Vpc) []view.StaticRoute {
+	routes := make([]view.StaticRoute, 0, len(vpc.Spec.StaticRoutes))
+	for _, sr := range vpc.Spec.StaticRoutes {
+		if sr == nil {
+			continue
+		}
+		routes = append(routes, view.StaticRoute{
+			Policy:     sr.Policy,
+			CIDR:       sr.CIDR,
+			NextHopIP:  sr.NextHopIP,
+			RouteTable: sr.RouteTable,
+		})
+	}
+	return routes
+}
+
+// declareReciprocals declares the reciprocal internal peerings on their peers
+func declareReciprocals(ctx context.Context, selfID string, planned []plannedPeering) error {
+	for _, p := range planned {
+		if !p.input.Reciprocal {
+			continue
+		}
+		peer, err := config.KubeOvnClient.KubeovnV1().Vpcs().Get(ctx, p.peerID, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("failed to get VPC %s to declare the peering: %w", p.peerID, err)
+		}
+		if findPeering(peer, selfID) != nil {
+			continue
+		}
+		peering, stored := p.reciprocal(selfID)
+		if err := addPeering(peer, peering, stored); err != nil {
+			return err
+		}
+		if _, err := config.KubeOvnClient.KubeovnV1().Vpcs().Update(ctx, peer, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("failed to declare the peering on VPC %s: %w", p.peerID, err)
+		}
+	}
+	return nil
+}
+
+// rollbackPeerings restores the peerings of a VPC after a failed reciprocal declaration, best effort
+func rollbackPeerings(ctx context.Context, original *v1.Vpc) {
+	log := logger.GetLogger(ctx)
+	vpc, err := config.KubeOvnClient.KubeovnV1().Vpcs().Get(ctx, original.Name, metav1.GetOptions{})
+	if err != nil {
+		log.Error().Err(err).Str("name", original.Name).Msg("Failed to get VPC to roll back its peerings")
+		return
+	}
+	vpc.Spec.VpcPeerings = original.Spec.VpcPeerings
+	vpc.Spec.StaticRoutes = original.Spec.StaticRoutes
+	if raw, ok := original.Annotations[PeeringsAnnotation]; ok {
+		if vpc.Annotations == nil {
+			vpc.Annotations = map[string]string{}
+		}
+		vpc.Annotations[PeeringsAnnotation] = raw
+	} else {
+		delete(vpc.Annotations, PeeringsAnnotation)
+	}
+	if _, err := config.KubeOvnClient.KubeovnV1().Vpcs().Update(ctx, vpc, metav1.UpdateOptions{}); err != nil {
+		log.Error().Err(err).Str("name", original.Name).Msg("Failed to roll back the peerings of the VPC")
+	}
 }
 
 // updateVPC take a list of new staticRoutes and compare them with all default staticRoutes implemented by VpcNatGateway
@@ -58,7 +157,7 @@ func updateVPC(ctx context.Context, vpc *v1.Vpc, namespace, name string, staticR
 
 	// Fetch all subnet associated to this vpc
 	subnets := listBatchSubnet(ctx, namespace, name)
-	srList, err := parseStaticRoutes(ctx, subnets, staticRoutes, natGwSR)
+	srList, err := parseStaticRoutes(ctx, subnets, staticRoutes, natGwSR, peeringLinks(vpc.Spec.VpcPeerings))
 	if err != nil {
 		log.Error().Err(err).Msg("Failed parse Static Routes")
 		return err

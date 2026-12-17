@@ -2,6 +2,7 @@ package kubeovn
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"net/http"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/k8s"
@@ -35,6 +36,8 @@ func VPCEndpoint(router chi.Router) {
 
 			r.Post("/", updateVPC)
 			r.Delete("/", deleteVPC)
+
+			r.Get("/peering/candidates", listPeeringCandidates)
 		})
 	})
 }
@@ -190,7 +193,7 @@ func createVPC(w http.ResponseWriter, r *http.Request) {
 //	@Success		200
 //	@Failure		400
 //	@Failure		500
-//	@Router			/{orgId}/{projectId}/vpc [post]
+//	@Router			/{orgId}/{projectId}/vpc/{effectiveId} [post]
 func updateVPC(w http.ResponseWriter, r *http.Request) {
 	log := logger.GetLogger(r.Context())
 	namespaceParam := utils.GetRequestNamespace(r)
@@ -212,6 +215,12 @@ func updateVPC(w http.ResponseWriter, r *http.Request) {
 		if errors.IsNotFound(err) {
 			log.Err(err).Msg("Resource not found")
 			httpError.Http(w, r, http.StatusNotFound).Msg("Resource not found")
+			return
+		}
+		var validationErr vpc.ValidationError
+		if stderrors.As(err, &validationErr) {
+			log.Warn().Err(err).Msg("Invalid vpc update")
+			httpError.Http(w, r, http.StatusBadRequest).Msg(err.Error())
 			return
 		}
 		log.Error().Err(err).Msg("Failed to update vpc")
@@ -256,4 +265,38 @@ func deleteVPC(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.WriteHeader(http.StatusOK)
 	}
+}
+
+// listPeeringCandidates
+//
+//	@Summary		List the VPCs a VPC can peer internally with
+//	@Description	List the VPCs of the same project in this AZ, other than the VPC itself
+//	@Tags			v1, VPC
+//	@Produce		json
+//	@Param			orgId		path	string					true	"Organization ID"
+//	@Param			projectId	path	string					true	"Project ID"
+//	@Param			effectiveId	path	string					true	"VPC Effective ID"
+//	@Success		200			{array}	view.PeeringCandidate	"Candidates"
+//	@Failure		404
+//	@Failure		500
+//	@Router			/{orgId}/{projectId}/vpc/{effectiveId}/peering/candidates [get]
+func listPeeringCandidates(w http.ResponseWriter, r *http.Request) {
+	log := logger.GetLogger(r.Context())
+	namespaceParam := utils.GetRequestNamespace(r)
+	effectiveId := chi.URLParam(r, "effectiveId")
+
+	candidates, err := vpc.ListPeeringCandidates(r.Context(), namespaceParam, effectiveId)
+	if errors.IsNotFound(err) {
+		log.Err(err).Msg("Resource not found")
+		httpError.Http(w, r, http.StatusNotFound).Msg("Resource not found")
+		return
+	}
+	if err != nil {
+		log.Err(err).Msg("failed to list peering candidates")
+		httpError.Http(w, r, http.StatusInternalServerError).Msg("failed to list peering candidates")
+		return
+	}
+
+	b, _ := json.Marshal(candidates)
+	ch.Data(w, http.StatusOK, ch.MIMEJSON, b)
 }

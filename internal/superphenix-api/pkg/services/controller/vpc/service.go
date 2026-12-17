@@ -22,6 +22,7 @@ type API interface {
 	CreateVPC(http.ResponseWriter, *http.Request)
 	UpdateVPC(http.ResponseWriter, *http.Request)
 	DeleteVPC(http.ResponseWriter, *http.Request)
+	ListVPCPeeringCandidates(http.ResponseWriter, *http.Request)
 }
 
 // Service is the default implementation of API.
@@ -47,6 +48,7 @@ func Module(cfg *config.Config, s API) router.Module {
 			router.Get("/{projectId}/vpc", s.ListVPCs),
 			router.Get("/{az}/{projectId}/vpc", s.ListAZVPCs),
 			router.Get("/{az}/{projectId}/vpc/{effectiveId}", s.GetVPC),
+			router.Get("/{az}/{projectId}/vpc/{effectiveId}/peering/candidates", s.ListVPCPeeringCandidates),
 		},
 		Groups: []router.Group{{
 			Middlewares: []router.Middleware{vpcWrite},

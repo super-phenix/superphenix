@@ -179,6 +179,13 @@ func parseSubnetCIDR(protocol, cidr string) (string, string, error) {
 }
 
 func isCIDRAllowed(network *net.IPNet) bool {
+	// Check if CIDR overlaps a reserved range
+	for _, reservedCIDR := range reservedCIDRs {
+		if utils.ContainsNet(reservedCIDR, network) || utils.ContainsNet(network, reservedCIDR) {
+			return false
+		}
+	}
+
 	// Check if CIDR is allowed
 	for _, allowedCIDR := range allowedCIDRs {
 		if utils.ContainsNet(allowedCIDR, network) {
