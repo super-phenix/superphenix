@@ -2,11 +2,21 @@ package subnet
 
 import (
 	"net"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 )
+
+func TestMain(m *testing.M) {
+	if err := config.LoadDefaults(); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 func TestParseNetworkInfo(t *testing.T) {
 	tests := []struct {
@@ -305,5 +315,88 @@ func TestIsCIDRAllowed(t *testing.T) {
 				t.Errorf("isCIDRAllowed() = %v, want %v", got, tt.allowed)
 			}
 		})
+	}
+}
+
+func TestIsCIDRAllowedOverride(t *testing.T) {
+	old := config.Global.ProductsConfig.Subnets.AllowedNetworks
+	t.Cleanup(func() { config.Global.ProductsConfig.Subnets.AllowedNetworks = old })
+
+	_, custom, _ := net.ParseCIDR("100.64.0.0/10")
+	config.Global.ProductsConfig.Subnets.AllowedNetworks = []*net.IPNet{custom}
+
+	for cidr, want := range map[string]bool{
+		"100.64.1.0/24":  true,
+		"10.0.0.0/24":    false,
+		"192.168.1.0/24": false,
+	} {
+		_, ipNet, _ := net.ParseCIDR(cidr)
+		if got := isCIDRAllowed(ipNet); got != want {
+			t.Errorf("isCIDRAllowed(%s) = %v, want %v", cidr, got, want)
+		}
+	}
+}
+
+func TestValidateCIDR(t *testing.T) {
+	tests := []struct {
+		name    string
+		cidr    string
+		wantErr string
+	}{
+		{"allowed IPv4", "10.1.0.0/16", ""},
+		{"allowed IPv6 outside the reserved range", "fd00:1::/64", ""},
+		{"allowed IPv6 next to the reserved range", "fd00:169:255::/64", ""},
+		{"not allowed", "8.8.8.0/24", "not in allowed CIDRs"},
+		{"inside a reserved range", "fd00:169:254:1::/64", "overlaps reserved CIDR fd00:169:254::/48"},
+		{"equal to a reserved range", "fd00:169:254::/48", "overlaps reserved CIDR fd00:169:254::/48"},
+		{"containing a reserved range", "fd00::/16", "overlaps reserved CIDR fd00:169:254::/48"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ipNet, err := net.ParseCIDR(tt.cidr)
+			if err != nil {
+				t.Fatalf("ParseCIDR(%s): %v", tt.cidr, err)
+			}
+			err = validateCIDR(ipNet)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("validateCIDR(%s) = %v, want nil", tt.cidr, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("validateCIDR(%s) = %v, want error containing %q", tt.cidr, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A reserved range inside the allowed ones must also be enforced for IPv4.
+func TestValidateCIDRReservedOverride(t *testing.T) {
+	subnets := &config.Global.ProductsConfig.Subnets
+	oldAllowed, oldReserved := subnets.AllowedNetworks, subnets.ReservedNetworks
+	t.Cleanup(func() { subnets.AllowedNetworks, subnets.ReservedNetworks = oldAllowed, oldReserved })
+
+	_, allowed, _ := net.ParseCIDR("10.0.0.0/8")
+	_, reserved, _ := net.ParseCIDR("10.32.0.0/16")
+	subnets.AllowedNetworks = []*net.IPNet{allowed}
+	subnets.ReservedNetworks = []*net.IPNet{reserved}
+
+	for cidr, wantOK := range map[string]bool{
+		"10.1.0.0/16":  true,
+		"10.32.5.0/24": false,
+		"10.0.0.0/8":   false,
+	} {
+		_, ipNet, _ := net.ParseCIDR(cidr)
+		if err := validateCIDR(ipNet); (err == nil) != wantOK {
+			t.Errorf("validateCIDR(%s) = %v, want ok=%v", cidr, err, wantOK)
+		}
+	}
+
+	subnets.ReservedNetworks = nil
+	_, ipNet, _ := net.ParseCIDR("10.32.5.0/24")
+	if err := validateCIDR(ipNet); err != nil {
+		t.Errorf("validateCIDR(%s) with no reserved ranges = %v, want nil", ipNet, err)
 	}
 }

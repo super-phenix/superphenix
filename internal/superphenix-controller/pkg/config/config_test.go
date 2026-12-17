@@ -2,6 +2,7 @@ package config
 
 import (
 	"maps"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,8 +14,8 @@ func loadTestDefaults(t *testing.T) {
 
 	Global = Config{}
 	v.SetConfigType("yaml")
-	if err := loadDefaults(); err != nil {
-		t.Fatalf("loadDefaults() returned an unexpected error: %v", err)
+	if err := LoadDefaults(); err != nil {
+		t.Fatalf("LoadDefaults() returned an unexpected error: %v", err)
 	}
 }
 
@@ -213,4 +214,123 @@ productsConfig:
 			}
 		})
 	}
+}
+
+func TestSubnetCidrsLoad(t *testing.T) {
+	defaults := []string{
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+		"224.0.0.0/4", "240.0.0.0/4", "fc00::/7", "64:ff9b:1::/48",
+	}
+
+	defaultReserved := []string{"198.18.0.0/16", "fd00:169:254::/48"}
+
+	tests := []struct {
+		name         string
+		raw          string
+		want         []string
+		wantReserved []string
+		wantErr      bool
+	}{
+		{
+			name:         "defaults",
+			raw:          "azName: az1\n",
+			want:         defaults,
+			wantReserved: defaultReserved,
+		},
+		{
+			name: "user reserved list replaces the defaults",
+			raw: `
+productsConfig:
+  subnets:
+    reservedCidrs:
+      - 10.32.0.0/16
+`,
+			want:         defaults,
+			wantReserved: []string{"10.32.0.0/16"},
+		},
+		{
+			name: "empty reserved list is accepted",
+			raw: `
+productsConfig:
+  subnets:
+    reservedCidrs: []
+`,
+			want:         defaults,
+			wantReserved: []string{},
+		},
+		{
+			name: "invalid reserved CIDR is rejected",
+			raw: `
+productsConfig:
+  subnets:
+    reservedCidrs:
+      - not-a-cidr
+`,
+			wantErr: true,
+		},
+		{
+			name: "user list replaces the defaults",
+			raw: `
+productsConfig:
+  subnets:
+    allowedCidrs:
+      - 100.64.0.0/10
+      - 2001:db8::/32
+`,
+			want:         []string{"100.64.0.0/10", "2001:db8::/32"},
+			wantReserved: defaultReserved,
+		},
+		{
+			name: "invalid CIDR is rejected",
+			raw: `
+productsConfig:
+  subnets:
+    allowedCidrs:
+      - not-a-cidr
+`,
+			wantErr: true,
+		},
+		{
+			name: "empty list is rejected",
+			raw: `
+productsConfig:
+  subnets:
+    allowedCidrs: []
+`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loadTestDefaults(t)
+			if err := loadTestUserConfig(t, tt.raw); err != nil {
+				t.Fatalf("Unmarshal() returned an unexpected error: %v", err)
+			}
+
+			err := parseSubnetCidrs()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseSubnetCidrs() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+
+			subnets := Global.ProductsConfig.Subnets
+			if got := networkStrings(subnets.AllowedNetworks); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("allowed networks = %v, want %v", got, tt.want)
+			}
+			if got := networkStrings(subnets.ReservedNetworks); !reflect.DeepEqual(got, tt.wantReserved) {
+				t.Errorf("reserved networks = %v, want %v", got, tt.wantReserved)
+			}
+		})
+	}
+}
+
+func networkStrings(networks []*net.IPNet) []string {
+	out := make([]string, 0, len(networks))
+	for _, n := range networks {
+		out = append(out, n.String())
+	}
+	return out
 }

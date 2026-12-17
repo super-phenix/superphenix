@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
+	k8sNet "k8s.io/utils/net"
 )
 
 const (
@@ -141,6 +143,14 @@ type Config struct {
 		Subnets struct {
 			Mtu              int  `yaml:"mtu"`
 			MtuAutodetection bool `yaml:"mtuAutodetection"`
+			// AllowedCidrs lists the ranges customer subnets must fit in.
+			AllowedCidrs []string `yaml:"allowedCidrs"`
+			// AllowedNetworks is AllowedCidrs parsed at load time.
+			AllowedNetworks []*net.IPNet `yaml:"-" mapstructure:"-"`
+			// ReservedCidrs lists the ranges customer subnets must not overlap.
+			ReservedCidrs []string `yaml:"reservedCidrs"`
+			// ReservedNetworks is ReservedCidrs parsed at load time.
+			ReservedNetworks []*net.IPNet `yaml:"-" mapstructure:"-"`
 		} `yaml:"subnets"`
 	} `yaml:"productsConfig"`
 
@@ -222,6 +232,17 @@ productsConfig:
   subnets:
     mtu: 1500
     mtuAutodetection: true
+    allowedCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 224.0.0.0/4
+      - 240.0.0.0/4
+      - fc00::/7
+      - 64:ff9b:1::/48
+    reservedCidrs:
+      - 198.18.0.0/16
+      - fd00:169:254::/48
 disableEditionForResourcesByLabels:
   - key: "app.kubernetes.io/name"
     value: "sfs-kaas"
@@ -261,7 +282,7 @@ func LoadConfig() error {
 	v.AutomaticEnv()
 
 	// Set the default configuration
-	if err := loadDefaults(); err != nil {
+	if err := LoadDefaults(); err != nil {
 		return fmt.Errorf("failed to load default configuration: %s", err.Error())
 	}
 
@@ -279,11 +300,12 @@ func LoadConfig() error {
 		return err
 	}
 	populateCatalogIDs()
-	return nil
+	return parseSubnetCidrs()
 }
 
-// loadDefaults loads the default application configuration
-func loadDefaults() error {
+// LoadDefaults loads the default application configuration into Global
+func LoadDefaults() error {
+	v.SetConfigType("yaml")
 	err := v.ReadConfig(bytes.NewBuffer(defaultConfig))
 	if err != nil {
 		return err
@@ -293,7 +315,7 @@ func loadDefaults() error {
 		return err
 	}
 	populateCatalogIDs()
-	return nil
+	return parseSubnetCidrs()
 }
 
 // populateCatalogIDs sets each ContainerDiskCatalogEntry.ID and GpuClassEntry.ID
@@ -316,4 +338,25 @@ func populateCatalogIDs() {
 		}
 		Global.ProductsConfig.Compute.DeviceMapping[id] = entry
 	}
+}
+
+// parseSubnetCidrs parses the subnet allowed and reserved CIDRs into
+// AllowedNetworks and ReservedNetworks. An empty allowed list is rejected,
+// as it would forbid every subnet; the reserved list may be empty.
+func parseSubnetCidrs() error {
+	subnets := &Global.ProductsConfig.Subnets
+	if len(subnets.AllowedCidrs) == 0 {
+		return errors.New("productsConfig.subnets.allowedCidrs must not be empty")
+	}
+	allowed, err := k8sNet.ParseCIDRs(subnets.AllowedCidrs)
+	if err != nil {
+		return fmt.Errorf("invalid productsConfig.subnets.allowedCidrs: %w", err)
+	}
+	reserved, err := k8sNet.ParseCIDRs(subnets.ReservedCidrs)
+	if err != nil {
+		return fmt.Errorf("invalid productsConfig.subnets.reservedCidrs: %w", err)
+	}
+	subnets.AllowedNetworks = allowed
+	subnets.ReservedNetworks = reserved
+	return nil
 }

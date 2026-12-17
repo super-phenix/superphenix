@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
+	"github.com/super-phenix/superphenix/internal/superphenix-controller/pkg/config"
 
 	"github.com/rs/zerolog/log"
 )
@@ -41,14 +42,12 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 			return "", "", "", err
 		}
 
-		if !isCIDRAllowed(cidrV4) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+		if err := validateCIDR(cidrV4); err != nil {
 			log.Error().Err(err).Str("cidrV4", cidrV4.String()).Send()
 			return "", "", "", err
 		}
 
-		if !isCIDRAllowed(cidrV6) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+		if err := validateCIDR(cidrV6); err != nil {
 			log.Error().Err(err).Str("cidrV6", cidrV6.String()).Send()
 			return "", "", "", err
 		}
@@ -69,8 +68,7 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 			return "", "", "", err
 		}
 
-		if !isCIDRAllowed(cidrV6) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+		if err := validateCIDR(cidrV6); err != nil {
 			log.Error().Err(err).Str("cidrV6", cidrV6.String()).Send()
 			return "", "", "", err
 		}
@@ -91,8 +89,7 @@ func parseNetworkInfo(protocol, ipv4, ipv6 string) (string, string, string, erro
 			return "", "", "", err
 		}
 
-		if !isCIDRAllowed(cidrV4) {
-			err := fmt.Errorf("cidr is not in allowed CIDRs")
+		if err := validateCIDR(cidrV4); err != nil {
 			log.Error().Err(err).Str("cidrV4", cidrV4.String()).Send()
 			return "", "", "", err
 		}
@@ -178,9 +175,31 @@ func parseSubnetCIDR(protocol, cidr string) (string, string, error) {
 	return gateway, lanIP, nil
 }
 
+// validateCIDR checks that network fits in an allowed range and does not
+// overlap a reserved range (either one containing the other).
+func validateCIDR(network *net.IPNet) error {
+	if !isCIDRAllowed(network) {
+		return fmt.Errorf("cidr %s is not in allowed CIDRs", network)
+	}
+	if reserved := overlappingReservedCIDR(network); reserved != nil {
+		return fmt.Errorf("cidr %s overlaps reserved CIDR %s", network, reserved)
+	}
+	return nil
+}
+
+// overlappingReservedCIDR returns the first reserved range overlapping network, or nil.
+func overlappingReservedCIDR(network *net.IPNet) *net.IPNet {
+	for _, reserved := range config.Global.ProductsConfig.Subnets.ReservedNetworks {
+		if utils.ContainsNet(reserved, network) || utils.ContainsNet(network, reserved) {
+			return reserved
+		}
+	}
+	return nil
+}
+
 func isCIDRAllowed(network *net.IPNet) bool {
 	// Check if CIDR is allowed
-	for _, allowedCIDR := range allowedCIDRs {
+	for _, allowedCIDR := range config.Global.ProductsConfig.Subnets.AllowedNetworks {
 		if utils.ContainsNet(allowedCIDR, network) {
 			return true
 		}

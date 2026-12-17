@@ -295,6 +295,21 @@ policies:
     # -- If debug is True, the VAP only matches resources having the "test-janna" label.
     # @section -- Allowed/reserved CIDRs
     debug: false
+    # -- CIDRs customer subnets must fit in. Keep in sync with the superphenix-controller `productsConfig.subnets.allowedCidrs`.
+    # @section -- Allowed/reserved CIDRs
+    allowedCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 224.0.0.0/4
+      - 240.0.0.0/4
+      - fc00::/7
+      - 64:ff9b:1::/48
+    # -- Reserved CIDRs customer subnets must not overlap. Keep in sync with the superphenix-controller `productsConfig.subnets.reservedCidrs`.
+    # @section -- Allowed/reserved CIDRs
+    reservedCidrs:
+      - 198.18.0.0/16
+      - fd00:169:254::/48
   
   # -- Check that system workloads in customer namespaces have the correct fields
   # @section -- System workloads
