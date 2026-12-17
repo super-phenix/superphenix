@@ -87,7 +87,7 @@ databaseDefaults:
       # -- Route to the IPv6 service CIDR through the subnet gateway
       routes:
       - dst: "fd00:100:ffff::/112"
-        gw: "fd00:120::1"
+        gw: "fd00:169:254:1::1"
 
 # -- Defines PostgreSQL databases.
 # One database per key, see values.yaml for the syntax.

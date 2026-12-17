@@ -353,8 +353,9 @@ apps:
             name: system-services
           spec:
             protocol: IPv6
-            cidrBlock: fd00:120::/64
-            gateway: fd00:120::1
+            # In a range customer subnets can't overlap (reservedCidrs), outside the VPC peering /112
+            cidrBlock: fd00:169:254:1::/64
+            gateway: fd00:169:254:1::1
             vpc: ovn-cluster
             provider: system-services.kube-system.ovn
         - apiVersion: "k8s.cni.cncf.io/v1"
@@ -399,7 +400,7 @@ apps:
                   podSelector:
                     matchLabels:
                       superphenix.net/systemNetwork: backend
-              - networks: ["fd00:120::1/128"]
+              - networks: ["fd00:169:254:1::1/128"]
             # Cluster DNS on the pod network
             - name: cluster-dns
               action: Pass
@@ -457,7 +458,7 @@ apps:
             - name: gateway
               action: Accept
               to:
-              - networks: ["fd00:120::1/128"]
+              - networks: ["fd00:169:254:1::1/128"]
             - name: default-deny
               action: Deny
               to:
