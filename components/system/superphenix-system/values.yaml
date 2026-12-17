@@ -136,7 +136,7 @@ apps:
       syncOptions: {}
       #  - Validate=false
     repoURL: oci://ghcr.io/kubeovn/charts/kube-ovn-v2
-    targetRevision: v1.16.0
+    targetRevision: v1.16.22
     namespace: kube-system
     helm:
       chart: kube-ovn-v2

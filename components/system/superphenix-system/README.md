@@ -841,7 +841,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       }
     ],
     "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
-    "targetRevision": "v1.16.0",
+    "targetRevision": "v1.16.22",
     "values": {
       "apiNad": {
         "enabled": true
@@ -3748,7 +3748,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     }
   ],
   "repoURL": "oci://ghcr.io/kubeovn/charts/kube-ovn-v2",
-  "targetRevision": "v1.16.0",
+  "targetRevision": "v1.16.22",
   "values": {
     "apiNad": {
       "enabled": true
