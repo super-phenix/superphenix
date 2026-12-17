@@ -2160,6 +2160,19 @@ apps:
                 local:
                   internal: '{{ (index $.Values.apps "superphenix-console").values.domain }}'
                   external: '%s.{{ (index $.Values.apps "superphenix-console").values.domain }}'
+            dbaas:
+              # -- DBaaS profiles keyed by the minimum SPX version of the AZ they apply to, like the KaaS ones.
+              # AZs older than every profile don't offer databases.
+              versions:
+                "0.11.0":
+                  repo:
+                    repoURL: "ghcr.io/super-phenix/charts"
+                    chart: "sfs-dbaas-postgresql"
+                    targetRevision: "0.11.0"
+                  postgresVersions:
+                    - version: "18.4"
+                    - version: "17.11"
+                    - version: "16.15"
 
   # -- Ory Kratos: identity, session and self-service flows backing the Superphenix console.
   kratos:

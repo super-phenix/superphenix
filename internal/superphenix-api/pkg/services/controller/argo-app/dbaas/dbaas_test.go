@@ -10,17 +10,6 @@ import (
 
 const testProjectID = "6f1c2c1e-3b8a-4b8e-9d4a-2f1e5c7b9a10"
 
-func setPostgresVersions(t *testing.T, versions ...string) {
-	t.Helper()
-	d := &config.Global.ProductsConfig.ArgoApp.DBaaS
-	prev := d.PostgresVersions
-	t.Cleanup(func() { d.PostgresVersions = prev })
-	d.PostgresVersions = make([]config.PostgresVersionConfig, 0, len(versions))
-	for _, v := range versions {
-		d.PostgresVersions = append(d.PostgresVersions, config.PostgresVersionConfig{Version: v})
-	}
-}
-
 func validSpec() DBaaSSpec {
 	return DBaaSSpec{
 		Version:      "17.6",
@@ -35,7 +24,6 @@ func validSpec() DBaaSSpec {
 }
 
 func TestCreateAppValues(t *testing.T) {
-	setPostgresVersions(t, "17.6", "17.7", "18.1")
 	subnet := Subnet{LocalID: "subnet-local", VPC: "vpc-local", CIDR: "10.10.0.0/24"}
 	old := validSpec()
 
@@ -75,7 +63,6 @@ func TestCreateAppValues(t *testing.T) {
 		{name: "bad memory", spec: func(s DBaaSSpec) DBaaSSpec { s.Memory = 3; return s }, wantErr: "memory"},
 		{name: "no storage", spec: func(s DBaaSSpec) DBaaSSpec { s.Storage = 0; return s }, wantErr: "storage"},
 		{name: "vip out of range", spec: func(s DBaaSSpec) DBaaSSpec { s.VIP = "10.0.0.1"; return s }, wantErr: "vip"},
-		{name: "unsupported version", spec: func(s DBaaSSpec) DBaaSSpec { s.Version = "16.1"; return s }, wantErr: "not supported"},
 		{name: "invalid version", spec: func(s DBaaSSpec) DBaaSSpec { s.Version = "latest"; return s }, wantErr: "invalid version"},
 		{
 			name:    "update minor version and resources",
@@ -118,7 +105,6 @@ func TestCreateAppValues(t *testing.T) {
 }
 
 func TestCreateArgoApp(t *testing.T) {
-	setPostgresVersions(t, "17.6")
 	az := config.AZConfig{Code: "az1", Destination: "cluster-az1"}
 	classes := []ClassMapping{{Shortname: "standard", Fullname: "ceph-rbd"}}
 
@@ -168,11 +154,10 @@ func TestCreateArgoApp(t *testing.T) {
 
 func TestChartForUpdate(t *testing.T) {
 	override := config.RepoArgoAppConfig{Chart: "sfs-dbaas-postgresql", TargetRevision: "0.2.0"}
-	d := &config.Global.ProductsConfig.ArgoApp.DBaaS
-	prevRepo, prevVersions := d.Repo, d.PostgresVersions
-	t.Cleanup(func() { d.Repo, d.PostgresVersions = prevRepo, prevVersions })
-	d.Repo = config.RepoArgoAppConfig{Chart: "sfs-dbaas-postgresql", TargetRevision: "0.1.0"}
-	d.PostgresVersions = []config.PostgresVersionConfig{{Version: "17.6"}, {Version: "17.7", Repo: &override}}
+	profile := config.DBaaSVersionProfile{
+		Repo:             config.RepoArgoAppConfig{Chart: "sfs-dbaas-postgresql", TargetRevision: "0.1.0"},
+		PostgresVersions: []config.PostgresVersionConfig{{Version: "17.6"}, {Version: "17.7", Repo: &override}},
+	}
 	current := config.RepoArgoAppConfig{Chart: "sfs-dbaas-postgresql", TargetRevision: "0.0.9"}
 
 	tests := []struct {
@@ -183,14 +168,14 @@ func TestChartForUpdate(t *testing.T) {
 		wantOK     bool
 	}{
 		{name: "same version keeps chart", oldVersion: "17.5", newVersion: "17.5", want: current, wantOK: true},
-		{name: "default repo", oldVersion: "17.5", newVersion: "17.6", want: d.Repo, wantOK: true},
+		{name: "profile repo", oldVersion: "17.5", newVersion: "17.6", want: profile.Repo, wantOK: true},
 		{name: "version override", oldVersion: "17.6", newVersion: "17.7", want: override, wantOK: true},
 		{name: "unsupported", oldVersion: "17.6", newVersion: "17.8"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := ChartForUpdate(current, tt.oldVersion, tt.newVersion)
+			got, ok := ChartForUpdate(profile, current, tt.oldVersion, tt.newVersion)
 			if ok != tt.wantOK || got != tt.want {
 				t.Errorf("ChartForUpdate() = %+v, %v, want %+v, %v", got, ok, tt.want, tt.wantOK)
 			}
