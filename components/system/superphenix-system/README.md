@@ -903,7 +903,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
       },
       "masterNodes": "invalid,invalid,invalid",
       "masterNodesLabels": {
-        "kube-ovn/role": "master"
+        "kube-ovn/role": null,
+        "node-role.kubernetes.io/control-plane": ""
       },
       "natGw": {
         "namePrefix": "nat-gateway"
@@ -3740,7 +3741,8 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
     },
     "masterNodes": "invalid,invalid,invalid",
     "masterNodesLabels": {
-      "kube-ovn/role": "master"
+      "kube-ovn/role": null,
+      "node-role.kubernetes.io/control-plane": ""
     },
     "natGw": {
       "namePrefix": "nat-gateway"

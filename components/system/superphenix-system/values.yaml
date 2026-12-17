@@ -142,9 +142,10 @@ apps:
       chart: kube-ovn-v2
       releaseName: kube-ovn
     values:
-      # Node labels used to select where the OVS/OVN control plane is scheduled. Nodes need every label.
+      # Node labels used to select where the OVS/OVN control plane is scheduled.
       masterNodesLabels:
-        kube-ovn/role: master
+        node-role.kubernetes.io/control-plane: ""
+        kube-ovn/role: null
 
       # Control-plane node IPs (comma-separated). Must be overridden per cluster.
       masterNodes: "invalid,invalid,invalid"
