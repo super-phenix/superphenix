@@ -23,6 +23,12 @@ func Save(orga model.Organization) (model.Organization, error) {
 	return orga, result.Error
 }
 
+// UpdateInfo writes the name and the contacts only: saving the whole row would undo a concurrent transfer.
+func UpdateInfo(ctx context.Context, orga *model.Organization) error {
+	return db.Client.WithContext(ctx).Model(orga).
+		Select("Name", "AdministrativeContact", "BillingContact", "TechnicalContact").Updates(orga).Error
+}
+
 // Delete deletes the organization with its projects and user roles. Its quotas (organization,
 // project and AZ quotas) and the deactivations of its projects are removed in the same
 // transaction; the ResourceQuotas in the AZs are left to the garbage collector.

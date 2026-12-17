@@ -350,6 +350,249 @@ const docTemplate = `{
                 }
             }
         },
+        "/explore/organizations": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "List every organization",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/explore.Organization"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/explore/organizations/{organizationId}": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "description": "The organization with its members, projects and groups.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "Get an organization",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "organizationId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/explore.OrganizationDetails"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/explore/projects": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "List every project",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/explore.Project"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/explore/projects/{projectId}": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "description": "The project with its resources.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "Get a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/explore.ProjectDetails"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/explore/resources": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "description": "Newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "List every resource",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/explore.Resource"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/explore/resources/{resourceId}": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Explore"
+                ],
+                "summary": "Get a resource",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Resource ID",
+                        "name": "resourceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/explore.Resource"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
         "/readyz": {
             "get": {
                 "description": "Check that both public and admin HTTP servers are reachable",
@@ -9304,6 +9547,10 @@ const docTemplate = `{
                         "config": {
                             "$ref": "#/definitions/bucket.BucketConfig"
                         },
+                        "nameOverride": {
+                            "description": "NameOverride is optional. By default, the name of the bucket is its\nID (spx-***). This parameter gives the bucket a custom name followed\nby a random suffix (\"\u003cnameOverride\u003e-\u003cuuid\u003e\"). Immutable once created.\nMaps to the OBC spec.generateBucketName.",
+                            "type": "string"
+                        },
                         "productName": {
                             "type": "string",
                             "maxLength": 63
@@ -9611,6 +9858,218 @@ const docTemplate = `{
                             }
                         }
                     }
+                }
+            }
+        },
+        "explore.Contacts": {
+            "type": "object",
+            "properties": {
+                "administrative": {
+                    "type": "string"
+                },
+                "billing": {
+                    "type": "string"
+                },
+                "technical": {
+                    "type": "string"
+                }
+            }
+        },
+        "explore.Deactivation": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "explore.Group": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "predefinedKey": {
+                    "description": "PredefinedKey is \"admin\", \"billing\" or \"developer\"; nil for a custom group.",
+                    "type": "string"
+                }
+            }
+        },
+        "explore.Member": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "role": {
+                    "description": "Role is \"owner\" or \"guest\".",
+                    "type": "string"
+                },
+                "userId": {
+                    "type": "string"
+                }
+            }
+        },
+        "explore.Organization": {
+            "type": "object",
+            "properties": {
+                "contacts": {
+                    "$ref": "#/definitions/explore.Contacts"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "memberIds": {
+                    "description": "MemberIDs are the guests, without the owner.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "members": {
+                    "description": "Members counts the owner and the guests.",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ownerEmail": {
+                    "type": "string"
+                },
+                "ownerId": {
+                    "type": "string"
+                },
+                "projects": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "explore.OrganizationDetails": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/explore.Group"
+                    }
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/explore.Member"
+                    }
+                },
+                "organization": {
+                    "$ref": "#/definitions/explore.Organization"
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/explore.Project"
+                    }
+                }
+            }
+        },
+        "explore.Project": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deactivations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/explore.Deactivation"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "organizationId": {
+                    "type": "string"
+                },
+                "organizationName": {
+                    "type": "string"
+                },
+                "resources": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "explore.ProjectDetails": {
+            "type": "object",
+            "properties": {
+                "project": {
+                    "$ref": "#/definitions/explore.Project"
+                },
+                "resources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/explore.Resource"
+                    }
+                }
+            }
+        },
+        "explore.Resource": {
+            "type": "object",
+            "properties": {
+                "az": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "effectiveId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "organizationId": {
+                    "type": "string"
+                },
+                "organizationName": {
+                    "description": "OrganizationName is empty when the organization is gone.",
+                    "type": "string"
+                },
+                "projectId": {
+                    "type": "string"
+                },
+                "projectName": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -10810,64 +11269,6 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Product": {
-            "type": "object",
-            "properties": {
-                "codeAZ": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "deletedAt": {
-                    "$ref": "#/definitions/gorm.DeletedAt"
-                },
-                "effectiveID": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "productName": {
-                    "type": "string"
-                },
-                "productType": {
-                    "$ref": "#/definitions/model.ProductType"
-                },
-                "productTypeId": {
-                    "type": "string"
-                },
-                "project": {
-                    "$ref": "#/definitions/model.Project"
-                },
-                "projectId": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.ProductType": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "deletedAt": {
-                    "$ref": "#/definitions/gorm.DeletedAt"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                }
-            }
-        },
         "model.Project": {
             "type": "object",
             "properties": {
@@ -11937,6 +12338,12 @@ const docTemplate = `{
         }
     },
     "securityDefinitions": {
+        "AdminSecret": {
+            "description": "Admin secret of the API configuration (adminHttp.authSecret), for the admin API, served on its own port.",
+            "type": "apiKey",
+            "name": "Secret",
+            "in": "header"
+        },
         "Bearer": {
             "description": "Access token used to check user access in Superphenix API.",
             "type": "apiKey",
