@@ -108,27 +108,6 @@ func parseSPXVersion(raw string) (*semver.Version, error) {
 	return semver.New(v.Major(), v.Minor(), v.Patch(), "", ""), nil
 }
 
-// PostgresVersionConfig is a supported PostgreSQL version with an optional
-// chart repo override. When Repo is set it fully replaces the default DBaaS repo.
-type PostgresVersionConfig struct {
-	Version string             `yaml:"version"`
-	Repo    *RepoArgoAppConfig `yaml:"repo,omitempty"`
-}
-
-// ResolvePostgresVersionRepo returns the effective repo for version and whether
-// the version is supported. A version's own Repo fully replaces def.
-func ResolvePostgresVersionRepo(versions []PostgresVersionConfig, def RepoArgoAppConfig, version string) (RepoArgoAppConfig, bool) {
-	for _, v := range versions {
-		if v.Version == version {
-			if v.Repo != nil {
-				return *v.Repo, true
-			}
-			return def, true
-		}
-	}
-	return RepoArgoAppConfig{}, false
-}
-
 // AZConfig represents an Availability Zone defined in configuration
 type AZConfig struct {
 	Code          string   `yaml:"-"`
@@ -287,10 +266,7 @@ type Config struct {
 				} `yaml:"schedule"`
 			} `yaml:"backup"`
 
-			DBaaS struct {
-				Repo             RepoArgoAppConfig       `yaml:"repo"`
-				PostgresVersions []PostgresVersionConfig `yaml:"postgresVersions,omitempty"`
-			} `yaml:"dbaas"`
+			DBaaS DBaaSArgoAppConfig `yaml:"dbaas"`
 		} `yaml:"argoApp"`
 
 		DefaultVPC struct {
@@ -442,15 +418,6 @@ productsConfig:
       schedule:
         minHour: 20
         maxHour: 23
-    dbaas:
-      repo:
-        repoURL: "ghcr.io/super-phenix/charts"
-        chart: "sfs-dbaas-postgresql"
-        targetRevision: "0.1.0"
-      postgresVersions:
-        - version: "18.4"
-        - version: "17.11"
-        - version: "16.15"
   defaultVpc:
     productName: "default"
   defaultSubnet:
@@ -647,6 +614,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, "operator.namespace must not be empty")
 	}
 	errs = append(errs, c.ProductsConfig.ArgoApp.Kubernetes.Versions.validate("productsConfig.argoApp.kubernetes.versions", KaasVersionProfile.validate)...)
+	if dbaasVersions := c.ProductsConfig.ArgoApp.DBaaS.Versions; len(dbaasVersions) > 0 {
+		errs = append(errs, dbaasVersions.validate("productsConfig.argoApp.dbaas.versions", DBaaSVersionProfile.validate)...)
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))

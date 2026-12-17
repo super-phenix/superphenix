@@ -3391,8 +3391,75 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found"
                     },
+                    "409": {
+                        "description": "Conflict"
+                    },
                     "500": {
                         "description": "Internal Server Error"
+                    },
+                    "503": {
+                        "description": "Service Unavailable"
+                    }
+                }
+            }
+        },
+        "/{orgaId}/api/spx-ctrl/{az}/{projectId}/dbaas/postgres-versions": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": [
+                            "OrganizationRead",
+                            "ProjectDBaaSRead"
+                        ]
+                    }
+                ],
+                "description": "Get the PostgreSQL versions supported by the DBaaS configuration of the AZ SPX version",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "v1",
+                    "SPX Argo Ctrl"
+                ],
+                "summary": "Get supported PostgreSQL versions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgaId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "AZ Code",
+                        "name": "az",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PostgreSQL Versions",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict"
+                    },
+                    "503": {
+                        "description": "Service Unavailable"
                     }
                 }
             }
@@ -3531,8 +3598,14 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found"
                     },
+                    "409": {
+                        "description": "Conflict"
+                    },
                     "500": {
                         "description": "Internal Server Error"
+                    },
+                    "503": {
+                        "description": "Service Unavailable"
                     }
                 }
             },
@@ -9086,57 +9159,6 @@ const docTemplate = `{
                             "type": "array",
                             "items": {
                                 "$ref": "#/definitions/dbaas.DBaaSFullResponse"
-                            }
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error"
-                    }
-                }
-            }
-        },
-        "/{orgaId}/api/spx-ctrl/{projectId}/dbaas/postgres-versions": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": [
-                            "OrganizationRead",
-                            "ProjectDBaaSRead"
-                        ]
-                    }
-                ],
-                "description": "Get supported PostgreSQL versions",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "v1",
-                    "SPX Argo Ctrl"
-                ],
-                "summary": "Get supported PostgreSQL versions",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Organization ID",
-                        "name": "orgaId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Project ID",
-                        "name": "projectId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "PostgreSQL Versions",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
                             }
                         }
                     },
