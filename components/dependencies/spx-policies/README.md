@@ -360,7 +360,7 @@ false
 ]
 </pre>
 </td>
-			<td>Reserved (unavailable) CIDRs.</td>
+			<td>Reserved CIDRs customer subnets must not overlap. Keep in sync with the superphenix-controller `productsConfig.subnets.reservedCidrs`.</td>
 		</tr>
 		<tr>
 			<td>policies.network-cidr.validationActions</td>

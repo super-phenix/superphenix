@@ -147,6 +147,10 @@ type Config struct {
 			AllowedCidrs []string `yaml:"allowedCidrs"`
 			// AllowedNetworks is AllowedCidrs parsed at load time.
 			AllowedNetworks []*net.IPNet `yaml:"-" mapstructure:"-"`
+			// ReservedCidrs lists the ranges customer subnets must not overlap.
+			ReservedCidrs []string `yaml:"reservedCidrs"`
+			// ReservedNetworks is ReservedCidrs parsed at load time.
+			ReservedNetworks []*net.IPNet `yaml:"-" mapstructure:"-"`
 		} `yaml:"subnets"`
 	} `yaml:"productsConfig"`
 
@@ -236,6 +240,9 @@ productsConfig:
       - 240.0.0.0/4
       - fc00::/7
       - 64:ff9b:1::/48
+    reservedCidrs:
+      - 198.18.0.0/16
+      - fd00:169:254::/48
 disableEditionForResourcesByLabels:
   - key: "app.kubernetes.io/name"
     value: "sfs-kaas"
@@ -293,7 +300,7 @@ func LoadConfig() error {
 		return err
 	}
 	populateCatalogIDs()
-	return parseAllowedCidrs()
+	return parseSubnetCidrs()
 }
 
 // LoadDefaults loads the default application configuration into Global
@@ -308,7 +315,7 @@ func LoadDefaults() error {
 		return err
 	}
 	populateCatalogIDs()
-	return parseAllowedCidrs()
+	return parseSubnetCidrs()
 }
 
 // populateCatalogIDs sets each ContainerDiskCatalogEntry.ID and GpuClassEntry.ID
@@ -333,17 +340,23 @@ func populateCatalogIDs() {
 	}
 }
 
-// parseAllowedCidrs parses the subnet allowed CIDRs into AllowedNetworks.
-// An empty list is rejected, as it would forbid every subnet.
-func parseAllowedCidrs() error {
+// parseSubnetCidrs parses the subnet allowed and reserved CIDRs into
+// AllowedNetworks and ReservedNetworks. An empty allowed list is rejected,
+// as it would forbid every subnet; the reserved list may be empty.
+func parseSubnetCidrs() error {
 	subnets := &Global.ProductsConfig.Subnets
 	if len(subnets.AllowedCidrs) == 0 {
 		return errors.New("productsConfig.subnets.allowedCidrs must not be empty")
 	}
-	networks, err := k8sNet.ParseCIDRs(subnets.AllowedCidrs)
+	allowed, err := k8sNet.ParseCIDRs(subnets.AllowedCidrs)
 	if err != nil {
 		return fmt.Errorf("invalid productsConfig.subnets.allowedCidrs: %w", err)
 	}
-	subnets.AllowedNetworks = networks
+	reserved, err := k8sNet.ParseCIDRs(subnets.ReservedCidrs)
+	if err != nil {
+		return fmt.Errorf("invalid productsConfig.subnets.reservedCidrs: %w", err)
+	}
+	subnets.AllowedNetworks = allowed
+	subnets.ReservedNetworks = reserved
 	return nil
 }
