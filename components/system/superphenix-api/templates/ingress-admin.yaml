@@ -1,0 +1,43 @@
+{{- if .Values.adminIngress.enabled -}}
+{{- $fullName := include "superphenix-api.fullname" . -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}-admin
+  labels:
+    {{- include "superphenix-api.labels" . | nindent 4 }}
+  {{- with .Values.adminIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.adminIngress.className }}
+  ingressClassName: {{ .Values.adminIngress.className | quote }}
+  {{- end }}
+  rules:
+    {{- range .Values.adminIngress.hosts }}
+    {{- /* Without a host, the admin API would answer on every domain of the ingress controller. */}}
+    - host: {{ required "adminIngress.hosts[].host is required" .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  name: admin-http
+          {{- end }}
+    {{- end }}
+  {{- if .Values.adminIngress.tls }}
+  tls:
+    {{- range .Values.adminIngress.tls }}
+    - hosts:
+        {{- range .hosts }}
+        - {{ . | quote }}
+        {{- end }}
+      secretName: {{ .secretName }}
+    {{- end }}
+  {{- end }}
+{{- end }}
