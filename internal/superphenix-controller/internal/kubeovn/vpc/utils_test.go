@@ -169,7 +169,7 @@ func TestParseStaticRoutes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseStaticRoutes(t.Context(), tt.vpcSubnets, tt.newSRList, tt.natGwSR)
+			got, err := parseStaticRoutes(t.Context(), tt.vpcSubnets, tt.newSRList, tt.natGwSR, nil)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseStaticRoutes() error = %v, wantErr %v", err, tt.wantErr)
 			}

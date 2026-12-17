@@ -76,7 +76,9 @@ func fetchNatGwStaticRoutes(ctx context.Context, namespace, vpcEid string) (map[
 	return result, nil
 }
 
-func parseStaticRoutes(ctx context.Context, vpcSubnets []view.SubnetView, newSRList []view.StaticRoute, natGwSR map[string]view.StaticRoute) ([]*v1.StaticRoute, error) {
+// parseStaticRoutes validates the static routes of a VPC: the next hop must be an address of one of its subnets,
+// or the address of a peer on one of its peering links (links), in the family of the route.
+func parseStaticRoutes(ctx context.Context, vpcSubnets []view.SubnetView, newSRList []view.StaticRoute, natGwSR map[string]view.StaticRoute, links []peeringLink) ([]*v1.StaticRoute, error) {
 	log := logger.GetLogger(ctx)
 
 	// Map of subnet used to retrieve subnet in the list easily
@@ -90,18 +92,17 @@ func parseStaticRoutes(ctx context.Context, vpcSubnets []view.SubnetView, newSRL
 		normCIDR, err := normalizeCIDR(sr.CIDR)
 		if err != nil {
 			log.Error().Any("staticRoute", sr).Err(err).Msg("Failed to normalize CIDR")
-			return nil, fmt.Errorf("failed to normalize CIDR: %w", err)
+			return nil, validationErrorf("failed to normalize CIDR: %v", err)
 		}
 
 		// Validate NextHopIP as IP
 		if sr.NextHopIP != "" && net.ParseIP(sr.NextHopIP) == nil {
-			err := fmt.Errorf("%s is not a valid IP address", sr.NextHopIP)
-			return nil, err
+			return nil, validationErrorf("%s is not a valid IP address", sr.NextHopIP)
 		}
 
 		// Validate Route Table value
 		if mapSubnets[sr.RouteTable].Name == "" {
-			return nil, fmt.Errorf("subnet %s not found for this VPC", sr.RouteTable)
+			return nil, validationErrorf("subnet %s not found for this VPC", sr.RouteTable)
 		}
 
 		// Validate NextHopIP is included in CIDR
@@ -117,8 +118,8 @@ func parseStaticRoutes(ctx context.Context, vpcSubnets []view.SubnetView, newSRL
 				break
 			}
 		}
-		if !isIPinCIDR {
-			return nil, fmt.Errorf("%s is not in any VPC subnets CIDR Range", sr.NextHopIP)
+		if !isIPinCIDR && !isPeeringNextHop(links, sr.NextHopIP, normCIDR) {
+			return nil, validationErrorf("%s is neither in the CIDR range of a subnet of the VPC nor the address of a peer of the VPC in the family of %s", sr.NextHopIP, normCIDR)
 		}
 
 		sr.CIDR = normCIDR
