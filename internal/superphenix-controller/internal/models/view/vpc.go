@@ -22,6 +22,55 @@ type VPCView struct {
 
 type VPCSpec struct {
 	StaticRoutes []StaticRoute `json:"staticRoutes,omitempty"`
+	Peerings     []VPCPeering  `json:"peerings,omitempty"`
+}
+
+// VPCPeering is a peering of the VPC with another VPC
+type VPCPeering struct {
+	// Type is internal (VPC of the same project in the same AZ) or external (any VPC)
+	Type string `json:"type" enums:"internal,external"`
+	// VPC is the effective ID of the peer
+	VPC string `json:"vpc"`
+	// LocalID is the local ID of the peer, internal peerings only
+	LocalID string `json:"localId,omitempty"`
+
+	// Range is the /30 overriding the default link, if any
+	Range string `json:"range,omitempty"`
+	// LocalConnectIP is the address (with prefix) overriding the address of this VPC, if any
+	LocalConnectIP string `json:"localConnectIP,omitempty"`
+	// RemoteConnectIP is the address overriding the address of the peer, if any
+	RemoteConnectIP string `json:"remoteConnectIP,omitempty"`
+
+	// Link is the link actually configured, use its next hops in the static routes of the VPC
+	Link PeeringLink `json:"link"`
+	// Status is Established, Pending, Mismatch or PeerNotFound for internal peerings, Unknown for external ones
+	Status string `json:"status" enums:"Established,Pending,Mismatch,PeerNotFound,Unknown"`
+}
+
+// PeeringLink is the pair of addresses connecting the two VPCs
+type PeeringLink struct {
+	// LocalIPv4 is the IPv4 address of this VPC, with its prefix
+	LocalIPv4 string `json:"localIPv4"`
+	// LocalIPv6 is the IPv6 address of this VPC, with its prefix
+	LocalIPv6 string `json:"localIPv6"`
+	// NextHopIPv4 is the IPv4 address of the peer, empty when it cannot be known
+	NextHopIPv4 string `json:"nextHopIPv4,omitempty"`
+	// NextHopIPv6 is the IPv6 address of the peer, empty when it cannot be known
+	NextHopIPv6 string `json:"nextHopIPv6,omitempty"`
+}
+
+// PeeringCandidate is a VPC of the same project and AZ that can be peered internally
+type PeeringCandidate struct {
+	EId         string `json:"eid"`
+	ID          string `json:"id"`
+	ProductName string `json:"productName"`
+	Gitops      string `json:"gitops"`
+	// Peered reports whether the VPC already declares a peering to the candidate
+	Peered bool `json:"peered"`
+	// DeclaresPeering reports whether the candidate already declares a peering to the VPC
+	DeclaresPeering bool `json:"declaresPeering"`
+	// ReciprocalAllowed reports whether the peering can also be declared on the candidate (reciprocal)
+	ReciprocalAllowed bool `json:"reciprocalAllowed"`
 }
 
 type StaticRoute struct {
@@ -53,7 +102,7 @@ func UnstructuredVPCToView(vpc *unstructured.Unstructured) VPCView {
 	return view
 }
 
-func VPCToView(vpc v1.Vpc, natGwStaticRoutes map[string]StaticRoute) VPCView {
+func VPCToView(vpc v1.Vpc, natGwStaticRoutes map[string]StaticRoute, peerings []VPCPeering) VPCView {
 	vpc.Labels = utils.FilterLabels(vpc.GetLabels())
 	vpc.Annotations = utils.FilterAnnotations(vpc.GetAnnotations())
 
@@ -90,6 +139,7 @@ func VPCToView(vpc v1.Vpc, natGwStaticRoutes map[string]StaticRoute) VPCView {
 		},
 		Spec: VPCSpec{
 			StaticRoutes: srList,
+			Peerings:     peerings,
 		},
 		Status: VPCStatus{
 			Conditions: vpc.Status.Conditions,

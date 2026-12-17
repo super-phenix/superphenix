@@ -19,6 +19,15 @@ var (
 	}
 
 	allowedCIDRs []*net.IPNet
+
+	// reservedCIDRStrs are ranges used by the platform, a subnet cannot overlap them even within the allowed
+	// ranges: the load balancer VIPs and the IPv6 links of the VPC peerings (image of 169.254.0.0/16)
+	reservedCIDRStrs = []string{
+		"198.18.0.0/16",
+		"fd00:169:254::/48",
+	}
+
+	reservedCIDRs []*net.IPNet
 )
 
 func init() {
@@ -28,6 +37,13 @@ func init() {
 		panic(err)
 	}
 	allowedCIDRs = rs
+
+	reserved, err := k8sNet.ParseCIDRs(reservedCIDRStrs)
+	if err != nil {
+		fmt.Println("Failed to parse reserved CIDRs")
+		panic(err)
+	}
+	reservedCIDRs = reserved
 }
 
 const (
