@@ -20,6 +20,16 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+    {{- if .Values.adminIngress.enabled }}
+    # Admin API HTTP.
+    - ports:
+        - port: {{ .Values.containerPorts.adminHttp }}
+          protocol: TCP
+      {{- with .Values.networkPolicy.adminAllowedFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
     # Prometheus metrics.
     - ports:
         - port: {{ .Values.containerPorts.metrics }}

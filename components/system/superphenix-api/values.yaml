@@ -136,6 +136,8 @@ networkPolicy:
   enabled: false
   # -- Peers allowed to call the API port. Empty means any source (e.g. Ingress controller).
   allowedFrom: []
+  # -- Peers allowed to call the admin API port, opened only when `adminIngress.enabled` is true. Empty means any source.
+  adminAllowedFrom: []
   # -- Peers allowed to scrape metrics. Empty means any source.
   metricsFrom: []
 
@@ -150,6 +152,25 @@ ingress:
         - path: /
   tls:
     - secretName: superphenix-api-tls
+      hosts:
+        - ""
+
+# Admin API (port 7000), whose only protection is the `Secret` header: set `config.adminHttp.authSecret`, keep TLS on,
+# and restrict the callers with the annotations of your ingress controller.
+adminIngress:
+  # -- Expose the admin API, on its own host.
+  enabled: false
+  className: ""
+  # annotations:
+  #   cert-manager.io/cluster-issuer: letsencrypt
+  #   nginx.ingress.kubernetes.io/whitelist-source-range: 10.0.0.0/8
+  hosts:
+    # The host is required when enabled.
+    - host: ""
+      paths:
+        - path: /
+  tls:
+    - secretName: superphenix-api-admin-tls
       hosts:
         - ""
 

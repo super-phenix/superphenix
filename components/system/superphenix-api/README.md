@@ -8,6 +8,12 @@ Helm chart to deploy the Superphenix API
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| adminIngress.className | string | `""` |  |
+| adminIngress.enabled | bool | `false` | Expose the admin API, on its own host. |
+| adminIngress.hosts[0].host | string | `""` |  |
+| adminIngress.hosts[0].paths[0].path | string | `"/"` |  |
+| adminIngress.tls[0].hosts[0] | string | `""` |  |
+| adminIngress.tls[0].secretName | string | `"superphenix-api-admin-tls"` |  |
 | affinity | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |
 | autoscaling.maxReplicas | int | `100` |  |
@@ -34,6 +40,7 @@ Helm chart to deploy the Superphenix API
 | jwtSecret.image.tag | string | `"1.35.0"` | The image tag to use for the JWT secret generation job. |
 | jwtSecret.secretName | string | `""` | The name of the secret to create/use. Defaults to `{{ include "superphenix-api.fullname" . }}-jwt`. |
 | nameOverride | string | `""` |  |
+| networkPolicy.adminAllowedFrom | list | `[]` | Peers allowed to call the admin API port, opened only when `adminIngress.enabled` is true. Empty means any source. |
 | networkPolicy.allowedFrom | list | `[]` | Peers allowed to call the API port. Empty means any source (e.g. Ingress controller). |
 | networkPolicy.enabled | bool | `false` | Restrict ingress to the API. Disabled by default: validate it on your CNI first (kubelet probes, ingress controller reaching the API). |
 | networkPolicy.metricsFrom | list | `[]` | Peers allowed to scrape metrics. Empty means any source. |
