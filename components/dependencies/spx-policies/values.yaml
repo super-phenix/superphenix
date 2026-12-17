@@ -310,6 +310,8 @@ policies:
     reservedCidrs:
       - 198.18.0.0/16
       - fd00:169:254::/48
+      - fd00:100::/96
+      - fc00:100::/96
   
   # -- Check that system workloads in customer namespaces have the correct fields
   # @section -- System workloads

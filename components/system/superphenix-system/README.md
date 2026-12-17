@@ -66,7 +66,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
 
 ### Managed service networks
 
-Managed services, such as databases, run on the IPv6-only `system-services` subnet (`fd00:169:254:1::/64`) of the `kubeovn` app instead of `ovn-default`. It is the main interface of the backends, and the secondary interface of the proxies, which also sit on a customer subnet.
+Managed services, such as databases, run on the IPv6-only `system-services` subnet (`fc00:100::/96`) of the `kubeovn` app instead of `ovn-default`. It is the main interface of the backends, and the secondary interface of the proxies, which also sit on a customer subnet.
 
 - The `system-network` Admin ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: dualHomed`. Over IPv6, it only lets them reach backends, DNS and the subnet gateway, and denies TCP, UDP and SCTP to every other address. They serve customers over IPv4 only. Customer security groups can't reopen what it denies.
 - The `system-network-baseline` Baseline ClusterNetworkPolicy targets pods labelled `superphenix.net/systemNetwork: backend`. A backend that no NetworkPolicy selects can only reach the subnet gateway, which Kube-OVN checks at pod start, and its own node, which Kube-OVN allows before this tier.
@@ -936,8 +936,8 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
             "name": "system-services"
           },
           "spec": {
-            "cidrBlock": "fd00:169:254:1::/64",
-            "gateway": "fd00:169:254:1::1",
+            "cidrBlock": "fc00:100::/96",
+            "gateway": "fc00:100::1",
             "protocol": "IPv6",
             "provider": "system-services.kube-system.ovn",
             "vpc": "ovn-cluster"
@@ -978,7 +978,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                   },
                   {
                     "networks": [
-                      "fd00:169:254:1::1/128"
+                      "fc00:100::1/128"
                     ]
                   }
                 ]
@@ -1071,7 +1071,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 "to": [
                   {
                     "networks": [
-                      "fd00:169:254:1::1/128"
+                      "fc00:100::1/128"
                     ]
                   }
                 ]
@@ -4067,8 +4067,8 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
           "name": "system-services"
         },
         "spec": {
-          "cidrBlock": "fd00:169:254:1::/64",
-          "gateway": "fd00:169:254:1::1",
+          "cidrBlock": "fc00:100::/96",
+          "gateway": "fc00:100::1",
           "protocol": "IPv6",
           "provider": "system-services.kube-system.ovn",
           "vpc": "ovn-cluster"
@@ -4109,7 +4109,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 },
                 {
                   "networks": [
-                    "fd00:169:254:1::1/128"
+                    "fc00:100::1/128"
                   ]
                 }
               ]
@@ -4202,7 +4202,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               "to": [
                 {
                   "networks": [
-                    "fd00:169:254:1::1/128"
+                    "fc00:100::1/128"
                   ]
                 }
               ]
