@@ -170,13 +170,8 @@ func validateSpec(spec DBaaSSpec) error {
 	return nil
 }
 
-// validateUpdate checks the version is supported and, on update, that only mutable fields change.
+// validateUpdate checks that only mutable fields change. oldSpec is nil on creation.
 func validateUpdate(spec DBaaSSpec, oldSpec *DBaaSSpec) error {
-	if oldSpec == nil || spec.Version != oldSpec.Version {
-		if _, supported := ChartFromConfig(spec.Version); !supported {
-			return fmt.Errorf("version %q is not supported", spec.Version)
-		}
-	}
 	if oldSpec == nil {
 		return nil
 	}

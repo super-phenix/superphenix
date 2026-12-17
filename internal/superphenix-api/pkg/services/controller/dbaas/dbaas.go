@@ -93,19 +93,31 @@ func (h *Service) ListDBaaS(w http.ResponseWriter, r *http.Request) {
 // GetPostgresVersions
 //
 //	@Summary		Get supported PostgreSQL versions
-//	@Description	Get supported PostgreSQL versions
+//	@Description	Get the PostgreSQL versions supported by the DBaaS configuration of the AZ SPX version
 //	@Tags			v1, SPX Argo Ctrl
 //	@Produce		json
 //	@Param			orgaId		path	string	true	"Organization ID"
+//	@Param			az			path	string	true	"AZ Code"
 //	@Param			projectId	path	string	true	"Project ID"
 //	@Success		200			{array}	string	"PostgreSQL Versions"
-//	@Failure		500
-//	@Router			/{orgaId}/api/spx-ctrl/{projectId}/dbaas/postgres-versions [get]
+//	@Failure		409
+//	@Failure		503
+//	@Router			/{orgaId}/api/spx-ctrl/{az}/{projectId}/dbaas/postgres-versions [get]
 //	@Security		Bearer[OrganizationRead, ProjectDBaaSRead]
 func (h *Service) GetPostgresVersions(w http.ResponseWriter, r *http.Request) {
-	postgresVersions := h.cfg.ProductsConfig.ArgoApp.DBaaS.PostgresVersions
-	versions := make([]string, 0, len(postgresVersions))
-	for _, v := range postgresVersions {
+	azDb, _, _, code, errMsg := ctrlutils.CheckPathParams(r)
+	if code != 0 {
+		httpError.Http(w, r, code).Msg(errMsg)
+		return
+	}
+
+	profile, ok := h.dbaasProfile(w, r, azDb)
+	if !ok {
+		return
+	}
+
+	versions := make([]string, 0, len(profile.PostgresVersions))
+	for _, v := range profile.PostgresVersions {
 		versions = append(versions, v.Version)
 	}
 	b, _ := json.Marshal(versions)
@@ -263,7 +275,9 @@ func (h *Service) GetForUpdateDBaaS(w http.ResponseWriter, r *http.Request) {
 //	@Success		200			{object}	controller.CreateResponse
 //	@Failure		400
 //	@Failure		404
+//	@Failure		409
 //	@Failure		500
+//	@Failure		503
 //	@Router			/{orgaId}/api/spx-ctrl/{az}/{projectId}/dbaas [post]
 //	@Security		Bearer[OrganizationRead, ProjectDBaaSWrite]
 func (h *Service) CreateDBaaS(w http.ResponseWriter, r *http.Request) {
@@ -279,7 +293,12 @@ func (h *Service) CreateDBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chart, supported := argodbaas.ChartFromConfig(body.Spec.Version)
+	profile, ok := h.dbaasProfile(w, r, azDb)
+	if !ok {
+		return
+	}
+
+	chart, supported := profile.Chart(body.Spec.Version)
 	if !supported {
 		log.Error().Str("version", body.Spec.Version).Msg("PostgreSQL version not supported")
 		httpError.Http(w, r, http.StatusBadRequest).Msg("PostgreSQL version not supported")
@@ -354,7 +373,9 @@ func (h *Service) CreateDBaaS(w http.ResponseWriter, r *http.Request) {
 //	@Success		200
 //	@Failure		400
 //	@Failure		404
+//	@Failure		409
 //	@Failure		500
+//	@Failure		503
 //	@Router			/{orgaId}/api/spx-ctrl/{az}/{projectId}/dbaas/{effectiveId} [post]
 //	@Security		Bearer[OrganizationRead, ProjectDBaaSWrite]
 func (h *Service) UpdateDBaaS(w http.ResponseWriter, r *http.Request) {
@@ -409,7 +430,12 @@ func (h *Service) UpdateDBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chart, supported := argodbaas.ChartForUpdate(app.Chart, app.Spec.Version, body.Spec.Version)
+	profile, ok := h.dbaasProfile(w, r, azDb)
+	if !ok {
+		return
+	}
+
+	chart, supported := argodbaas.ChartForUpdate(profile, app.Chart, app.Spec.Version, body.Spec.Version)
 	if !supported {
 		log.Error().Str("version", body.Spec.Version).Msg("PostgreSQL version not supported")
 		httpError.Http(w, r, http.StatusBadRequest).Msg("PostgreSQL version not supported")
@@ -779,4 +805,30 @@ type UpdateDBaaSBody struct {
 		ProductName string `json:"productName" validate:"max=63"`
 	} `json:"general"`
 	Spec argodbaas.DBaaSSpec `json:"spec"`
+}
+
+// dbaasProfile returns the DBaaS profile matching the SPX version of azConfig.
+// It writes a 409 when no profile applies to that version, a 503 when the
+// version can't be determined, and returns false.
+func (h *Service) dbaasProfile(w http.ResponseWriter, r *http.Request, azConfig config.AZConfig) (config.DBaaSVersionProfile, bool) {
+	log := logger.GetLogger(r.Context())
+	version, err := h.versions.Version(r.Context(), azConfig)
+	if err != nil {
+		log.Error().Err(err).Str("az", azConfig.Code).Msg("Cannot determine SPX version of AZ")
+		httpError.Http(w, r, http.StatusServiceUnavailable).Str("az", azConfig.Code).Msg("Cannot determine SPX version of AZ")
+		return config.DBaaSVersionProfile{}, false
+	}
+
+	profile, err := h.cfg.ProductsConfig.ArgoApp.DBaaS.Versions.For(version)
+	switch {
+	case err == nil:
+		return profile, true
+	case errors.Is(err, config.ErrNoVersionProfile):
+		log.Error().Err(err).Str("az", azConfig.Code).Str("spxVersion", version).Msg("No DBaaS configuration for this AZ version")
+		httpError.Http(w, r, http.StatusConflict).Str("az", azConfig.Code).Str("spxVersion", version).Msg("No DBaaS configuration for this AZ version")
+	default:
+		log.Error().Err(err).Str("az", azConfig.Code).Msg("Cannot determine SPX version of AZ")
+		httpError.Http(w, r, http.StatusServiceUnavailable).Str("az", azConfig.Code).Msg("Cannot determine SPX version of AZ")
+	}
+	return config.DBaaSVersionProfile{}, false
 }

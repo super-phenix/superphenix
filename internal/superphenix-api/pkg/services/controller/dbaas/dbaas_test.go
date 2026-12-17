@@ -2,14 +2,17 @@ package dbaas
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
 	argodbaas "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/argo-app/dbaas"
+	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 
 	"github.com/google/uuid"
 )
@@ -211,6 +214,81 @@ func TestCheckExternalAccess(t *testing.T) {
 			}
 			if requested != tt.wantRequest {
 				t.Errorf("subnet requested = %v, want %v", requested, tt.wantRequest)
+			}
+		})
+	}
+}
+
+// fakeResolver returns version for every AZ, or err when set.
+type fakeResolver struct {
+	version string
+	err     error
+}
+
+func (f fakeResolver) Version(context.Context, config.AZConfig) (string, error) {
+	return f.version, f.err
+}
+
+func TestDBaaSProfile(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.ProductsConfig.ArgoApp.DBaaS.Versions = config.VersionedProfiles[config.DBaaSVersionProfile]{
+		"0.11.0": {Repo: config.RepoArgoAppConfig{TargetRevision: "0.11.0"}},
+		"0.12.0": {Repo: config.RepoArgoAppConfig{TargetRevision: "0.12.0"}},
+	}
+
+	tests := []struct {
+		name         string
+		cfg          *config.Config
+		resolver     fakeResolver
+		wantRevision string
+		wantStatus   int
+		wantContext  map[string]string
+	}{
+		{name: "profile of the AZ version", cfg: cfg, resolver: fakeResolver{version: "0.11.3"}, wantRevision: "0.11.0"},
+		{
+			name:        "AZ version below every profile",
+			cfg:         cfg,
+			resolver:    fakeResolver{version: "0.10.2"},
+			wantStatus:  http.StatusConflict,
+			wantContext: map[string]string{"az": "az1", "spxVersion": "0.10.2"},
+		},
+		{name: "DBaaS not configured", cfg: &config.Config{}, resolver: fakeResolver{version: "0.11.0"}, wantStatus: http.StatusConflict},
+		{
+			name:        "AZ version unreadable",
+			cfg:         cfg,
+			resolver:    fakeResolver{err: azversion.ErrUnknownVersion},
+			wantStatus:  http.StatusServiceUnavailable,
+			wantContext: map[string]string{"az": "az1"},
+		},
+		{name: "AZ version not a semver", cfg: cfg, resolver: fakeResolver{version: "main"}, wantStatus: http.StatusServiceUnavailable},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+
+			profile, ok := New(tt.cfg, nil, tt.resolver).dbaasProfile(w, r, config.AZConfig{Code: "az1"})
+			if ok != (tt.wantStatus == 0) {
+				t.Fatalf("dbaasProfile() ok = %v, want status %d", ok, tt.wantStatus)
+			}
+			if ok {
+				if profile.Repo.TargetRevision != tt.wantRevision {
+					t.Errorf("dbaasProfile() revision = %q, want %q", profile.Repo.TargetRevision, tt.wantRevision)
+				}
+				return
+			}
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", w.Code, tt.wantStatus)
+			}
+			var body httpError.ErrorBody
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("error body: %v", err)
+			}
+			for k, v := range tt.wantContext {
+				if body.Context[k] != v {
+					t.Errorf("context[%q] = %q, want %q", k, body.Context[k], v)
+				}
 			}
 		})
 	}

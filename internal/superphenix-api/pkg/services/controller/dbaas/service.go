@@ -3,6 +3,7 @@ package dbaas
 import (
 	"net/http"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/app"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
@@ -31,16 +32,17 @@ type API interface {
 
 // Service is the default implementation of API.
 type Service struct {
-	cfg  *config.Config
-	argo argoApp.Client
+	cfg      *config.Config
+	argo     argoApp.Client
+	versions azversion.Resolver
 }
 
 var _ API = (*Service)(nil)
 
-// New constructs the default service. It has no side effects; the Argo client is
-// injected so tests can fake it.
-func New(cfg *config.Config, argoClient argoApp.Client) *Service {
-	return &Service{cfg: cfg, argo: argoClient}
+// New constructs the default service. It has no side effects; the Argo client
+// and the AZ version resolver are injected so tests can fake them.
+func New(cfg *config.Config, argoClient argoApp.Client, versions azversion.Resolver) *Service {
+	return &Service{cfg: cfg, argo: argoClient, versions: versions}
 }
 
 // Module builds the DBaaS routes for any API.
@@ -54,7 +56,7 @@ func Module(cfg *config.Config, s API) router.Module {
 		Middlewares: []router.Middleware{dbaasRead},
 		Routes: []router.Route{
 			router.Get("/{projectId}/dbaas", s.ListDBaaS),
-			router.Get("/{projectId}/dbaas/postgres-versions", s.GetPostgresVersions),
+			router.Get("/{az}/{projectId}/dbaas/postgres-versions", s.GetPostgresVersions),
 			router.Get("/{az}/{projectId}/dbaas/{effectiveId}", s.GetDBaaS),
 			router.Get("/{az}/{projectId}/dbaas/{effectiveId}/app", s.GetForUpdateDBaaS),
 		},
@@ -78,6 +80,6 @@ func Module(cfg *config.Config, s API) router.Module {
 
 // ProvideService constructs the default service and registers its routes on reg.
 func ProvideService(cfg *config.Config, reg *router.Registry) {
-	h := New(cfg, app.ProvideArgo(cfg))
+	h := New(cfg, app.ProvideArgo(cfg), app.ProvideAZVersionResolver(cfg))
 	reg.Register(Module(cfg, h))
 }
