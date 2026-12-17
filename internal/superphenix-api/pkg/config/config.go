@@ -265,6 +265,8 @@ type Config struct {
 					MaxHour int `yaml:"maxHour"`
 				} `yaml:"schedule"`
 			} `yaml:"backup"`
+
+			DBaaS DBaaSArgoAppConfig `yaml:"dbaas"`
 		} `yaml:"argoApp"`
 
 		DefaultVPC struct {
@@ -612,6 +614,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, "operator.namespace must not be empty")
 	}
 	errs = append(errs, c.ProductsConfig.ArgoApp.Kubernetes.Versions.validate("productsConfig.argoApp.kubernetes.versions", KaasVersionProfile.validate)...)
+	if dbaasVersions := c.ProductsConfig.ArgoApp.DBaaS.Versions; len(dbaasVersions) > 0 {
+		errs = append(errs, dbaasVersions.validate("productsConfig.argoApp.dbaas.versions", DBaaSVersionProfile.validate)...)
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
