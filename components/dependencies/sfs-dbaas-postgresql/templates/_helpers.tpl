@@ -52,13 +52,6 @@ Returns the SPX effective ID of a resource
 {{- end }}
 
 {{/*
-Generate UUIDv5 through external templating
-*/}}
-{{- define "sfs-dbaas-postgresql.getUUIDv5" -}}
-{{- printf "<spx-uuidv5 %s %s>" .NS .NAME }}
-{{- end }}
-
-{{/*
 CloudNative-PG services exposed for a database, comma-separated: rw, ro with more than one
 instance, and r
 */}}
