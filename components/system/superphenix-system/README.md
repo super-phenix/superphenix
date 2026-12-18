@@ -2079,7 +2079,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
                 "0.11.0": {
                   "kubeVersions": [
                     {
-                      "version": "v1.37.2"
+                      "version": "v1.37.4"
                     },
                     {
                       "version": "v1.36.3"
@@ -5205,7 +5205,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
               "0.11.0": {
                 "kubeVersions": [
                   {
-                    "version": "v1.37.2"
+                    "version": "v1.37.4"
                   },
                   {
                     "version": "v1.36.3"
@@ -5337,7 +5337,7 @@ Applications that omit `targetRevision` (or set it to `""`) inherit `Chart.AppVe
   "0.11.0": {
     "kubeVersions": [
       {
-        "version": "v1.37.2"
+        "version": "v1.37.4"
       },
       {
         "version": "v1.36.3"
