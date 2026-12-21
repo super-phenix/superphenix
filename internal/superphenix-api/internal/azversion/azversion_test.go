@@ -41,6 +41,11 @@ func newCluster(namespace, name, az, mode, version string) *unstructured.Unstruc
 	return obj
 }
 
+func withType(obj *unstructured.Unstructured, clusterType string) *unstructured.Unstructured {
+	obj.Object["spec"].(map[string]any)["type"] = clusterType
+	return obj
+}
+
 func newFakeClient(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList"}, objs...)
@@ -96,6 +101,23 @@ func TestClusterResolverVersion(t *testing.T) {
 			name:    "cluster of another namespace is ignored",
 			az:      config.AZConfig{Code: "aq01-test04", Destination: "elsewhere"},
 			wantErr: `0 clusters with destination "elsewhere"`,
+		},
+		{
+			name: "management cluster sharing the in-cluster destination is not an AZ",
+			clusters: []runtime.Object{
+				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), managementType),
+				newCluster(testNamespace, "local", "lab-a", "Local", "0.8.0"),
+			},
+			az:   config.AZConfig{Code: "local", Destination: "in-cluster"},
+			want: "0.8.0",
+		},
+		{
+			name: "management cluster alone is not an AZ",
+			clusters: []runtime.Object{
+				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), managementType),
+			},
+			az:      config.AZConfig{Code: "local", Destination: "in-cluster"},
+			wantErr: `0 clusters with destination "in-cluster"`,
 		},
 		{
 			name: "several local clusters are ambiguous",
