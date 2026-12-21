@@ -10369,7 +10369,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "memory": {
-                    "type": "integer"
+                    "type": "string"
                 },
                 "storage": {
                     "type": "integer"

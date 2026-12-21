@@ -10,6 +10,7 @@ import (
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	logger "github.com/super-phenix/superphenix/pkg/utils/log"
+	"github.com/super-phenix/superphenix/pkg/utils/validation"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
@@ -24,7 +25,8 @@ func CreateAppValues(ctx context.Context, localId, location string, spec DBaaSSp
 	log := logger.GetLogger(ctx)
 	spec = withImmutable(spec, oldSpec)
 
-	if err := validateSpec(spec); err != nil {
+	spec, err := validateSpec(spec)
+	if err != nil {
 		log.Error().Err(err).Any("spec", spec).Msg("Invalid database spec")
 		return "", err
 	}
@@ -41,7 +43,7 @@ func CreateAppValues(ctx context.Context, localId, location string, spec DBaaSSp
 				Version:          spec.Version,
 				Instances:        spec.Instances,
 				Cpu:              strconv.Itoa(spec.Cpu),
-				Memory:           fmt.Sprintf(quantityFormat, spec.Memory),
+				Memory:           spec.Memory,
 				Storage:          fmt.Sprintf(quantityFormat, spec.Storage),
 				StorageClassName: spec.StorageClass,
 				Subnet:           subnet.LocalID,
@@ -145,29 +147,29 @@ func withImmutable(spec DBaaSSpec, oldSpec *DBaaSSpec) DBaaSSpec {
 	return spec
 }
 
-func validateSpec(spec DBaaSSpec) error {
+// validateSpec checks spec and returns it with the memory in canonical form.
+func validateSpec(spec DBaaSSpec) (DBaaSSpec, error) {
 	if spec.Instances < minInstances || spec.Instances > maxInstances {
-		return fmt.Errorf("instances (%d) must be between %d and %d", spec.Instances, minInstances, maxInstances)
+		return spec, fmt.Errorf("instances (%d) must be between %d and %d", spec.Instances, minInstances, maxInstances)
 	}
-	if !slices.Contains(CpuValueList, spec.Cpu) {
-		return fmt.Errorf("no such cpu value: %d", spec.Cpu)
+	memory, err := validation.ValidateComputeSize(spec.Cpu, spec.Memory)
+	if err != nil {
+		return spec, err
 	}
-	if !slices.Contains(MemoryValueList, spec.Memory) {
-		return fmt.Errorf("no such memory: %d", spec.Memory)
-	}
+	spec.Memory = memory.String()
 	if spec.Storage < minStorage {
-		return fmt.Errorf("storage must be at least %dGi", minStorage)
+		return spec, fmt.Errorf("storage must be at least %dGi", minStorage)
 	}
 	if spec.StorageClass == "" {
-		return fmt.Errorf("storage class is required")
+		return spec, fmt.Errorf("storage class is required")
 	}
 	if !vipRegex.MatchString(spec.VIP) {
-		return fmt.Errorf("vip %q must be part of 198.18.0.0/16", spec.VIP)
+		return spec, fmt.Errorf("vip %q must be part of 198.18.0.0/16", spec.VIP)
 	}
 	if _, ok := majorVersion(spec.Version); !ok {
-		return fmt.Errorf("invalid version %q", spec.Version)
+		return spec, fmt.Errorf("invalid version %q", spec.Version)
 	}
-	return nil
+	return spec, nil
 }
 
 // validateUpdate checks that only mutable fields change. oldSpec is nil on creation.

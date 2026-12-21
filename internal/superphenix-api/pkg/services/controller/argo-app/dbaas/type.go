@@ -12,13 +12,13 @@ type ClassMapping struct {
 	Fullname  string `json:"fullname"`
 }
 
-// DBaaSSpec is the user input of a database. Memory and Storage are in GiB.
+// DBaaSSpec is the user input of a database. Memory is a quantity such as "4Gi", Storage is in GiB.
 // SubnetEId, VIP and StorageClass cannot change after creation.
 type DBaaSSpec struct {
 	Version        string `json:"version"`
 	Instances      int    `json:"instances"`
 	Cpu            int    `json:"cpu"`
-	Memory         int    `json:"memory"`
+	Memory         string `json:"memory"`
 	Storage        int    `json:"storage"`
 	StorageClass   string `json:"storageClass"`
 	SubnetEId      string `json:"subnetEId"`

@@ -32,9 +32,8 @@ func ConvertAppToDBaaSSpec(app view.AppView, projectId string) (DBaaSSpec, Subne
 		if err != nil {
 			return DBaaSSpec{}, Subnet{}, fmt.Errorf("invalid cpu %q: %w", db.Cpu, err)
 		}
-		memory, err := gibibytes(db.Memory)
-		if err != nil {
-			return DBaaSSpec{}, Subnet{}, err
+		if _, err := resource.ParseQuantity(db.Memory); err != nil {
+			return DBaaSSpec{}, Subnet{}, fmt.Errorf("invalid memory %q: %w", db.Memory, err)
 		}
 		storage, err := gibibytes(db.Storage)
 		if err != nil {
@@ -49,7 +48,7 @@ func ConvertAppToDBaaSSpec(app view.AppView, projectId string) (DBaaSSpec, Subne
 			Version:      db.Version,
 			Instances:    db.Instances,
 			Cpu:          cpu,
-			Memory:       memory,
+			Memory:       db.Memory,
 			Storage:      storage,
 			StorageClass: db.StorageClassName,
 			SubnetEId:    subnetEId,
