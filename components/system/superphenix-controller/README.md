@@ -9,7 +9,7 @@ Helm chart to deploy the Superphenix AZ controller
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | admissionPolicy.allowedNamespaces | list | `["velero-system"]` | Namespaces, besides `spx-*`, where the controller may write (velero-system: BaaS DeleteBackupRequests). |
-| admissionPolicy.enabled | bool | `true` | Deny writes by the controller service account outside the project namespaces (`spx-*`), namespaces not named `spx-*`, and pod changes other than metadata (requires Kubernetes 1.30+). The `spx` prefix follows `config.spxPrefix`. |
+| admissionPolicy.enabled | bool | `true` | Deny writes by the controller service account outside the project namespaces (`spx-*`), namespaces and cluster-scoped objects not named `spx-*`, and pod changes other than metadata (requires Kubernetes 1.30+). The `spx` prefix follows `config.spxPrefix`. |
 | admissionPolicy.validationActions | list | `["Deny"]` | Actions on violation. Use [Warn, Audit] to validate the policy first. |
 | affinity | object | `{}` |  |
 | config | object | `{}` |  |
