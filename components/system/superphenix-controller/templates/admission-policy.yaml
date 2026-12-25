@@ -28,9 +28,9 @@ spec:
     - name: controller-service-account
       expression: 'request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "superphenix-controller.serviceAccountName" . }}"'
   variables:
-    # Cluster-scoped objects (Kube-OVN, namespaces) have no namespace.
+    # Cluster-scoped objects (Kube-OVN, namespaces) have no namespace key in the request.
     - name: isClusterScoped
-      expression: 'request.namespace == ""'
+      expression: '!has(request.namespace) || request.namespace == ""'
     - name: isAllowedNamespace
       expression: 'request.namespace.startsWith("{{ $prefix }}") || request.namespace in {{ .Values.admissionPolicy.allowedNamespaces | default list | toJson }}'
     - name: isNamespace
@@ -41,9 +41,9 @@ spec:
     # Namespaced objects: only in project namespaces (and admissionPolicy.allowedNamespaces).
     - expression: 'variables.isClusterScoped || variables.isAllowedNamespace'
       messageExpression: '"superphenix-controller may not change objects in namespace " + request.namespace'
-    # Namespaces: only project namespaces can be created, updated or deleted.
-    - expression: '!variables.isNamespace || request.name.startsWith("{{ $prefix }}")'
-      messageExpression: '"superphenix-controller may not change namespace " + request.name'
+    # Cluster-scoped objects and namespaces: only project ones can be created, updated or deleted.
+    - expression: '!(variables.isClusterScoped || variables.isNamespace) || request.name.startsWith("{{ $prefix }}")'
+      messageExpression: '"superphenix-controller may not change " + request.resource.resource + " " + request.name'
     # Pods: the controller only copies user labels onto virt-launcher pods, so an update may not change the spec.
     - expression: '!variables.isPodUpdate || object.spec == oldObject.spec'
       message: "superphenix-controller may only change pod metadata"
