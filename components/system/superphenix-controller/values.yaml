@@ -22,6 +22,13 @@ serviceAccount:
   # If not set and create is true, a name is generated using the fullname template
   name: ""
 
+# -- "superphenix-admin-limited" ServiceAccount: cluster-wide read-only access,
+# plus killing pods and restarting Deployments/StatefulSets.
+adminLimited:
+  enabled: true
+  # Annotations to add to the service account
+  annotations: {}
+
 podAnnotations: {}
 podLabels: {}
 
