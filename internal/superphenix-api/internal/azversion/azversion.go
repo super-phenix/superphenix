@@ -29,6 +29,8 @@ const (
 	listTimeout = 10 * time.Second
 	// inClusterDestination is the Argo CD destination of the management cluster.
 	inClusterDestination = "in-cluster"
+	// managementType is the type of the Cluster CR of the management plane, which is not an AZ.
+	managementType = "Management"
 )
 
 // ErrUnknownVersion is returned when the SPX version of an AZ can't be read.
@@ -114,6 +116,9 @@ func (r *ClusterResolver) list(ctx context.Context) (map[string][]string, error)
 
 		versions := make(map[string][]string, len(list.Items))
 		for _, item := range list.Items {
+			if clusterType, _, _ := unstructured.NestedString(item.Object, "spec", "type"); clusterType == managementType {
+				continue
+			}
 			// The operator's destination for a Cluster CR: in-cluster in Local
 			// connection mode, its name otherwise.
 			destination := item.GetName()
