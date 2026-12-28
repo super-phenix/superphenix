@@ -14,7 +14,11 @@
 {{- $template := $pool.template -}}
 {{- $additionalDisks := $template.additionalDisks -}}
 {{- $kubeVersion := $pool.kubeVersion | default $cluster.kubeVersion }}
-{{- $imageTag := $template.bootDisk.imageTag | default (printf "v%s-%s" $.Chart.Version (trimPrefix "v" $kubeVersion)) }}
+{{- $spxVersionTag := printf "v%s" $.Chart.Version }}
+{{- if eq "0.0.0" $.Chart.Version }}
+{{- $spxVersionTag = "latest" }}
+{{- end }}
+{{- $imageTag := $template.bootDisk.imageTag | default (printf "%s-%s" $spxVersionTag (trimPrefix "v" $kubeVersion)) }}
 {{- $imageUrl := $template.bootDisk.imageUrl | default $.Values.defaultImageUrl }}
 {{- $templateVersion := $template.version | default 1 | toString }}
 {{- $vmDeployLocalID := include "sfs-kaas.getUUIDv5" (dict "NS" $projectID "NAME" (printf "%s-%s" $preID $poolName)) -}}
