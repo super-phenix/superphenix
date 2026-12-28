@@ -2272,26 +2272,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
         "productsConfig": {
           "argoApp": {
             "dbaas": {
-              "versions": {
-                "0.11.0": {
-                  "postgresVersions": [
-                    {
-                      "version": "18.4"
-                    },
-                    {
-                      "version": "17.11"
-                    },
-                    {
-                      "version": "16.15"
-                    }
-                  ],
-                  "repo": {
-                    "chart": "sfs-dbaas-postgresql",
-                    "repoURL": "ghcr.io/super-phenix/charts",
-                    "targetRevision": "0.11.0"
-                  }
-                }
-              }
+              "versions": {}
             },
             "kubernetes": {
               "azDomains": {
@@ -5660,26 +5641,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
       "productsConfig": {
         "argoApp": {
           "dbaas": {
-            "versions": {
-              "0.11.0": {
-                "postgresVersions": [
-                  {
-                    "version": "18.4"
-                  },
-                  {
-                    "version": "17.11"
-                  },
-                  {
-                    "version": "16.15"
-                  }
-                ],
-                "repo": {
-                  "chart": "sfs-dbaas-postgresql",
-                  "repoURL": "ghcr.io/super-phenix/charts",
-                  "targetRevision": "0.11.0"
-                }
-              }
-            }
+            "versions": {}
           },
           "kubernetes": {
             "azDomains": {
@@ -5820,29 +5782,10 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 			<td>apps.superphenix-api.values.config.productsConfig.argoApp.dbaas.versions</td>
 			<td>object</td>
 			<td><pre lang="json">
-{
-  "0.11.0": {
-    "postgresVersions": [
-      {
-        "version": "18.4"
-      },
-      {
-        "version": "17.11"
-      },
-      {
-        "version": "16.15"
-      }
-    ],
-    "repo": {
-      "chart": "sfs-dbaas-postgresql",
-      "repoURL": "ghcr.io/super-phenix/charts",
-      "targetRevision": "0.11.0"
-    }
-  }
-}
+{}
 </pre>
 </td>
-			<td>DBaaS profiles keyed by the minimum SPX version of the AZ they apply to, like the KaaS ones. AZs older than every profile don't offer databases.</td>
+			<td>DBaaS profiles keyed by the minimum SPX version of the AZ they apply to, like the KaaS ones. AZs older than every profile don't offer databases. Empty by default: set it with `apps.cnpg.enabled`.</td>
 		</tr>
 		<tr>
 			<td>apps.superphenix-api.values.config.productsConfig.argoApp.kubernetes.versions</td>
