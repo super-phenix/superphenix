@@ -2,6 +2,7 @@
 {{- if eq $vpc.location $.Values.location }}
 
 {{- $effectiveID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" $localID) }}
+{{- $peerings := include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $vpc) | fromYaml }}
 ---
 apiVersion: kubeovn.io/v1
 kind: Vpc
@@ -12,18 +13,15 @@ metadata:
     superphenix.net/resourceEffectiveID: {{ $effectiveID | quote }}
     superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $vpc.name | quote }}
+  annotations:
+    # Peerings as declared in the values, read by superphenix-controller to present them in the API
+    superphenix.net/vpcPeerings: {{ $peerings.declared | toJson | quote }}
 spec:
   namespaces:
   - {{ $.Release.Namespace | quote }}
 
-  {{- $peerings := (include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $vpc) | fromYaml).peerings }}
-  {{- with $peerings }}
-  vpcPeerings:
-  {{- range . }}
-  - remoteVpc: {{ .remoteVpc | quote }}
-    localConnectIP: {{ .localConnectIP | quote }}
-  {{- end }}
-  {{- end }}
+  # Always set, so that peerings declared through the API are removed when they are not in the values
+  vpcPeerings: {{ $peerings.spec | toJson }}
 
   {{- $hasNatGateway := false }}
   {{- range $subnetLocalID, $subnet := $.Values.subnets }}
@@ -48,13 +46,13 @@ spec:
   {{- if $subnet.natGateway.enabled }}
   {{- $subnetID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" $subnetLocalID) }}
   {{- with $subnet.natGateway }}
-  # Redirect traffic to NAT gateway for subnet '{{ $subnetLocalID }}'
+  # Redirect the traffic of the subnet to its NAT gateway
   - cidr: 0.0.0.0/0
-    nextHopIP: {{ required "Must provide a NAT gateway lanIP" .lanIP }}
+    nextHopIP: {{ required "Must provide a NAT gateway lanIP" .lanIP | quote }}
     policy: policyDst
     routeTable: {{ $subnetID | quote }}
   - cidr: ::/0
-    nextHopIP: {{ required "Must provide a NAT gateway lanIP" .lanIP }}
+    nextHopIP: {{ required "Must provide a NAT gateway lanIP" .lanIP | quote }}
     policy: policyDst
     routeTable: {{ $subnetID | quote }}
   {{- end }}

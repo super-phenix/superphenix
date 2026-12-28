@@ -97,9 +97,11 @@ vpcs:
   #  # Both VPCs must be in the same location. The connection IPs are picked in 169.254.0.0/16 for IPv4
   #  # and in the ULA fd00:169:254::/48 for IPv6 (169.254.X.Y/P becomes fd00:169:254::XXYY/96+P), the
   #  # link is always dual-stack. No route is added: add staticRoutes towards the address of the peer.
+  #  # The list is authoritative: peerings declared through the API are removed when they are not in it.
   #  # @section -- Default VPC
   #  peerings:
-  #    # -- Peer VPC: its localID if it belongs to the project, its effectiveID (spx-<uuid>) otherwise
+  #    # -- Peer VPC: its localID if it belongs to the project, its effectiveID (spx-<uuid>) otherwise.
+  #    # It cannot have the same localID as a subnet of this VPC
   #  - vpc: "other-vpc"
   #    # -- Overrides the /30 of the peering, picked from a hash of the two VPCs by default, the IPv6
   #    # range follows it.

@@ -26,7 +26,7 @@ spec:
   routeTable: {{ $subnetID | quote }}
   namespaces:
   - {{ $.Release.Namespace | quote }}
-  protocol: {{ $subnet.protocol | default "Dual" }}
+  protocol: {{ $subnet.protocol | default "Dual" | quote }}
   cidrBlock: {{ $subnet.cidrBlock | quote }}
   {{- if $subnet.gateway }}
   gateway: {{ $subnet.gateway | quote }}
@@ -41,10 +41,10 @@ spec:
 
   # DHCP options
   {{- if or (eq $subnet.protocol "IPv4") (eq $subnet.protocol "Dual") }}
-  dhcpV4Options: 'dns_server={{ $dnsv4 | default "1.1.1.1" }}'
+  dhcpV4Options: {{ printf "dns_server=%v" ($dnsv4 | default "1.1.1.1") | quote }}
   {{- end }}
   {{- if or (eq $subnet.protocol "IPv6") (eq $subnet.protocol "Dual") }}
-  dhcpV6Options: 'dns_server={{ $dnsv6 | default "2606:4700:4700::1111" }}'
+  dhcpV6Options: {{ printf "dns_server=%v" ($dnsv6 | default "2606:4700:4700::1111") | quote }}
   {{- end }}
 
   # Router Advertisement enabled, we bypass Kubevirt and send replies to requests directly
@@ -58,7 +58,7 @@ spec:
   # Subnets must be isolated, do not use the IP of the hypervisors when trying to go out
   natOutgoing: false
   {{- with $subnet.private}}
-  private: {{ . }}
+  private: {{ include "sfs-iaas.bool" . }}
   {{- end }}
 
 ---
@@ -119,7 +119,7 @@ spec:
   bgpSpeaker:
     {{- range $key, $value := $speaker }}
     {{- if ne $key "extraArgs" }}
-    {{ $key }}: {{ $value | toJson }}
+    {{ $key | quote }}: {{ $value | toJson }}
     {{- end }}
     {{- end }}
     extraArgs:

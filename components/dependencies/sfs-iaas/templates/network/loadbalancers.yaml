@@ -39,8 +39,8 @@ spec:
   {{- fail "Protocol must be TCP or UDP" }}
   {{- end }}
   - name: {{ printf "%d-%d-%s" (int .port) (int .targetPort) (.protocol | lower) }}
-    port: {{ .port }}
-    targetPort: {{ .targetPort }}
+    port: {{ .port | int }}
+    targetPort: {{ .targetPort | int }}
     protocol: {{ .protocol | upper | quote }}
   {{- end }}
   {{- end }}
