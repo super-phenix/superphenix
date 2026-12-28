@@ -647,10 +647,10 @@ type PeeringInput struct {
 	// Range overrides the /30 of the link (169.254.x.y/30), picked from a hash of the two VPCs by default.
 	// The peer must set the same range. Mutually exclusive with LocalConnectIP/RemoteConnectIP
 	Range string `json:"range,omitempty"`
-	// LocalConnectIP overrides the address of this VPC (169.254.x.y/z, z between 16 and 30), requires
-	// RemoteConnectIP. The peer must set the mirrored addresses
+	// LocalConnectIP overrides the address of this VPC (169.254.x.y/30), requires RemoteConnectIP. The peer must
+	// set the mirrored addresses
 	LocalConnectIP string `json:"localConnectIP,omitempty"`
-	// RemoteConnectIP overrides the address of the peer (169.254.x.y), the next hop of the link
+	// RemoteConnectIP overrides the address of the peer (169.254.x.y), the other one of the /30 and the next hop
 	RemoteConnectIP string `json:"remoteConnectIP,omitempty"`
 	// Reciprocal also declares the peering on the peer VPC, internal peerings only
 	Reciprocal bool `json:"reciprocal,omitempty"`

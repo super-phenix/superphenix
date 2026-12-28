@@ -14,64 +14,49 @@ import (
 
 // Statuses of a peering
 const (
-	PeeringStatusEstablished  = "Established"
-	PeeringStatusPending      = "Pending"
-	PeeringStatusMismatch     = "Mismatch"
-	PeeringStatusPeerNotFound = "PeerNotFound"
-	PeeringStatusUnknown      = "Unknown"
+	PeeringStatusEstablished = "Established"
+	PeeringStatusPending     = "Pending"
+	PeeringStatusMismatch    = "Mismatch"
+	PeeringStatusUnknown     = "Unknown"
 )
 
 // peeringViews presents the peerings of a VPC, with their status for the internal ones
 func peeringViews(self *v1.Vpc, project peerIndex) []view.VPCPeering {
-	stored := storedPeerings(self)
 	views := make([]view.VPCPeering, 0, len(self.Spec.VpcPeerings))
 	for _, p := range self.Spec.VpcPeerings {
 		if p != nil {
-			views = append(views, peeringView(self.Name, p, stored[p.RemoteVpc], project))
+			views = append(views, peeringView(self.Name, p, project))
 		}
 	}
 	return views
 }
 
-func peeringView(selfID string, p *v1.VpcPeering, stored storedPeering, project peerIndex) view.VPCPeering {
+// peeringView presents a peering, which is internal when the peer is in the project. A deleted peer cannot be told
+// from the VPC of another project.
+func peeringView(selfID string, p *v1.VpcPeering, project peerIndex) view.VPCPeering {
 	peer, inProject := project.byEID[p.RemoteVpc]
-	peeringType := stored.Type
-	if peeringType == "" {
-		peeringType = PeeringTypeExternal
-		if inProject {
-			peeringType = PeeringTypeInternal
-		}
-	}
-
-	v := view.VPCPeering{Type: string(peeringType), VPC: p.RemoteVpc}
+	v := view.VPCPeering{Type: string(PeeringTypeExternal), VPC: p.RemoteVpc, Status: PeeringStatusUnknown}
 	if inProject {
+		v.Type = string(PeeringTypeInternal)
 		v.LocalID = peer.Labels[spxId.SpxLabelResourceLocalID]
 	}
 
-	link, ok := declaredLink(p, stored)
+	link, ok := parseConnectIP(p.LocalConnectIP)
 	if !ok {
 		v.Link.LocalIPv4 = p.LocalConnectIP
-		v.Status = PeeringStatusUnknown
 		return v
 	}
 
 	var theirs *peeringLink
-	switch {
-	case peeringType == PeeringTypeExternal:
-		v.Status = PeeringStatusUnknown
-	case !inProject:
-		v.Status = PeeringStatusPeerNotFound
-	default:
+	if inProject {
 		v.Status, theirs = peeringStatus(selfID, link, peer)
 	}
 	if link.remote < 0 && theirs != nil {
 		link.remote = theirs.local
 	}
 
-	if !stored.hasOverrides() {
-		stored = deduceOverrides(selfID, p.RemoteVpc, link)
-	}
-	v.Range, v.LocalConnectIP, v.RemoteConnectIP = stored.Range, stored.LocalConnectIP, stored.RemoteConnectIP
+	overrides := deduceOverrides(selfID, p.RemoteVpc, link)
+	v.Range, v.LocalConnectIP, v.RemoteConnectIP = overrides.Range, overrides.LocalConnectIP, overrides.RemoteConnectIP
 	v.Link = linkView(link, theirs)
 	return v
 }
@@ -82,7 +67,7 @@ func peeringStatus(selfID string, ours peeringLink, peer *v1.Vpc) (string, *peer
 	if declared == nil {
 		return PeeringStatusPending, nil
 	}
-	theirs, ok := declaredLink(declared, storedPeerings(peer)[selfID])
+	theirs, ok := parseConnectIP(declared.LocalConnectIP)
 	if !ok || !consistentLinks(ours, theirs) {
 		return PeeringStatusMismatch, nil
 	}
@@ -90,10 +75,10 @@ func peeringStatus(selfID string, ours peeringLink, peer *v1.Vpc) (string, *peer
 }
 
 // deduceOverrides returns the overrides to declare to get a link, none for the default one
-func deduceOverrides(selfID, peerID string, link peeringLink) storedPeering {
+func deduceOverrides(selfID, peerID string, link peeringLink) PeeringInput {
 	def := defaultLink(selfID, peerID)
 	ranked := rankedLink(link.start, link.prefix, isFirst(selfID, peerID))
-	var overrides storedPeering
+	var overrides PeeringInput
 	switch {
 	case link.sameNetwork(def) && link.local == def.local:
 	case link.prefix == defaultLinkPrefix && link.local == ranked.local:
