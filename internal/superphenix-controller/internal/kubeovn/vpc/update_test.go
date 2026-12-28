@@ -96,9 +96,6 @@ func TestUpdateVPCReciprocal(t *testing.T) {
 	if len(beta.Spec.VpcPeerings) != 2 || beta.Spec.VpcPeerings[1].LocalConnectIP != "169.254.10.1/30,fd00:169:254::a01/126" {
 		t.Errorf("beta peerings = %+v", beta.Spec.VpcPeerings)
 	}
-	if s := storedPeerings(beta)[alphaEID]; s.Type != PeeringTypeInternal || s.Range != "169.254.10.0/30" {
-		t.Errorf("beta stored peering = %+v", s)
-	}
 }
 
 func TestUpdateVPCKeepsPeeringsAndBlocksRemovalWithRoutes(t *testing.T) {
@@ -129,8 +126,8 @@ func TestUpdateVPCKeepsPeeringsAndBlocksRemovalWithRoutes(t *testing.T) {
 	if err := (&UpdateVPCInfo{StaticRoutes: &empty, Peerings: &[]PeeringInput{}}).UpdateVPC(t.Context(), testProject, alphaEID); err != nil {
 		t.Fatalf("UpdateVPC() error = %v", err)
 	}
-	if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 || alpha.Annotations[PeeringsAnnotation] != "" {
-		t.Errorf("alpha = %+v %v", alpha.Spec.VpcPeerings, alpha.Annotations)
+	if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 {
+		t.Errorf("alpha peerings = %+v", alpha.Spec.VpcPeerings)
 	}
 }
 
@@ -218,8 +215,8 @@ func TestUpdateVPCReciprocalChecksFreshPeer(t *testing.T) {
 			if got := len(getVPC(t, betaEID).Spec.VpcPeerings); got != want {
 				t.Errorf("beta has %d peerings, want %d", got, want)
 			}
-			if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 || alpha.Annotations[PeeringsAnnotation] != "" {
-				t.Errorf("alpha was not rolled back: %+v %v", alpha.Spec.VpcPeerings, alpha.Annotations)
+			if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 {
+				t.Errorf("alpha was not rolled back: %+v", alpha.Spec.VpcPeerings)
 			}
 		})
 	}
@@ -354,7 +351,7 @@ func TestUpdateVPCLostResponse(t *testing.T) {
 	if err := info.UpdateVPC(t.Context(), testProject, alphaEID); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("UpdateVPC() error = %v", err)
 	}
-	if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 || alpha.Annotations[PeeringsAnnotation] != "" {
+	if alpha := getVPC(t, alphaEID); len(alpha.Spec.VpcPeerings) != 0 {
 		t.Errorf("alpha was not rolled back: %+v", alpha.Spec.VpcPeerings)
 	}
 }

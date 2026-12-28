@@ -28,8 +28,6 @@ var (
 
 	excludedAnnotationKeyList = []string{
 		"superphenix.net/allowedProjects",
-		// Peerings as declared through the API, presented in the spec of the VPC view
-		"superphenix.net/vpcPeerings",
 	}
 )
 

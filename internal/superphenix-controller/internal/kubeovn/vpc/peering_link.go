@@ -18,17 +18,19 @@ import (
 //     sides compute the same one), the VPC with the lowest effective ID takes the first address;
 //   - 169.254.0.0/24 and 169.254.255.0/24 (RFC 3927) and 169.254.169.0/24 (metadata services) are never
 //     picked by the hash;
-//   - the link is always dual-stack: 169.254.X.Y/P has the IPv6 image fd00:169:254::XXYY/(96+P).
+//   - the link is always dual-stack: 169.254.X.Y/P has the IPv6 image fd00:169:254::XXYY/(96+P);
+//   - Kube-OVN only knows the address of this VPC. In a /30, the only size available through the API, the one of
+//     the peer is deduced from it. GitOps also allows larger links, where it is unknown.
 
 const (
 	// peeringHashBlocks is the number of /30 the hash picks from: 253 /24 (1-254 without 169) of 64 /30
 	peeringHashBlocks = 253 * 64
 	// metadataThirdOctet is the /24 of 169.254.0.0/16 used by metadata services, never picked by the hash
 	metadataThirdOctet = 169
-	// minLinkPrefix and maxLinkPrefix bound the prefix of an overridden link
+	// minLinkPrefix and maxLinkPrefix bound the prefix of the links, set in GitOps for those that are not a /30
 	minLinkPrefix = 16
 	maxLinkPrefix = 30
-	// defaultLinkPrefix is the prefix of the links picked by the hash or overridden with a range
+	// defaultLinkPrefix is the prefix of the links picked by the hash or set through the API
 	defaultLinkPrefix = 30
 	// ipv6LinkPrefixOffset converts an IPv4 link prefix to the prefix of its IPv6 image
 	ipv6LinkPrefixOffset = 96
@@ -44,10 +46,20 @@ type peeringLink struct {
 	start  int // network address
 	prefix int
 	local  int // address of this VPC
-	remote int // address of the peer, -1 when unknown
+	remote int // address of the peer, -1 when unknown (not a /30)
 	// noIPv4 and noIPv6 are set when the link read from a VPC lacks an address family, only possible with a
 	// spec written outside of the API and the chart
 	noIPv4, noIPv6 bool
+}
+
+// newLink returns the link of an address of this VPC, with the address of the peer when it can be deduced (/30)
+func newLink(local, prefix int) peeringLink {
+	link := peeringLink{prefix: prefix, local: local, remote: -1}
+	link.start = local / link.size() * link.size()
+	if prefix == defaultLinkPrefix && link.isHost(local) {
+		link.remote = 2*link.start + 3 - local
+	}
+	return link
 }
 
 func (l peeringLink) size() int {
@@ -71,14 +83,6 @@ func (l peeringLink) mirror() peeringLink {
 // isHost reports whether the offset is a usable address of the link (not the network or broadcast address)
 func (l peeringLink) isHost(offset int) bool {
 	return offset > l.start && offset < l.start+l.size()-1
-}
-
-// otherHost returns the address of the peer when it can be deduced from the network (/30), -1 otherwise
-func (l peeringLink) otherHost() int {
-	if l.prefix != defaultLinkPrefix || !l.isHost(l.local) {
-		return -1
-	}
-	return 2*l.start + 3 - l.local
 }
 
 // network returns the IPv4 network of the link (169.254.x.y/z)
@@ -191,35 +195,29 @@ func parseLinkRange(s string) (int, error) {
 	return offset, nil
 }
 
-// parseLinkAddresses parses an address override: localConnectIP (169.254.x.y/z) and remoteConnectIP (169.254.x.y)
+// parseLinkAddresses parses an address override: localConnectIP (169.254.x.y/30) and remoteConnectIP (169.254.x.y)
 func parseLinkAddresses(local, remote string) (peeringLink, error) {
-	localPrefix, err := netip.ParsePrefix(strings.TrimSpace(local))
-	if err != nil || !localPrefix.Addr().Is4() || !linkLocalV4.Contains(localPrefix.Addr()) ||
-		localPrefix.Bits() < minLinkPrefix || localPrefix.Bits() > maxLinkPrefix {
-		return peeringLink{}, fmt.Errorf("localConnectIP %q must be an address of 169.254.0.0/16 with a prefix between /%d and /%d (169.254.x.y/z)", local, minLinkPrefix, maxLinkPrefix)
+	localPrefix, err := netip.ParsePrefix(local)
+	if err != nil || !localPrefix.Addr().Is4() || !linkLocalV4.Contains(localPrefix.Addr()) || localPrefix.Bits() != defaultLinkPrefix {
+		return peeringLink{}, fmt.Errorf("localConnectIP %q must be an address of 169.254.0.0/16 with its prefix, a /%d (169.254.x.y/%d)", local, defaultLinkPrefix, defaultLinkPrefix)
 	}
-	remoteAddr, err := netip.ParseAddr(strings.TrimSpace(remote))
+	remoteAddr, err := netip.ParseAddr(remote)
 	if err != nil || !remoteAddr.Is4() || !linkLocalV4.Contains(remoteAddr) {
 		return peeringLink{}, fmt.Errorf("remoteConnectIP %q must be an address of 169.254.0.0/16, without prefix", remote)
 	}
 
 	localOffset, _ := linkOffset(localPrefix.Addr())
-	remoteOffset, _ := linkOffset(remoteAddr)
-	link := peeringLink{prefix: localPrefix.Bits(), local: localOffset, remote: remoteOffset}
-	link.start = localOffset / link.size() * link.size()
-
-	if remoteOffset/link.size() != localOffset/link.size() || localOffset == remoteOffset {
-		return peeringLink{}, fmt.Errorf("localConnectIP %s and remoteConnectIP %s must be two different addresses of the same network", local, remote)
+	link := newLink(localOffset, defaultLinkPrefix)
+	if link.remote < 0 {
+		return peeringLink{}, fmt.Errorf("localConnectIP %s is the network or broadcast address of %s", local, link.network())
 	}
-	for _, offset := range []int{localOffset, remoteOffset} {
-		if !link.isHost(offset) {
-			return peeringLink{}, fmt.Errorf("%s is the network or broadcast address of %s", linkIPv4(offset), link.network())
-		}
+	if remoteOffset, _ := linkOffset(remoteAddr); remoteOffset != link.remote {
+		return peeringLink{}, fmt.Errorf("remoteConnectIP %s must be the other address of %s, %s", remote, link.network(), linkIPv4(link.remote))
 	}
 	return link, nil
 }
 
-// parseConnectIP reads the localConnectIP of a Kube-OVN peering, the remote address is unknown.
+// parseConnectIP reads the localConnectIP of a Kube-OVN peering.
 // The IPv4 address is preferred, the IPv6 one (fd00:169:254::/112) is used when it is alone. A family is
 // marked as missing when it has no address, or an IPv6 address which is not the image of the IPv4 one.
 func parseConnectIP(connectIP string) (peeringLink, bool) {
@@ -240,8 +238,7 @@ func parseConnectIP(connectIP string) (peeringLink, bool) {
 		if bits < minLinkPrefix || bits > maxLinkPrefix {
 			continue
 		}
-		link := peeringLink{prefix: bits, local: offset, remote: -1}
-		link.start = offset / link.size() * link.size()
+		link := newLink(offset, bits)
 		if prefix.Addr().Is4() && v4 == nil {
 			v4 = &link
 		} else if prefix.Addr().Is6() && v6 == nil {

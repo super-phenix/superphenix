@@ -1,7 +1,6 @@
 package vpc
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -17,13 +16,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-const (
-	// MaxPeerings is the maximum number of peerings of a VPC, as in GitOps and in the admission policy
-	MaxPeerings = 16
-	// PeeringsAnnotation stores the peerings as declared through the API or GitOps (type and overrides), which
-	// cannot be recovered from the Kube-OVN spec alone. The sfs-iaas chart writes it too
-	PeeringsAnnotation = spxId.SpxLabelPrefix + "vpcPeerings"
-)
+// MaxPeerings is the maximum number of peerings of a VPC, as in GitOps and in the admission policy
+const MaxPeerings = 16
 
 // PeeringType distinguishes the peerings with a VPC of the same project from the other ones
 type PeeringType string
@@ -47,39 +41,13 @@ type PeeringInput struct {
 	// Range overrides the /30 of the link (169.254.x.y/30), picked from a hash of the two VPCs by default.
 	// The peer must set the same range. Mutually exclusive with LocalConnectIP/RemoteConnectIP
 	Range string `json:"range,omitempty"`
-	// LocalConnectIP overrides the address of this VPC (169.254.x.y/z, z between 16 and 30), requires
-	// RemoteConnectIP. The peer must set the mirrored addresses
+	// LocalConnectIP overrides the address of this VPC (169.254.x.y/30), requires RemoteConnectIP. The peer must
+	// set the mirrored addresses
 	LocalConnectIP string `json:"localConnectIP,omitempty"`
-	// RemoteConnectIP overrides the address of the peer (169.254.x.y), in the network of LocalConnectIP
+	// RemoteConnectIP overrides the address of the peer (169.254.x.y), the other one of the /30 of LocalConnectIP
 	RemoteConnectIP string `json:"remoteConnectIP,omitempty"`
 	// Reciprocal also declares the peering on the peer VPC, internal peerings only
 	Reciprocal bool `json:"reciprocal,omitempty"`
-}
-
-// storedPeering is a peering as kept in the PeeringsAnnotation
-type storedPeering struct {
-	RemoteVpc string `json:"remoteVpc"`
-	// Type is empty when GitOps cannot tell whether the peer belongs to the project
-	Type            PeeringType `json:"type"`
-	Range           string      `json:"range,omitempty"`
-	LocalConnectIP  string      `json:"localConnectIP,omitempty"`
-	RemoteConnectIP string      `json:"remoteConnectIP,omitempty"`
-}
-
-func (s storedPeering) hasOverrides() bool {
-	return s.Range != "" || s.LocalConnectIP != "" || s.RemoteConnectIP != ""
-}
-
-// matches reports whether the overrides still give the address configured in the spec of the VPC selfID
-func (s storedPeering) matches(selfID string, peering *v1.VpcPeering) bool {
-	configured, ok := parseConnectIP(peering.LocalConnectIP)
-	if !ok {
-		return false
-	}
-	link, err := computeLink(selfID, s.RemoteVpc, PeeringInput{
-		Range: s.Range, LocalConnectIP: s.LocalConnectIP, RemoteConnectIP: s.RemoteConnectIP,
-	})
-	return err == nil && link.sameNetwork(configured) && link.local == configured.local
 }
 
 // plannedPeering is a validated peering
@@ -87,31 +55,17 @@ type plannedPeering struct {
 	input  PeeringInput
 	peerID string
 	link   peeringLink
+	// connectIP is the localConnectIP to write, as it was when the peering is unchanged
+	connectIP string
 }
 
 func (p plannedPeering) kubeOvn() *v1.VpcPeering {
-	return &v1.VpcPeering{RemoteVpc: p.peerID, LocalConnectIP: p.link.connectIP()}
-}
-
-func (p plannedPeering) stored() storedPeering {
-	return storedPeering{
-		RemoteVpc:       p.peerID,
-		Type:            p.input.Type,
-		Range:           p.input.Range,
-		LocalConnectIP:  p.input.LocalConnectIP,
-		RemoteConnectIP: p.input.RemoteConnectIP,
-	}
+	return &v1.VpcPeering{RemoteVpc: p.peerID, LocalConnectIP: p.connectIP}
 }
 
 // reciprocal returns the peering to declare on the peer, as seen from the peer
-func (p plannedPeering) reciprocal(selfID string) (*v1.VpcPeering, storedPeering) {
-	mirror := p.link.mirror()
-	stored := storedPeering{RemoteVpc: selfID, Type: PeeringTypeInternal, Range: p.input.Range}
-	if p.input.LocalConnectIP != "" {
-		stored.LocalConnectIP = mirror.localIPv4()
-		stored.RemoteConnectIP = linkIPv4(mirror.remote)
-	}
-	return &v1.VpcPeering{RemoteVpc: selfID, LocalConnectIP: mirror.connectIP()}, stored
+func (p plannedPeering) reciprocal(selfID string) *v1.VpcPeering {
+	return &v1.VpcPeering{RemoteVpc: selfID, LocalConnectIP: p.link.mirror().connectIP()}
 }
 
 // peerIndex indexes the VPCs of a project in the AZ
@@ -173,47 +127,6 @@ func findPeering(vpc *v1.Vpc, remoteVpc string) *v1.VpcPeering {
 	return nil
 }
 
-// storedPeerings reads the annotation of a VPC. The spec prevails: the peerings it does not have are left out, and
-// the overrides that do not match it, because it was changed since by other means, are dropped.
-func storedPeerings(vpc *v1.Vpc) map[string]storedPeering {
-	result := map[string]storedPeering{}
-	raw := vpc.Annotations[PeeringsAnnotation]
-	if raw == "" {
-		return result
-	}
-	var list []storedPeering
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return result
-	}
-	for _, s := range list {
-		peering := findPeering(vpc, s.RemoteVpc)
-		if peering == nil {
-			continue
-		}
-		if !s.matches(vpc.Name, peering) {
-			s = storedPeering{RemoteVpc: s.RemoteVpc, Type: s.Type}
-		}
-		result[s.RemoteVpc] = s
-	}
-	return result
-}
-
-func setStoredPeerings(vpc *v1.Vpc, list []storedPeering) error {
-	if len(list) == 0 {
-		delete(vpc.Annotations, PeeringsAnnotation)
-		return nil
-	}
-	raw, err := json.Marshal(list)
-	if err != nil {
-		return err
-	}
-	if vpc.Annotations == nil {
-		vpc.Annotations = map[string]string{}
-	}
-	vpc.Annotations[PeeringsAnnotation] = string(raw)
-	return nil
-}
-
 // computeLink picks the link of a peering: explicit addresses, an explicit /30, or the /30 of the hash
 func computeLink(selfID, peerID string, in PeeringInput) (peeringLink, error) {
 	hasAddresses := in.LocalConnectIP != "" || in.RemoteConnectIP != ""
@@ -248,20 +161,18 @@ func consistentLinks(ours, theirs peeringLink) bool {
 		(theirs.remote < 0 || theirs.remote == ours.local)
 }
 
-// declaredLink reads the link of a peering declared by a VPC. The address of the peer is not in the Kube-OVN
-// spec: it comes from the overrides stored by the API, or from the network of a /30. It is unknown otherwise.
-func declaredLink(peering *v1.VpcPeering, stored storedPeering) (peeringLink, bool) {
-	link, ok := parseConnectIP(peering.LocalConnectIP)
-	if !ok {
-		return link, false
-	}
-	link.remote = link.otherHost()
-	if addr, err := netip.ParseAddr(strings.TrimSpace(stored.RemoteConnectIP)); err == nil {
-		if remote, ok := linkOffset(addr); ok {
-			link.remote = remote
+// planLink returns the link of a requested peering, with its localConnectIP. A peering sent back as it is shown in the
+// view of self is kept as it is: its link may not be one that the API can set (larger than a /30, single family).
+func planLink(self *v1.Vpc, peerID string, in PeeringInput, project peerIndex) (peeringLink, string, error) {
+	if existing := findPeering(self, peerID); existing != nil && !in.Reciprocal {
+		shown := peeringView(self.Name, existing, project)
+		unchanged := in.Range == shown.Range && in.LocalConnectIP == shown.LocalConnectIP && in.RemoteConnectIP == shown.RemoteConnectIP
+		if link, ok := parseConnectIP(existing.LocalConnectIP); ok && unchanged {
+			return link, existing.LocalConnectIP, nil
 		}
 	}
-	return link, true
+	link, err := computeLink(self.Name, peerID, in)
+	return link, link.connectIP(), err
 }
 
 // planPeerings validates the peerings requested for self against the VPCs of the project.
@@ -319,7 +230,7 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnet
 		}
 		seen[peerID] = true
 
-		link, err := computeLink(self.Name, peerID, in)
+		link, connectIP, err := planLink(self, peerID, in, project)
 		if err != nil {
 			return nil, validationErrorf("peerings[%d]: %v", i, err)
 		}
@@ -329,18 +240,17 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnet
 					other.input.VPC, other.link.network(), in.VPC, link.network())
 			}
 		}
-		planned = append(planned, plannedPeering{input: in, peerID: peerID, link: link})
+		planned = append(planned, plannedPeering{input: in, peerID: peerID, link: link, connectIP: connectIP})
 	}
 
 	// Check the internal peerings that change against their peer, unchanged ones are left alone so that a
 	// change on the peer does not block unrelated updates of this VPC
-	stored := storedPeerings(self)
 	for i, p := range planned {
 		if p.input.Type != PeeringTypeInternal {
 			continue
 		}
 		if existing := findPeering(self, p.peerID); existing != nil && !p.input.Reciprocal {
-			if current, ok := declaredLink(existing, stored[p.peerID]); ok && current == p.link {
+			if current, ok := parseConnectIP(existing.LocalConnectIP); ok && current == p.link {
 				continue
 			}
 		}
@@ -355,7 +265,7 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnet
 // checkAgainstPeer checks an internal peering against the declarations of the peer
 func checkAgainstPeer(selfID string, p plannedPeering, peer *v1.Vpc) error {
 	if declared := findPeering(peer, selfID); declared != nil {
-		theirs, ok := declaredLink(declared, storedPeerings(peer)[selfID])
+		theirs, ok := parseConnectIP(declared.LocalConnectIP)
 		if !ok {
 			return fmt.Errorf("VPC %s declares this peering with an invalid address %q", p.input.VPC, declared.LocalConnectIP)
 		}
@@ -394,66 +304,32 @@ func mirrorHint(theirs peeringLink) string {
 	if theirs.remote >= 0 {
 		return fmt.Sprintf("set localConnectIP %s/%d and remoteConnectIP %s", linkIPv4(theirs.remote), theirs.prefix, linkIPv4(theirs.local))
 	}
-	return fmt.Sprintf("set localConnectIP to another address of %s and remoteConnectIP %s", theirs.network(), linkIPv4(theirs.local))
+	return fmt.Sprintf("only GitOps can match a /%d, change it to a /%d on that VPC", theirs.prefix, defaultLinkPrefix)
 }
 
-// applyPeerings writes the planned peerings on the VPC (spec and annotation)
-func applyPeerings(vpc *v1.Vpc, planned []plannedPeering) error {
-	peerings := make([]*v1.VpcPeering, 0, len(planned))
-	stored := make([]storedPeering, 0, len(planned))
+// setPeerings replaces the peerings of a VPC with the planned ones
+func setPeerings(vpc *v1.Vpc, planned []plannedPeering) {
+	vpc.Spec.VpcPeerings = nil
 	for _, p := range planned {
-		peerings = append(peerings, p.kubeOvn())
-		stored = append(stored, p.stored())
+		vpc.Spec.VpcPeerings = append(vpc.Spec.VpcPeerings, p.kubeOvn())
 	}
-	if len(peerings) == 0 {
-		peerings = nil
-	}
-	vpc.Spec.VpcPeerings = peerings
-	return setStoredPeerings(vpc, stored)
-}
-
-// addPeering declares a peering on a VPC, keeping its other peerings
-func addPeering(vpc *v1.Vpc, peering *v1.VpcPeering, stored storedPeering) error {
-	if findPeering(vpc, peering.RemoteVpc) != nil {
-		return nil
-	}
-	list := orderedStoredPeerings(vpc)
-	vpc.Spec.VpcPeerings = append(vpc.Spec.VpcPeerings, peering)
-	return setStoredPeerings(vpc, append(list, stored))
 }
 
 // removePeering removes the peering of a VPC with remoteVpc, keeping its other peerings
-func removePeering(vpc *v1.Vpc, remoteVpc string) error {
+func removePeering(vpc *v1.Vpc, remoteVpc string) {
 	vpc.Spec.VpcPeerings = slices.DeleteFunc(vpc.Spec.VpcPeerings, func(p *v1.VpcPeering) bool {
 		return p != nil && p.RemoteVpc == remoteVpc
 	})
-	return setStoredPeerings(vpc, orderedStoredPeerings(vpc))
-}
-
-// orderedStoredPeerings returns the stored peerings, in the order of the spec
-func orderedStoredPeerings(vpc *v1.Vpc) []storedPeering {
-	stored := storedPeerings(vpc)
-	list := make([]storedPeering, 0, len(vpc.Spec.VpcPeerings)+1)
-	for _, p := range vpc.Spec.VpcPeerings {
-		if p == nil {
-			continue
-		}
-		if s, ok := stored[p.RemoteVpc]; ok {
-			list = append(list, s)
-		}
-	}
-	return list
 }
 
 // peeringLinks returns the links of the peerings of a VPC
 func peeringLinks(vpc *v1.Vpc) []peeringLink {
-	stored := storedPeerings(vpc)
 	links := make([]peeringLink, 0, len(vpc.Spec.VpcPeerings))
 	for _, p := range vpc.Spec.VpcPeerings {
 		if p == nil {
 			continue
 		}
-		if link, ok := declaredLink(p, stored[p.RemoteVpc]); ok {
+		if link, ok := parseConnectIP(p.LocalConnectIP); ok {
 			links = append(links, link)
 		}
 	}

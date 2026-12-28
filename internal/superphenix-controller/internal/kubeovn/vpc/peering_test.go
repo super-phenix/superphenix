@@ -57,8 +57,8 @@ func TestDefaultLinkMatchesGitOps(t *testing.T) {
 		// Overrides
 		{remote: "spx-11111111-2222-4333-8444-555555555555", input: PeeringInput{Range: "169.254.10.0/30"},
 			want: "169.254.10.2/30,fd00:169:254::a02/126"},
-		{remote: "spx-22222222-2222-4333-8444-555555555555", input: PeeringInput{LocalConnectIP: "169.254.20.10/24", RemoteConnectIP: "169.254.20.20"},
-			want: "169.254.20.10/24,fd00:169:254::140a/120"},
+		{remote: "spx-22222222-2222-4333-8444-555555555555", input: PeeringInput{LocalConnectIP: "169.254.20.9/30", RemoteConnectIP: "169.254.20.10"},
+			want: "169.254.20.9/30,fd00:169:254::1409/126"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.remote, func(t *testing.T) {
@@ -103,14 +103,16 @@ func TestComputeLinkErrors(t *testing.T) {
 		{"range not a /30", PeeringInput{Range: "169.254.10.0/29"}, "must be a /30"},
 		{"range outside 169.254", PeeringInput{Range: "10.0.0.0/30"}, "must be a /30"},
 		{"range not aligned", PeeringInput{Range: "169.254.10.1/30"}, "network address"},
-		{"local prefix too long", PeeringInput{LocalConnectIP: "169.254.10.1/31", RemoteConnectIP: "169.254.10.0"}, "prefix between"},
-		{"local prefix too short", PeeringInput{LocalConnectIP: "169.254.10.1/15", RemoteConnectIP: "169.254.10.2"}, "prefix between"},
+		{"local prefix too long", PeeringInput{LocalConnectIP: "169.254.10.1/31", RemoteConnectIP: "169.254.10.0"}, "a /30"},
+		{"local prefix too short", PeeringInput{LocalConnectIP: "169.254.10.1/29", RemoteConnectIP: "169.254.10.2"}, "a /30"},
+		{"local without prefix", PeeringInput{LocalConnectIP: "169.254.10.1", RemoteConnectIP: "169.254.10.2"}, "a /30"},
 		{"local outside 169.254", PeeringInput{LocalConnectIP: "10.0.0.1/30", RemoteConnectIP: "169.254.10.2"}, "localConnectIP"},
 		{"remote with prefix", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.2/30"}, "without prefix"},
-		{"different networks", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.6"}, "same network"},
-		{"same addresses", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.1"}, "same network"},
-		{"network address", PeeringInput{LocalConnectIP: "169.254.10.0/24", RemoteConnectIP: "169.254.10.2"}, "network or broadcast"},
-		{"broadcast address", PeeringInput{LocalConnectIP: "169.254.10.1/24", RemoteConnectIP: "169.254.10.255"}, "network or broadcast"},
+		{"different networks", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.6"}, "must be the other address of 169.254.10.0/30, 169.254.10.2"},
+		{"same addresses", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.1"}, "must be the other address"},
+		{"network address", PeeringInput{LocalConnectIP: "169.254.10.0/30", RemoteConnectIP: "169.254.10.2"}, "network or broadcast"},
+		{"broadcast address", PeeringInput{LocalConnectIP: "169.254.10.3/30", RemoteConnectIP: "169.254.10.2"}, "network or broadcast"},
+		{"remote broadcast address", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.3"}, "must be the other address"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -167,7 +169,7 @@ func TestPlanPeerings(t *testing.T) {
 		{name: "too many", inputs: tooMany, wantErr: "at most 16"},
 		{name: "overlapping links", inputs: []PeeringInput{
 			{Type: PeeringTypeExternal, VPC: external, Range: "169.254.10.0/30"},
-			{Type: PeeringTypeExternal, VPC: "spx-ffffffff-1c2d-4e3f-8a9b-abcdefabcdef", LocalConnectIP: "169.254.10.1/24", RemoteConnectIP: "169.254.10.200"},
+			{Type: PeeringTypeExternal, VPC: "spx-ffffffff-1c2d-4e3f-8a9b-abcdefabcdef", LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.2"},
 		}, wantErr: "overlap"},
 		{name: "consistent with the peer", peers: []*v1.Vpc{testVPC(betaEID, "beta", peering(alphaEID, betaLink.mirror().connectIP()))},
 			inputs: []PeeringInput{{Type: PeeringTypeInternal, VPC: "beta", Reciprocal: true}}},
@@ -215,6 +217,71 @@ func TestPlanPeeringsSkipsUnchangedInternal(t *testing.T) {
 	}
 }
 
+// TestPlanPeeringsKeepsUnchangedLinks sends back a peering as it is shown, with a new one
+func TestPlanPeeringsKeepsUnchangedLinks(t *testing.T) {
+	const external = "spx-0b9d5a8e-1c2d-4e3f-8a9b-abcdefabcdef"
+	added := PeeringInput{Type: PeeringTypeInternal, VPC: "gamma"}
+	tests := []struct {
+		name, remote, connectIP, theirs string
+	}{
+		{"default", betaEID, defaultLink(alphaEID, betaEID).connectIP(), ""},
+		{"internal larger than a /30", betaEID, "169.254.20.10/24,fd00:169:254::140a/120", "169.254.20.20/24,fd00:169:254::1414/120"},
+		{"internal larger than a /30, not declared by the peer", betaEID, "169.254.20.10/24,fd00:169:254::140a/120", ""},
+		{"external larger than a /30", external, "169.254.20.10/24,fd00:169:254::140a/120", ""},
+		{"IPv4 only", betaEID, "169.254.20.9/30", "169.254.20.10/30"},
+		{"IPv6 only", betaEID, "fd00:169:254::1409/126", ""},
+		{"unrelated IPv6", external, "169.254.20.9/30,fd00:169:254::b01/126", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			self, beta := testVPC(alphaEID, "alpha", peering(tt.remote, tt.connectIP)), testVPC(betaEID, "beta")
+			if tt.theirs != "" {
+				beta.Spec.VpcPeerings = append(beta.Spec.VpcPeerings, peering(alphaEID, tt.theirs))
+			}
+			project := newPeerIndex([]*v1.Vpc{self, beta, testVPC(gammaEID, "gamma")})
+			shown := peeringViews(self, project)[0]
+			input := PeeringInput{Type: PeeringType(shown.Type), VPC: shown.VPC,
+				Range: shown.Range, LocalConnectIP: shown.LocalConnectIP, RemoteConnectIP: shown.RemoteConnectIP}
+
+			planned, err := planPeerings(self, []PeeringInput{input, added}, project, nil)
+			if err != nil {
+				t.Fatalf("planPeerings() error = %v", err)
+			}
+			setPeerings(self, planned)
+			if got := self.Spec.VpcPeerings; len(got) != 2 || got[0].LocalConnectIP != tt.connectIP {
+				t.Errorf("peerings = %+v, want the first one unchanged (%s)", got, tt.connectIP)
+			}
+		})
+	}
+}
+
+// TestPlanPeeringsRecomputesChangedLinks checks that a link that the API cannot set is only kept while unchanged
+func TestPlanPeeringsRecomputesChangedLinks(t *testing.T) {
+	self := testVPC(alphaEID, "alpha", peering(betaEID, "169.254.20.10/24"))
+	project := newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")})
+	plan := func(in PeeringInput) (string, error) {
+		in.Type, in.VPC = PeeringTypeInternal, "beta"
+		planned, err := planPeerings(self, []PeeringInput{in}, project, nil)
+		if err != nil {
+			return "", err
+		}
+		return planned[0].kubeOvn().LocalConnectIP, nil
+	}
+
+	if got, err := plan(PeeringInput{}); err != nil || got != defaultLink(alphaEID, betaEID).connectIP() {
+		t.Errorf("back to the default link = %s, %v", got, err)
+	}
+	for _, in := range []PeeringInput{
+		{LocalConnectIP: "169.254.20.11/24"},
+		{LocalConnectIP: "169.254.20.11/24", RemoteConnectIP: "169.254.20.20"},
+		{LocalConnectIP: "169.254.20.10/24", Reciprocal: true},
+	} {
+		if got, err := plan(in); err == nil {
+			t.Errorf("planPeerings(%+v) = %s, want an error", in, got)
+		}
+	}
+}
+
 func TestReciprocal(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -222,7 +289,7 @@ func TestReciprocal(t *testing.T) {
 	}{
 		{"default", PeeringInput{}},
 		{"range", PeeringInput{Range: "169.254.10.0/30"}},
-		{"addresses", PeeringInput{LocalConnectIP: "169.254.20.10/24", RemoteConnectIP: "169.254.20.20"}},
+		{"addresses", PeeringInput{LocalConnectIP: "169.254.20.10/30", RemoteConnectIP: "169.254.20.9"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -232,27 +299,9 @@ func TestReciprocal(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := plannedPeering{input: tt.input, peerID: betaEID, link: link}
-			kubeOvn, stored := p.reciprocal(alphaEID)
-
-			// The peer computes the same link from the stored overrides
-			fromPeer, err := computeLink(betaEID, alphaEID, PeeringInput{Range: stored.Range, LocalConnectIP: stored.LocalConnectIP, RemoteConnectIP: stored.RemoteConnectIP})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if fromPeer.connectIP() != kubeOvn.LocalConnectIP || fromPeer != link.mirror() {
-				t.Errorf("reciprocal %s does not match the peer computation %s", kubeOvn.LocalConnectIP, fromPeer.connectIP())
-			}
-			theirs, _ := parseConnectIP(kubeOvn.LocalConnectIP)
-			if !consistentLinks(link, theirs) {
-				t.Errorf("reciprocal %s is not consistent with %s", kubeOvn.LocalConnectIP, link.connectIP())
-			}
-
-			peer := testVPC(betaEID, "beta", peering(gammaEID, "169.254.1.1/30"))
-			if err := addPeering(peer, kubeOvn, stored); err != nil {
-				t.Fatal(err)
-			}
-			if len(peer.Spec.VpcPeerings) != 2 || storedPeerings(peer)[alphaEID] != stored {
-				t.Errorf("addPeering() did not keep the other peerings or store the overrides: %+v %v", peer.Spec.VpcPeerings, peer.Annotations)
+			theirs, ok := parseConnectIP(p.reciprocal(alphaEID).LocalConnectIP)
+			if !ok || theirs != link.mirror() || !consistentLinks(link, theirs) {
+				t.Errorf("reciprocal %s does not match %s", theirs.connectIP(), link.connectIP())
 			}
 		})
 	}
@@ -262,21 +311,15 @@ func TestPeeringViews(t *testing.T) {
 	betaLink := defaultLink(alphaEID, betaEID)
 	gammaLink := defaultLink(alphaEID, gammaEID)
 	external := "spx-0b9d5a8e-1c2d-4e3f-8a9b-abcdefabcdef"
-	missing := "spx-0000003e-0000-4000-8000-000000000000"
+	wide := "spx-0000003e-0000-4000-8000-000000000000"
 
 	self := testVPC(alphaEID, "alpha",
 		peering(betaEID, betaLink.connectIP()),
 		peering(gammaEID, gammaLink.connectIP()),
 		peering(deltaEID, "169.254.10.2/30,fd00:169:254::a02/126"),
-		peering(external, "169.254.20.10/24,fd00:169:254::140a/120"),
-		peering(missing, "169.254.30.1/30,fd00:169:254::1e01/126"),
+		peering(external, "169.254.20.10/30,fd00:169:254::140a/126"),
+		peering(wide, "169.254.30.10/24,fd00:169:254::1e0a/120"),
 	)
-	if err := setStoredPeerings(self, []storedPeering{
-		{RemoteVpc: external, Type: PeeringTypeExternal, LocalConnectIP: "169.254.20.10/24", RemoteConnectIP: "169.254.20.20"},
-		{RemoteVpc: missing, Type: PeeringTypeInternal, LocalConnectIP: "169.254.30.1/30", RemoteConnectIP: "169.254.30.2"},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	project := newPeerIndex([]*v1.Vpc{
 		self,
 		testVPC(betaEID, "beta", peering(alphaEID, betaLink.mirror().connectIP())),
@@ -291,13 +334,13 @@ func TestPeeringViews(t *testing.T) {
 		{Type: "internal", VPC: gammaEID, LocalID: "gamma", Status: PeeringStatusPending, Link: view.PeeringLink{
 			LocalIPv4: gammaLink.localIPv4(), LocalIPv6: gammaLink.localIPv6(),
 			NextHopIPv4: linkIPv4(gammaLink.remote), NextHopIPv6: linkIPv6(gammaLink.remote)}},
-		// GitOps-like peering without annotation: the range override is deduced
 		{Type: "internal", VPC: deltaEID, LocalID: "delta", Range: "169.254.10.0/30", Status: PeeringStatusMismatch, Link: view.PeeringLink{
 			LocalIPv4: "169.254.10.2/30", LocalIPv6: "fd00:169:254::a02/126", NextHopIPv4: "169.254.10.1", NextHopIPv6: "fd00:169:254::a01"}},
-		{Type: "external", VPC: external, LocalConnectIP: "169.254.20.10/24", RemoteConnectIP: "169.254.20.20", Status: PeeringStatusUnknown, Link: view.PeeringLink{
-			LocalIPv4: "169.254.20.10/24", LocalIPv6: "fd00:169:254::140a/120", NextHopIPv4: "169.254.20.20", NextHopIPv6: "fd00:169:254::1414"}},
-		{Type: "internal", VPC: missing, LocalConnectIP: "169.254.30.1/30", RemoteConnectIP: "169.254.30.2", Status: PeeringStatusPeerNotFound, Link: view.PeeringLink{
-			LocalIPv4: "169.254.30.1/30", LocalIPv6: "fd00:169:254::1e01/126", NextHopIPv4: "169.254.30.2", NextHopIPv6: "fd00:169:254::1e02"}},
+		{Type: "external", VPC: external, Range: "169.254.20.8/30", Status: PeeringStatusUnknown, Link: view.PeeringLink{
+			LocalIPv4: "169.254.20.10/30", LocalIPv6: "fd00:169:254::140a/126", NextHopIPv4: "169.254.20.9", NextHopIPv6: "fd00:169:254::1409"}},
+		// The address of the peer is unknown on a link larger than a /30
+		{Type: "external", VPC: wide, LocalConnectIP: "169.254.30.10/24", Status: PeeringStatusUnknown, Link: view.PeeringLink{
+			LocalIPv4: "169.254.30.10/24", LocalIPv6: "fd00:169:254::1e0a/120"}},
 	}
 	got := peeringViews(self, project)
 	if len(got) != len(want) {
@@ -310,37 +353,31 @@ func TestPeeringViews(t *testing.T) {
 	}
 }
 
-// TestPeeringViewsIgnoreStaleOverrides checks that the spec prevails when it does not match the annotation anymore,
-// as after a change made without the API nor the chart
-func TestPeeringViewsIgnoreStaleOverrides(t *testing.T) {
-	def := defaultLink(alphaEID, betaEID)
+// TestOverridesRoundTrip checks that the overrides shown for a peering give the same link when they are sent back
+func TestOverridesRoundTrip(t *testing.T) {
 	tests := []struct {
-		name      string
-		connectIP string
-		stored    storedPeering
-		want      view.VPCPeering
+		name        string
+		input, want PeeringInput
 	}{
-		{"back to the default link", def.connectIP(), storedPeering{Range: "169.254.10.0/30"}, view.VPCPeering{}},
-		{"other range", "169.254.30.2/30", storedPeering{Range: "169.254.10.0/30"}, view.VPCPeering{Range: "169.254.30.0/30"}},
-		{"other address", "169.254.20.4/29", storedPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"},
-			view.VPCPeering{LocalConnectIP: "169.254.20.4/29"}},
-		{"unchanged", "169.254.20.1/29", storedPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"},
-			view.VPCPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"}},
+		{"default", PeeringInput{}, PeeringInput{}},
+		{"range", PeeringInput{Range: "169.254.10.0/30"}, PeeringInput{Range: "169.254.10.0/30"}},
+		{"addresses in the default order", PeeringInput{LocalConnectIP: "169.254.10.2/30", RemoteConnectIP: "169.254.10.1"},
+			PeeringInput{Range: "169.254.10.0/30"}},
+		{"addresses in the other order", PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.2"},
+			PeeringInput{LocalConnectIP: "169.254.10.1/30", RemoteConnectIP: "169.254.10.2"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			self := testVPC(alphaEID, "alpha", peering(betaEID, tt.connectIP))
-			// The type may be empty, when the annotation comes from GitOps
-			tt.stored.RemoteVpc = betaEID
-			if err := setStoredPeerings(self, []storedPeering{tt.stored}); err != nil {
+			link, err := computeLink(alphaEID, betaEID, tt.input)
+			if err != nil {
 				t.Fatal(err)
 			}
-			got := peeringViews(self, newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")}))[0]
-			if got.Range != tt.want.Range || got.LocalConnectIP != tt.want.LocalConnectIP || got.RemoteConnectIP != tt.want.RemoteConnectIP {
-				t.Errorf("overrides = %+v, want %+v", got, tt.want)
+			got := deduceOverrides(alphaEID, betaEID, link)
+			if got != tt.want {
+				t.Errorf("deduceOverrides() = %+v, want %+v", got, tt.want)
 			}
-			if got.Type != string(PeeringTypeInternal) {
-				t.Errorf("type = %s, want internal", got.Type)
+			if again, err := computeLink(alphaEID, betaEID, got); err != nil || again != link {
+				t.Errorf("computeLink(%+v) = %+v, %v, want %+v", got, again, err, link)
 			}
 		})
 	}
@@ -374,49 +411,31 @@ func TestPeeringViewsSingleFamily(t *testing.T) {
 	}
 }
 
-// TestWideLinkChecksBothSides changes one side of an established peering whose addresses are overridden
-func TestWideLinkChecksBothSides(t *testing.T) {
-	declare := func(vpc *v1.Vpc, remote, local, remoteIP string) *v1.Vpc {
-		link, err := parseLinkAddresses(local, remoteIP)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := addPeering(vpc, peering(remote, link.connectIP()), storedPeering{RemoteVpc: remote, Type: PeeringTypeInternal, LocalConnectIP: local, RemoteConnectIP: remoteIP}); err != nil {
-			t.Fatal(err)
-		}
-		return vpc
-	}
+// TestWideLinks checks the links larger than a /30, which only GitOps can declare
+func TestWideLinks(t *testing.T) {
+	const local = "169.254.20.10/24,fd00:169:254::140a/120"
+	self := testVPC(alphaEID, "alpha", peering(betaEID, local))
 	tests := []struct {
-		name, local, remote string
-		wantErr             bool
+		name, theirs, status, nextHop string
 	}{
-		{"unchanged", "169.254.20.10/24", "169.254.20.20", false},
-		{"remote address only", "169.254.20.10/24", "169.254.20.30", true},
-		{"local address expected by the peer", "169.254.20.30/24", "169.254.20.20", true},
+		{"both sides", "169.254.20.20/24,fd00:169:254::1414/120", PeeringStatusEstablished, "169.254.20.20"},
+		{"same address", local, PeeringStatusMismatch, ""},
+		{"other network", "169.254.20.20/25", PeeringStatusMismatch, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			self := declare(testVPC(alphaEID, "alpha"), betaEID, "169.254.20.10/24", "169.254.20.20")
-			peer := declare(testVPC(betaEID, "beta"), alphaEID, "169.254.20.20/24", "169.254.20.10")
-			input := PeeringInput{Type: PeeringTypeInternal, VPC: "beta", LocalConnectIP: tt.local, RemoteConnectIP: tt.remote}
-			_, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, peer}), nil)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("planPeerings() error = %v, want error %v", err, tt.wantErr)
-			}
-			if tt.wantErr && !strings.Contains(err.Error(), "set localConnectIP 169.254.20.10/24 and remoteConnectIP 169.254.20.20") {
-				t.Errorf("planPeerings() error = %v, want the addresses expected by the peer", err)
+			peer := testVPC(betaEID, "beta", peering(alphaEID, tt.theirs))
+			got := peeringViews(self, newPeerIndex([]*v1.Vpc{self, peer}))[0]
+			if got.Status != tt.status || got.Link.NextHopIPv4 != tt.nextHop {
+				t.Errorf("peering = %+v", got)
 			}
 		})
 	}
 
-	// Both sides report the mismatch when only one expects the address of the other
-	self := declare(testVPC(alphaEID, "alpha"), betaEID, "169.254.20.10/24", "169.254.20.20")
-	peer := declare(testVPC(betaEID, "beta"), alphaEID, "169.254.20.30/24", "169.254.20.10")
-	project := newPeerIndex([]*v1.Vpc{self, peer})
-	for _, vpc := range []*v1.Vpc{self, peer} {
-		if status := peeringViews(vpc, project)[0].Status; status != PeeringStatusMismatch {
-			t.Errorf("status on %s = %s, want %s", vpc.Name, status, PeeringStatusMismatch)
-		}
+	// The API cannot declare the other side of a wide link
+	_, err := planPeerings(testVPC(betaEID, "beta"), []PeeringInput{{Type: PeeringTypeInternal, VPC: "alpha"}}, newPeerIndex([]*v1.Vpc{self}), nil)
+	if err == nil || !strings.Contains(err.Error(), "only GitOps can match a /24") {
+		t.Errorf("planPeerings() error = %v", err)
 	}
 }
 
@@ -443,18 +462,13 @@ func TestPeeringViewsPeerFamily(t *testing.T) {
 
 func TestOverridesAreTrimmed(t *testing.T) {
 	self := testVPC(alphaEID, "alpha")
-	input := PeeringInput{Type: PeeringTypeInternal, VPC: " beta ", LocalConnectIP: " 169.254.20.10/24 ", RemoteConnectIP: " 169.254.20.20 "}
+	input := PeeringInput{Type: PeeringTypeInternal, VPC: " beta ", LocalConnectIP: " 169.254.20.10/30 ", RemoteConnectIP: " 169.254.20.9 "}
 	planned, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := planned[0].stored(); s.LocalConnectIP != "169.254.20.10/24" || s.RemoteConnectIP != "169.254.20.20" {
-		t.Errorf("stored peering = %+v", s)
-	}
-	// A value stored with spaces is still read
-	link, ok := declaredLink(planned[0].kubeOvn(), storedPeering{RemoteConnectIP: " 169.254.20.20 "})
-	if !ok || link != planned[0].link {
-		t.Errorf("declaredLink() = %+v, want %+v", link, planned[0].link)
+	if got := planned[0].kubeOvn(); got.RemoteVpc != betaEID || got.LocalConnectIP != "169.254.20.10/30,fd00:169:254::140a/126" {
+		t.Errorf("peering = %+v", got)
 	}
 }
 
@@ -484,13 +498,9 @@ func TestIsPeeringNextHop(t *testing.T) {
 	vpc := testVPC(alphaEID, "alpha",
 		peering(betaEID, "169.254.10.1/30,fd00:169:254::a01/126"),
 		peering(gammaEID, "169.254.20.10/24,fd00:169:254::140a/120"), // address of the peer unknown
-		peering(deltaEID, "169.254.30.10/24,fd00:169:254::1e0a/120"),
 		peering("ipv4-only", "169.254.40.1/30"),
 		peering("ipv6-only", "fd00:169:254::3201/126"),
 	)
-	if err := setStoredPeerings(vpc, []storedPeering{{RemoteVpc: deltaEID, LocalConnectIP: "169.254.30.10/24", RemoteConnectIP: "169.254.30.20"}}); err != nil {
-		t.Fatal(err)
-	}
 	links := peeringLinks(vpc)
 	tests := []struct {
 		nextHop, cidr string
@@ -499,10 +509,7 @@ func TestIsPeeringNextHop(t *testing.T) {
 		{"169.254.10.2", "10.33.0.0/16", true},
 		{"fd00:169:254::a02", "fd00:33::/64", true},
 		{"169.254.20.200", "10.33.0.0/16", true},
-		{"169.254.30.20", "10.33.0.0/16", true},
-		{"fd00:169:254::1e14", "fd00:33::/64", true},
-		{"169.254.30.21", "10.33.0.0/16", false}, // not the configured address of the peer
-		{"fd00:169:254::1e15", "fd00:33::/64", false},
+		{"169.254.20.10", "10.33.0.0/16", false}, // own address
 		{"169.254.40.2", "10.33.0.0/16", true},
 		{"fd00:169:254::2802", "fd00:33::/64", false}, // the link has no IPv6
 		{"fd00:169:254::3202", "fd00:33::/64", true},

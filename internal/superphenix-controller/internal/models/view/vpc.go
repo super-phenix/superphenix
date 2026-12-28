@@ -27,7 +27,7 @@ type VPCSpec struct {
 
 // VPCPeering is a peering of the VPC with another VPC
 type VPCPeering struct {
-	// Type is internal (VPC of the same project in the same AZ) or external (any VPC)
+	// Type is internal (VPC of the same project in the same AZ) or external (any other VPC, or a deleted one)
 	Type string `json:"type" enums:"internal,external"`
 	// VPC is the effective ID of the peer
 	VPC string `json:"vpc"`
@@ -43,8 +43,8 @@ type VPCPeering struct {
 
 	// Link is the link actually configured, use its next hops in the static routes of the VPC
 	Link PeeringLink `json:"link"`
-	// Status is Established, Pending, Mismatch or PeerNotFound for internal peerings, Unknown for external ones
-	Status string `json:"status" enums:"Established,Pending,Mismatch,PeerNotFound,Unknown"`
+	// Status is Established, Pending or Mismatch for internal peerings, Unknown for external ones
+	Status string `json:"status" enums:"Established,Pending,Mismatch,Unknown"`
 }
 
 // PeeringLink is the pair of addresses connecting the two VPCs

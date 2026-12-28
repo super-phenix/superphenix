@@ -93,10 +93,7 @@ func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string
 			log.Warn().Err(err).Str("name", name).Msg("Invalid VPC peerings")
 			return err
 		}
-		if err := applyPeerings(vpc, planned); err != nil {
-			log.Error().Err(err).Str("name", name).Msg("Failed to apply VPC peerings")
-			return err
-		}
+		setPeerings(vpc, planned)
 	}
 
 	if info.StaticRoutes != nil {
@@ -166,10 +163,7 @@ func declareReciprocals(ctx context.Context, namespace, selfID string, planned [
 		if findPeering(peer, selfID) != nil {
 			continue
 		}
-		peering, stored := p.reciprocal(selfID)
-		if err := addPeering(peer, peering, stored); err != nil {
-			return declared, err
-		}
+		peer.Spec.VpcPeerings = append(peer.Spec.VpcPeerings, p.reciprocal(selfID))
 		_, err = config.KubeOvnClient.KubeovnV1().Vpcs().Update(ctx, peer, metav1.UpdateOptions{})
 		if err == nil || maybeSaved(err) {
 			declared = append(declared, p)
@@ -221,14 +215,6 @@ func rollbackPeerings(ctx context.Context, original, written *v1.Vpc, declared [
 		}
 		vpc.Spec.VpcPeerings = original.Spec.VpcPeerings
 		vpc.Spec.StaticRoutes = original.Spec.StaticRoutes
-		if raw, ok := original.Annotations[PeeringsAnnotation]; ok {
-			if vpc.Annotations == nil {
-				vpc.Annotations = map[string]string{}
-			}
-			vpc.Annotations[PeeringsAnnotation] = raw
-		} else {
-			delete(vpc.Annotations, PeeringsAnnotation)
-		}
 		_, err = config.KubeOvnClient.KubeovnV1().Vpcs().Update(ctx, vpc, metav1.UpdateOptions{})
 		return err
 	})
@@ -252,7 +238,7 @@ func rollbackPeerings(ctx context.Context, original, written *v1.Vpc, declared [
 // undoReciprocal removes the peering declared on a peer by declareReciprocals, unless it was changed or is used
 // by a static route since
 func undoReciprocal(ctx context.Context, selfID string, p plannedPeering) error {
-	peering, stored := p.reciprocal(selfID)
+	peering := p.reciprocal(selfID)
 	return retryRollback(func() error {
 		peer, err := config.KubeOvnClient.KubeovnV1().Vpcs().Get(ctx, p.peerID, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -262,7 +248,7 @@ func undoReciprocal(ctx context.Context, selfID string, p plannedPeering) error 
 			return err
 		}
 		found := findPeering(peer, selfID)
-		if found == nil || *found != *peering || storedPeerings(peer)[selfID] != stored {
+		if found == nil || *found != *peering {
 			return nil
 		}
 		for _, route := range peer.Spec.StaticRoutes {
@@ -270,9 +256,7 @@ func undoReciprocal(ctx context.Context, selfID string, p plannedPeering) error 
 				return nil
 			}
 		}
-		if err := removePeering(peer, selfID); err != nil {
-			return err
-		}
+		removePeering(peer, selfID)
 		_, err = config.KubeOvnClient.KubeovnV1().Vpcs().Update(ctx, peer, metav1.UpdateOptions{})
 		return err
 	})
@@ -290,8 +274,7 @@ func sameNetworkConfig(a, b *v1.Vpc) bool {
 		rx.Policy, ry.Policy = cmp.Or(rx.Policy, v1.PolicyDst), cmp.Or(ry.Policy, v1.PolicyDst)
 		return rx == ry
 	}
-	return a.Annotations[PeeringsAnnotation] == b.Annotations[PeeringsAnnotation] &&
-		slices.EqualFunc(a.Spec.VpcPeerings, b.Spec.VpcPeerings, samePeering) &&
+	return slices.EqualFunc(a.Spec.VpcPeerings, b.Spec.VpcPeerings, samePeering) &&
 		slices.EqualFunc(a.Spec.StaticRoutes, b.Spec.StaticRoutes, sameRoute)
 }
 
