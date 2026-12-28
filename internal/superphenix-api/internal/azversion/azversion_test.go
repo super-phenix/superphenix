@@ -105,7 +105,7 @@ func TestClusterResolverVersion(t *testing.T) {
 		{
 			name: "management cluster sharing the in-cluster destination is not an AZ",
 			clusters: []runtime.Object{
-				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), managementType),
+				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), "Management"),
 				newCluster(testNamespace, "local", "lab-a", "Local", "0.8.0"),
 			},
 			az:   config.AZConfig{Code: "local", Destination: "in-cluster"},
@@ -114,7 +114,7 @@ func TestClusterResolverVersion(t *testing.T) {
 		{
 			name: "management cluster alone is not an AZ",
 			clusters: []runtime.Object{
-				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), managementType),
+				withType(newCluster(testNamespace, "management", "management", "Local", "0.9.0"), "Management"),
 			},
 			az:      config.AZConfig{Code: "local", Destination: "in-cluster"},
 			wantErr: `0 clusters with destination "in-cluster"`,
