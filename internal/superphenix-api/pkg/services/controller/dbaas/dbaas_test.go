@@ -142,6 +142,7 @@ func TestCheckExternalAccess(t *testing.T) {
 	tests := []struct {
 		name        string
 		spec        argodbaas.DBaaSSpec
+		oldSpec     *argodbaas.DBaaSSpec
 		subnet      string
 		subnetCode  int
 		want        bool
@@ -177,6 +178,22 @@ func TestCheckExternalAccess(t *testing.T) {
 			wantRequest: true,
 		},
 		{
+			name:     "already enabled skips the check",
+			spec:     argodbaas.DBaaSSpec{SubnetEId: "spx-subnet", ExternalAccess: true},
+			oldSpec:  &argodbaas.DBaaSSpec{SubnetEId: "spx-subnet", ExternalAccess: true},
+			subnet:   `{"id":"my-subnet"}`,
+			want:     true,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:        "enabling on update",
+			spec:        argodbaas.DBaaSSpec{SubnetEId: "spx-subnet", ExternalAccess: true},
+			oldSpec:     &argodbaas.DBaaSSpec{SubnetEId: "spx-subnet"},
+			subnet:      `{"id":"my-subnet"}`,
+			wantCode:    http.StatusBadRequest,
+			wantRequest: true,
+		},
+		{
 			name:        "AZ failure",
 			spec:        argodbaas.DBaaSSpec{SubnetEId: "spx-subnet", ExternalAccess: true},
 			subnetCode:  http.StatusInternalServerError,
@@ -205,7 +222,7 @@ func TestCheckExternalAccess(t *testing.T) {
 			azDb := config.AZConfig{Code: "az1", ControllerUrl: srv.URL}
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
-			got := checkExternalAccess(rec, req, azDb, "org", "project", tt.spec)
+			got := checkExternalAccess(rec, req, azDb, "org", "project", tt.spec, tt.oldSpec)
 			if got != tt.want {
 				t.Errorf("checkExternalAccess() = %v, want %v", got, tt.want)
 			}

@@ -26,6 +26,22 @@ type DBaaSSpec struct {
 	ExternalAccess bool   `json:"externalAccess"`
 }
 
+// UpdateDBaaSSpec is the user input of a database update. An omitted ExternalAccess keeps the stored value.
+type UpdateDBaaSSpec struct {
+	DBaaSSpec
+	ExternalAccess *bool `json:"externalAccess"`
+}
+
+// Resolve returns the spec to apply on a database running oldSpec.
+func (s UpdateDBaaSSpec) Resolve(oldSpec DBaaSSpec) DBaaSSpec {
+	spec := s.DBaaSSpec
+	spec.ExternalAccess = oldSpec.ExternalAccess
+	if s.ExternalAccess != nil {
+		spec.ExternalAccess = *s.ExternalAccess
+	}
+	return spec
+}
+
 // Subnet is the subnet the proxies of a database attach to.
 type Subnet struct {
 	LocalID string

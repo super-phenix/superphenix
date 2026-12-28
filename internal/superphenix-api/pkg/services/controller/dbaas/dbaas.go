@@ -323,7 +323,7 @@ func (h *Service) CreateDBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !checkExternalAccess(w, r, azDb, orgDb.ID.String(), projectDb.ID.String(), body.Spec) {
+	if !checkExternalAccess(w, r, azDb, orgDb.ID.String(), projectDb.ID.String(), body.Spec, nil) {
 		return
 	}
 
@@ -430,26 +430,28 @@ func (h *Service) UpdateDBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	spec := body.Spec.Resolve(app.Spec)
+
 	profile, ok := h.dbaasProfile(w, r, azDb)
 	if !ok {
 		return
 	}
 
-	chart, supported := argodbaas.ChartForUpdate(profile, app.Chart, app.Spec.Version, body.Spec.Version)
+	chart, supported := argodbaas.ChartForUpdate(profile, app.Chart, app.Spec.Version, spec.Version)
 	if !supported {
-		log.Error().Str("version", body.Spec.Version).Msg("PostgreSQL version not supported")
+		log.Error().Str("version", spec.Version).Msg("PostgreSQL version not supported")
 		httpError.Http(w, r, http.StatusBadRequest).Msg("PostgreSQL version not supported")
 		return
 	}
 
 	// The subnet cannot change after creation: check the one the database runs on.
-	accessSpec := body.Spec
+	accessSpec := spec
 	accessSpec.SubnetEId = app.Spec.SubnetEId
-	if !checkExternalAccess(w, r, azDb, orgDb.ID.String(), projectDb.ID.String(), accessSpec) {
+	if !checkExternalAccess(w, r, azDb, orgDb.ID.String(), projectDb.ID.String(), accessSpec, &app.Spec) {
 		return
 	}
 
-	newBody, err := argodbaas.CreateArgoApp(r.Context(), dbaasDb.ID.String(), azDb, body.Spec, app.Subnet, m, dbaasConfig, &app.Spec, chart)
+	newBody, err := argodbaas.CreateArgoApp(r.Context(), dbaasDb.ID.String(), azDb, spec, app.Subnet, m, dbaasConfig, &app.Spec, chart)
 	if err != nil {
 		log.Err(err).Msg("Failed to create argo app")
 		httpError.Http(w, r, http.StatusBadRequest).Msg(err.Error())
@@ -639,10 +641,11 @@ func checkVIP(w http.ResponseWriter, r *http.Request, azDb config.AZConfig, orgI
 }
 
 // checkExternalAccess answers the request and returns false when the spec enables external access
-// on a subnet without a NAT gateway, which holds the EIP of the database.
+// on a subnet without a NAT gateway, which holds the EIP of the database. oldSpec is nil on creation.
 func checkExternalAccess(w http.ResponseWriter, r *http.Request, azDb config.AZConfig, orgId, projectId string,
-	spec argodbaas.DBaaSSpec) bool {
-	if !spec.ExternalAccess {
+	spec argodbaas.DBaaSSpec, oldSpec *argodbaas.DBaaSSpec) bool {
+	alreadyEnabled := oldSpec != nil && oldSpec.ExternalAccess
+	if !spec.ExternalAccess || alreadyEnabled {
 		return true
 	}
 
@@ -804,7 +807,7 @@ type UpdateDBaaSBody struct {
 	General struct {
 		ProductName string `json:"productName" validate:"max=63"`
 	} `json:"general"`
-	Spec argodbaas.DBaaSSpec `json:"spec"`
+	Spec argodbaas.UpdateDBaaSSpec `json:"spec"`
 }
 
 // dbaasProfile returns the DBaaS profile matching the SPX version of azConfig.

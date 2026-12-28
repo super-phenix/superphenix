@@ -10401,7 +10401,39 @@ const docTemplate = `{
                     }
                 },
                 "spec": {
-                    "$ref": "#/definitions/dbaas.DBaaSSpec"
+                    "$ref": "#/definitions/dbaas.UpdateDBaaSSpec"
+                }
+            }
+        },
+        "dbaas.UpdateDBaaSSpec": {
+            "type": "object",
+            "properties": {
+                "cpu": {
+                    "type": "integer"
+                },
+                "externalAccess": {
+                    "type": "boolean"
+                },
+                "instances": {
+                    "type": "integer"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "storage": {
+                    "type": "integer"
+                },
+                "storageClass": {
+                    "type": "string"
+                },
+                "subnetEId": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "vip": {
+                    "type": "string"
                 }
             }
         },
