@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 // PostgresVersionConfig is a supported PostgreSQL version with an optional
 // chart repo override. When Repo is set it fully replaces the profile repo.
 type PostgresVersionConfig struct {
@@ -21,6 +23,11 @@ func (p DBaaSVersionProfile) validate() []string {
 	}
 	if len(p.PostgresVersions) == 0 {
 		errs = append(errs, ".postgresVersions must not be empty")
+	}
+	for _, v := range p.PostgresVersions {
+		if v.Repo != nil && (v.Repo.RepoURL == "" || v.Repo.TargetRevision == "") {
+			errs = append(errs, fmt.Sprintf(".postgresVersions[%q].repo must set repoURL and targetRevision", v.Version))
+		}
 	}
 	return errs
 }

@@ -39,6 +39,11 @@ func TestValidate(t *testing.T) {
 		return func(c *Config) { c.ProductsConfig.ArgoApp.DBaaS.Versions = versions }
 	}
 	validDBaaSProfile := DBaaSVersionProfile{Repo: testRepo("0.11.0"), PostgresVersions: []PostgresVersionConfig{{Version: "18.4"}}}
+	dbaasOverride := func(repo RepoArgoAppConfig) VersionedProfiles[DBaaSVersionProfile] {
+		return VersionedProfiles[DBaaSVersionProfile]{
+			"0.11.0": {Repo: testRepo("0.11.0"), PostgresVersions: []PostgresVersionConfig{{Version: "18.4", Repo: &repo}}},
+		}
+	}
 	validProfile := KaasVersionProfile{Repo: testRepo("0.8.0"), KubeVersions: []KubeVersionConfig{{Version: "v1.37.0"}}}
 
 	tests := []struct {
@@ -79,6 +84,9 @@ func TestValidate(t *testing.T) {
 		{name: "dbaas version key not semver", mutate: withDBaaSVersions(VersionedProfiles[DBaaSVersionProfile]{"latest": validDBaaSProfile}), wantErr: `dbaas.versions["latest"]: key must be a semantic version`},
 		{name: "dbaas profile without repo", mutate: withDBaaSVersions(VersionedProfiles[DBaaSVersionProfile]{"0.11.0": {PostgresVersions: validDBaaSProfile.PostgresVersions}}), wantErr: `dbaas.versions["0.11.0"].repo must set repoURL and targetRevision`},
 		{name: "dbaas profile without postgres versions", mutate: withDBaaSVersions(VersionedProfiles[DBaaSVersionProfile]{"0.11.0": {Repo: validDBaaSProfile.Repo}}), wantErr: `dbaas.versions["0.11.0"].postgresVersions must not be empty`},
+		{name: "dbaas version with its own repo", mutate: withDBaaSVersions(dbaasOverride(testRepo("0.12.0"))), wantErr: ""},
+		{name: "dbaas version repo without url", mutate: withDBaaSVersions(dbaasOverride(RepoArgoAppConfig{TargetRevision: "0.12.0"})), wantErr: `dbaas.versions["0.11.0"].postgresVersions["18.4"].repo must set repoURL and targetRevision`},
+		{name: "dbaas version repo without revision", mutate: withDBaaSVersions(dbaasOverride(RepoArgoAppConfig{RepoURL: "ghcr.io/super-phenix/charts"})), wantErr: `dbaas.versions["0.11.0"].postgresVersions["18.4"].repo must set repoURL and targetRevision`},
 	}
 
 	for _, tt := range tests {
