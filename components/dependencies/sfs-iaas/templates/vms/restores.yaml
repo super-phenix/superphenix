@@ -36,8 +36,8 @@ spec:
     - '{"op": "replace", "path": "/metadata/labels/superphenix.net~1resourceEffectiveID", "value": "{{ $targetID }}"}'
     - '{"op": "replace", "path": "/spec/template/metadata/labels/superphenix.net~1resourceEffectiveID", "value": "{{ $targetID }}"}'
     # Local ID label on VM/VMI must be updated to the one used to generate the EID (RFC001/RFC002)
-    - '{"op": "replace", "path": "/metadata/labels/superphenix.net~1resourceLocalID", "value": "{{ $restore.destination }}"}'
-    - '{"op": "replace", "path": "/spec/template/metadata/labels/superphenix.net~1resourceLocalID", "value": "{{ $restore.destination }}"}'
+    - {{ printf "{\"op\": \"replace\", \"path\": \"/metadata/labels/superphenix.net~1resourceLocalID\", \"value\": %s}" (toJson $restore.destination) | quote }}
+    - {{ printf "{\"op\": \"replace\", \"path\": \"/spec/template/metadata/labels/superphenix.net~1resourceLocalID\", \"value\": %s}" (toJson $restore.destination) | quote }}
     # As the restore was done using GitOps, we set the VM to be GitOps controlled
     - '{"op": "replace", "path": "/metadata/labels/superphenix.net~1gitops", "value": "true"}'
     - '{"op": "replace", "path": "/spec/template/metadata/labels/superphenix.net~1gitops", "value": "true"}'

@@ -13,7 +13,7 @@ metadata:
     superphenix.net/resourceLocalID: {{ $localID | quote }}
     superphenix.net/resourceName: {{ $schedule.name | quote }}
 spec:
-  disabled: {{ $schedule.paused | default false }}
+  disabled: {{ include "sfs-iaas.bool" $schedule.paused }}
   claimSelector:
     matchLabels:
       {{- with $schedule.labelSelector }}

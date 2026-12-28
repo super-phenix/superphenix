@@ -13,7 +13,7 @@ metadata:
   labels:
     {{- include "sfs-iaas.labels" $ | nindent 4 }}
     {{- range $k, $v := $vm.labels }}
-    {{ printf "user.superphenix.net/%s" $k }}: {{ $v | quote }}
+    {{ printf "user.superphenix.net/%s" $k | quote }}: {{ $v | quote }}
     {{- end }}
     superphenix.net/workloadClass: "virtualmachine"
     superphenix.net/resourceEffectiveID: {{ $effectiveID | quote }}
@@ -24,7 +24,7 @@ spec:
     kind: VirtualMachineClusterPreference
     name: {{ $vm.type | default "linux" | quote }}
 
-  runStrategy: {{ $vm.runStrategy | default "Manual" }}
+  runStrategy: {{ $vm.runStrategy | default "Manual" | quote }}
 
   template:
     metadata:
@@ -33,23 +33,19 @@ spec:
         {{- if $vm.network }}
         {{- range $vm.network.interfaces }}
         {{- $subnetID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" .subnet) }}
-
-        {{- if .portSecurity }}
-        {{ printf "%s.%s.ovn.kubernetes.io/port_security: '%t'" $subnetID $.Release.Namespace .portSecurity }}
-        {{- else }}
-        {{ printf "%s.%s.ovn.kubernetes.io/port_security: '%s'" $subnetID $.Release.Namespace "false" }}
-        {{- end }}
-        {{ printf "%s.%s.ovn.kubernetes.io/allow_live_migration: 'true'" $subnetID $.Release.Namespace }}
+        {{- $provider := printf "%s.%s.ovn.kubernetes.io" $subnetID $.Release.Namespace }}
+        {{ $provider }}/port_security: {{ include "sfs-iaas.bool" .portSecurity | quote }}
+        {{ $provider }}/allow_live_migration: "true"
 
         {{- if and .static .static.enabled }}
         {{- $ipv4 := and .static.ipv4 (or (eq .static.protocol "IPv4") (eq .static.protocol "Dual")) -}}
         {{- $ipv6 := and .static.ipv6 (or (eq .static.protocol "IPv6") (eq .static.protocol "Dual")) -}}
         {{- if and $ipv4 $ipv6 }}
-        {{ printf "%s.%s.ovn.kubernetes.io/ip_address: '%s,%s'" $subnetID $.Release.Namespace .static.ipv4 .static.ipv6 }}
+        {{ $provider }}/ip_address: {{ printf "%s,%s" .static.ipv4 .static.ipv6 | quote }}
         {{- else if $ipv4 }}
-        {{ printf "%s.%s.ovn.kubernetes.io/ip_address: '%s'" $subnetID $.Release.Namespace .static.ipv4 }}
+        {{ $provider }}/ip_address: {{ .static.ipv4 | quote }}
         {{- else if $ipv6 }}
-        {{ printf "%s.%s.ovn.kubernetes.io/ip_address: '%s'" $subnetID $.Release.Namespace .static.ipv6 }}
+        {{ $provider }}/ip_address: {{ .static.ipv6 | quote }}
         {{- end }}
         {{- end }}
 
@@ -57,7 +53,7 @@ spec:
         {{- if not (regexMatch "^([0-9A-Fa-f]{2}:){5}([0-9A-Fa-f]{2})$" .static.macAddress) }}
         {{- fail (printf "Invalid MAC address: %s for interface in VM %s" .static.macAddress $effectiveID) }}
         {{- end }}
-        {{ printf "%s.%s.ovn.kubernetes.io/mac_address: '%s'" $subnetID $.Release.Namespace .static.macAddress }}
+        {{ $provider }}/mac_address: {{ .static.macAddress | quote }}
         {{- end }}
 
         {{- end }}
@@ -65,14 +61,14 @@ spec:
       labels:
         {{- include "sfs-iaas.labels" $ | nindent 8 }}
         {{- range $k, $v := $vm.labels }}
-        {{ printf "user.superphenix.net/%s" $k }}: {{ $v | quote }}
+        {{ printf "user.superphenix.net/%s" $k | quote }}: {{ $v | quote }}
         {{- end }}
         superphenix.net/workloadClass: "virtualmachine"
         superphenix.net/resourceEffectiveID: {{ $effectiveID | quote }}
         superphenix.net/resourceLocalID: {{ $localID | quote }}
         superphenix.net/resourceName: {{ $vm.name | quote }}
     spec:
-      hostname: {{ $vm.hostname | default (tpl $vm.name .) }}
+      hostname: {{ $vm.hostname | default $vm.name | quote }}
       domain:
         {{- $uefiEnabled := and $vm.uefi $vm.uefi.enabled (not $vm.bios.enabled) -}}
         {{- if and $uefiEnabled (ne $vm.uefi.secureBoot false) }}
@@ -88,10 +84,10 @@ spec:
             {{- if $uefiEnabled }}
             efi:
               {{- if hasKey $vm.uefi "secureBoot" }}
-              secureBoot: {{ $vm.uefi.secureBoot }}
+              secureBoot: {{ include "sfs-iaas.bool" $vm.uefi.secureBoot }}
               {{- end }}
               {{- if hasKey $vm.uefi "persistent" }}
-              persistent: {{ $vm.uefi.persistent }}
+              persistent: {{ include "sfs-iaas.bool" $vm.uefi.persistent }}
               {{- end }}
             {{- else }}
             bios: {}
@@ -110,9 +106,9 @@ spec:
         {{- if or $compute.cpu $compute.gpus }}
         cpu:
           {{- with $compute.cpu }}
-          sockets: {{ .sockets | default 1 }}
-          cores: {{ .cores | default 1 }}
-          threads: {{ .threads | default 1 }}
+          sockets: {{ .sockets | default 1 | int }}
+          cores: {{ .cores | default 1 | int }}
+          threads: {{ .threads | default 1 | int }}
           {{- end }}
           {{- if $compute.gpus }}
           # Large GPUs need a CPU model close to the host's, or the guest can't use them
@@ -129,28 +125,28 @@ spec:
           {{- with $compute.gpus }}
           gpus:
           {{- range $i, $gpu := . }}
-          - deviceName: {{ get $.Values.deviceMapping $gpu.device | required (printf "Could not find deviceMapping for device `%s`" $gpu.device) }}
+          - deviceName: {{ get $.Values.deviceMapping $gpu.device | required (printf "Could not find deviceMapping for device `%s`" $gpu.device) | quote }}
             name: gpu-{{ $i }}
           {{- end }}
           {{- end }}
           {{- if $vm.tpm }}
           tpm:
-            enabled: {{ $vm.tpm.enabled | default false }}
+            enabled: {{ include "sfs-iaas.bool" $vm.tpm.enabled }}
             {{- if hasKey $vm.tpm "persistent" }}
-            persistent: {{ $vm.tpm.persistent }}
+            persistent: {{ include "sfs-iaas.bool" $vm.tpm.persistent }}
             {{- end }}
           {{- end }}
           {{- if hasKey $vm "networkInterfaceMultiqueue" }}
-          networkInterfaceMultiqueue: {{ $vm.networkInterfaceMultiqueue }}
+          networkInterfaceMultiqueue: {{ include "sfs-iaas.bool" $vm.networkInterfaceMultiqueue }}
           {{- end }}
           {{- if and $vm.network $vm.network.interfaces }}
           interfaces:
           {{- range $i, $if := $vm.network.interfaces }}
           {{- $subnetID := include "sfs-iaas.spxEID" (dict "projectID" $.Values.projectID "localID" $if.subnet) }}
           - name: {{ printf "interface-%d" $i }}
-            state: {{ .state | default "up" }}
+            state: {{ .state | default "up" | quote }}
             {{- with .model }}
-            model: {{ . }}
+            model: {{ . | quote }}
             {{- end }}
             {{- if and .static .static.enabled .static.macAddress }}
             macAddress: {{ .static.macAddress | quote }}
@@ -168,7 +164,7 @@ spec:
             {{- if .cdrom }}
             cdrom:
               readonly: true
-              bus: {{ .bus | default "sata" }}
+              bus: {{ .bus | default "sata" | quote }}
             {{- else }}
             disk:
               {{- with .bus}}

@@ -88,7 +88,7 @@ func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string
 
 	var planned []plannedPeering
 	if info.Peerings != nil {
-		planned, err = planPeerings(vpc, *info.Peerings, projectVPCs(namespace))
+		planned, err = planPeerings(vpc, *info.Peerings, projectVPCs(namespace), subnetIDs(ctx, namespace, name))
 		if err != nil {
 			log.Warn().Err(err).Str("name", name).Msg("Invalid VPC peerings")
 			return err
@@ -99,19 +99,15 @@ func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string
 		}
 	}
 
-	// The static routes are validated against the new peerings even when they are kept: a peering cannot be
-	// removed while a static route goes through it
-	staticRoutes := currentStaticRoutes(vpc)
 	if info.StaticRoutes != nil {
-		staticRoutes = *info.StaticRoutes
+		err = setStaticRoutes(ctx, vpc, namespace, name, *info.StaticRoutes)
+	} else {
+		err = checkKeptRoutes(vpc.Spec.StaticRoutes, peeringLinks(original), peeringLinks(vpc))
 	}
-	if err := setStaticRoutes(ctx, vpc, namespace, name, staticRoutes); err != nil {
+	if err != nil {
 		return err
 	}
-	if info.StaticRoutes == nil {
-		// Keep them as they are, with the fields the API does not know
-		vpc.Spec.StaticRoutes = original.DeepCopy().Spec.StaticRoutes
-	}
+
 	if err := saveVPC(ctx, vpc); err != nil {
 		if maybeSaved(err) {
 			rollbackPeerings(ctx, original, vpc, nil)
@@ -127,21 +123,25 @@ func (info *UpdateVPCInfo) UpdateVPC(ctx context.Context, namespace, name string
 	return nil
 }
 
-// currentStaticRoutes returns the static routes of a VPC, as given to updateVPC
-func currentStaticRoutes(vpc *v1.Vpc) []view.StaticRoute {
-	routes := make([]view.StaticRoute, 0, len(vpc.Spec.StaticRoutes))
-	for _, sr := range vpc.Spec.StaticRoutes {
-		if sr == nil {
-			continue
+// checkKeptRoutes checks that the static routes kept by an update of the peerings still have their next hop: a
+// peering cannot be removed or moved while a route goes through it. The other routes are not affected by the update.
+func checkKeptRoutes(routes []*v1.StaticRoute, before, after []peeringLink) error {
+	for _, route := range routes {
+		if route != nil && isPeeringNextHop(before, route.NextHopIP, route.CIDR) && !isPeeringNextHop(after, route.NextHopIP, route.CIDR) {
+			return validationErrorf("the static route %s goes through a peering that is removed or changed (%s), update the static routes too", route.CIDR, route.NextHopIP)
 		}
-		routes = append(routes, view.StaticRoute{
-			Policy:     sr.Policy,
-			CIDR:       sr.CIDR,
-			NextHopIP:  sr.NextHopIP,
-			RouteTable: sr.RouteTable,
-		})
 	}
-	return routes
+	return nil
+}
+
+// subnetIDs returns the effective IDs of the subnets of a VPC
+func subnetIDs(ctx context.Context, namespace, vpcEID string) []string {
+	subnets := listBatchSubnet(ctx, namespace, vpcEID)
+	ids := make([]string, 0, len(subnets))
+	for _, subnet := range subnets {
+		ids = append(ids, subnet.Name)
+	}
+	return ids
 }
 
 // declareReciprocals declares the reciprocal internal peerings on their peers. It returns the peerings it

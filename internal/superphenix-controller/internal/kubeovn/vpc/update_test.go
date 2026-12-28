@@ -411,6 +411,23 @@ func TestUpdateVPCWaitsForTheProject(t *testing.T) {
 	}
 }
 
+// TestUpdateVPCPeeringsIgnoresUnrelatedRoutes checks that the peerings can change despite routes that would be refused
+// today, such as the ones of the main table or of a deleted subnet
+func TestUpdateVPCPeeringsIgnoresUnrelatedRoutes(t *testing.T) {
+	self := testVPC(alphaEID, "alpha")
+	self.Spec.StaticRoutes = []*v1.StaticRoute{
+		{CIDR: "1.2.3.4/32", NextHopIP: "10.0.0.10"},
+		{CIDR: "1.2.3.5/32", NextHopIP: "10.9.0.10", RouteTable: "deleted"},
+	}
+	setupUpdate(t, self, testVPC(betaEID, "beta"))
+	if err := (&UpdateVPCInfo{Peerings: &[]PeeringInput{{Type: PeeringTypeInternal, VPC: "beta"}}}).UpdateVPC(t.Context(), testProject, alphaEID); err != nil {
+		t.Fatalf("UpdateVPC() error = %v", err)
+	}
+	if spec := getVPC(t, alphaEID).Spec; len(spec.VpcPeerings) != 1 || len(spec.StaticRoutes) != 2 {
+		t.Errorf("alpha = %+v", spec)
+	}
+}
+
 func TestUpdateVPCKeepsRouteFields(t *testing.T) {
 	route := v1.StaticRoute{Policy: v1.PolicyDst, CIDR: "1.2.3.4/32", NextHopIP: "10.0.0.10", RouteTable: "rt1", ECMPMode: "ecmp", BfdID: "bfd"}
 	self := testVPC(alphaEID, "alpha")

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/informers"
-	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/models/view"
 	"github.com/super-phenix/superphenix/internal/superphenix-controller/internal/utils"
 
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
@@ -21,8 +20,8 @@ import (
 const (
 	// MaxPeerings is the maximum number of peerings of a VPC, as in GitOps and in the admission policy
 	MaxPeerings = 16
-	// PeeringsAnnotation stores the peerings as declared through the API (type and overrides), which
-	// cannot be recovered from the Kube-OVN spec alone
+	// PeeringsAnnotation stores the peerings as declared through the API or GitOps (type and overrides), which
+	// cannot be recovered from the Kube-OVN spec alone. The sfs-iaas chart writes it too
 	PeeringsAnnotation = spxId.SpxLabelPrefix + "vpcPeerings"
 )
 
@@ -34,15 +33,6 @@ const (
 	PeeringTypeInternal PeeringType = "internal"
 	// PeeringTypeExternal is a peering with any VPC given by its effective ID, which is never looked up
 	PeeringTypeExternal PeeringType = "external"
-)
-
-// Statuses of a peering
-const (
-	PeeringStatusEstablished  = "Established"
-	PeeringStatusPending      = "Pending"
-	PeeringStatusMismatch     = "Mismatch"
-	PeeringStatusPeerNotFound = "PeerNotFound"
-	PeeringStatusUnknown      = "Unknown"
 )
 
 var effectiveIDRegex = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -68,11 +58,28 @@ type PeeringInput struct {
 
 // storedPeering is a peering as kept in the PeeringsAnnotation
 type storedPeering struct {
-	RemoteVpc       string      `json:"remoteVpc"`
+	RemoteVpc string `json:"remoteVpc"`
+	// Type is empty when GitOps cannot tell whether the peer belongs to the project
 	Type            PeeringType `json:"type"`
 	Range           string      `json:"range,omitempty"`
 	LocalConnectIP  string      `json:"localConnectIP,omitempty"`
 	RemoteConnectIP string      `json:"remoteConnectIP,omitempty"`
+}
+
+func (s storedPeering) hasOverrides() bool {
+	return s.Range != "" || s.LocalConnectIP != "" || s.RemoteConnectIP != ""
+}
+
+// matches reports whether the overrides still give the address configured in the spec of the VPC selfID
+func (s storedPeering) matches(selfID string, peering *v1.VpcPeering) bool {
+	configured, ok := parseConnectIP(peering.LocalConnectIP)
+	if !ok {
+		return false
+	}
+	link, err := computeLink(selfID, s.RemoteVpc, PeeringInput{
+		Range: s.Range, LocalConnectIP: s.LocalConnectIP, RemoteConnectIP: s.RemoteConnectIP,
+	})
+	return err == nil && link.sameNetwork(configured) && link.local == configured.local
 }
 
 // plannedPeering is a validated peering
@@ -166,6 +173,8 @@ func findPeering(vpc *v1.Vpc, remoteVpc string) *v1.VpcPeering {
 	return nil
 }
 
+// storedPeerings reads the annotation of a VPC. The spec prevails: the peerings it does not have are left out, and
+// the overrides that do not match it, because it was changed since by other means, are dropped.
 func storedPeerings(vpc *v1.Vpc) map[string]storedPeering {
 	result := map[string]storedPeering{}
 	raw := vpc.Annotations[PeeringsAnnotation]
@@ -176,8 +185,15 @@ func storedPeerings(vpc *v1.Vpc) map[string]storedPeering {
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
 		return result
 	}
-	for _, p := range list {
-		result[p.RemoteVpc] = p
+	for _, s := range list {
+		peering := findPeering(vpc, s.RemoteVpc)
+		if peering == nil {
+			continue
+		}
+		if !s.matches(vpc.Name, peering) {
+			s = storedPeering{RemoteVpc: s.RemoteVpc, Type: s.Type}
+		}
+		result[s.RemoteVpc] = s
 	}
 	return result
 }
@@ -241,8 +257,7 @@ func declaredLink(peering *v1.VpcPeering, stored storedPeering) (peeringLink, bo
 	}
 	link.remote = link.otherHost()
 	if addr, err := netip.ParseAddr(strings.TrimSpace(stored.RemoteConnectIP)); err == nil {
-		// Ignore an override which does not fit the spec, which has been changed outside of the API
-		if remote, ok := linkOffset(addr); ok && link.isHost(remote) && remote != link.local {
+		if remote, ok := linkOffset(addr); ok {
 			link.remote = remote
 		}
 	}
@@ -251,10 +266,11 @@ func declaredLink(peering *v1.VpcPeering, stored storedPeering) (peeringLink, bo
 
 // planPeerings validates the peerings requested for self against the VPCs of the project.
 //
-// Checks shared with GitOps: count, self-peering, duplicates, format of the overrides, overlaps between the
-// peerings of the VPC. Internal peerings are also checked against the peer, which must exist in the project
-// and the AZ; external peerings are never looked up, so nothing is disclosed about other projects.
-func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex) ([]plannedPeering, error) {
+// Checks shared with GitOps: count, self-peering, duplicates, IDs of the subnets of the VPC, format of the
+// overrides, overlaps between the peerings of the VPC. Internal peerings are also checked against the peer, which
+// must exist in the project and the AZ; external peerings are never looked up, so nothing is disclosed about other
+// projects. Declaring a peering is harmless on its own: OVN only connects two routers when each one names the other.
+func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnetIDs []string) ([]plannedPeering, error) {
 	if len(inputs) > MaxPeerings {
 		return nil, validationErrorf("%d peerings requested, at most %d are allowed", len(inputs), MaxPeerings)
 	}
@@ -278,7 +294,7 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex) ([]pla
 			peerID = peer.Name
 		case PeeringTypeExternal:
 			if !isEffectiveID(in.VPC) {
-				return nil, validationErrorf("peerings[%d].vpc: %q must be the effective ID of a VPC (%s-<uuid>)", i, in.VPC, spxId.FrameworkPrefix())
+				return nil, validationErrorf("peerings[%d].vpc: %q must be the ID of a VPC (%s-<uuid>)", i, in.VPC, spxId.FrameworkPrefix())
 			}
 			if _, ok := project.byEID[in.VPC]; ok {
 				return nil, validationErrorf("peerings[%d]: VPC %s belongs to this project, use an internal peering", i, in.VPC)
@@ -293,6 +309,10 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex) ([]pla
 
 		if peerID == self.Name {
 			return nil, validationErrorf("peerings[%d]: a VPC cannot peer with itself", i)
+		}
+		// Kube-OVN names the router ports <vpc>-<peer> and <vpc>-<subnet>: the peering would replace the gateway
+		if slices.Contains(subnetIDs, peerID) {
+			return nil, validationErrorf("peerings[%d]: %s is the ID of a subnet of this VPC, not of a VPC", i, in.VPC)
 		}
 		if seen[peerID] {
 			return nil, validationErrorf("peerings[%d]: VPC %s is already peered", i, in.VPC)
@@ -314,13 +334,13 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex) ([]pla
 
 	// Check the internal peerings that change against their peer, unchanged ones are left alone so that a
 	// change on the peer does not block unrelated updates of this VPC
+	stored := storedPeerings(self)
 	for i, p := range planned {
 		if p.input.Type != PeeringTypeInternal {
 			continue
 		}
 		if existing := findPeering(self, p.peerID); existing != nil && !p.input.Reciprocal {
-			current, ok := declaredLink(existing, storedPeerings(self)[p.peerID])
-			if ok && current == p.link {
+			if current, ok := declaredLink(existing, stored[p.peerID]); ok && current == p.link {
 				continue
 			}
 		}
@@ -410,7 +430,7 @@ func removePeering(vpc *v1.Vpc, remoteVpc string) error {
 	return setStoredPeerings(vpc, orderedStoredPeerings(vpc))
 }
 
-// orderedStoredPeerings returns the stored peerings that are still in the spec, in the same order
+// orderedStoredPeerings returns the stored peerings, in the order of the spec
 func orderedStoredPeerings(vpc *v1.Vpc) []storedPeering {
 	stored := storedPeerings(vpc)
 	list := make([]storedPeering, 0, len(vpc.Spec.VpcPeerings)+1)
@@ -456,121 +476,4 @@ func isPeeringNextHop(links []peeringLink, nextHop, routeCIDR string) bool {
 		}
 	}
 	return false
-}
-
-// peeringViews presents the peerings of a VPC, with their status for the internal ones
-func peeringViews(self *v1.Vpc, project peerIndex) []view.VPCPeering {
-	stored := storedPeerings(self)
-	views := make([]view.VPCPeering, 0, len(self.Spec.VpcPeerings))
-	for _, p := range self.Spec.VpcPeerings {
-		if p == nil {
-			continue
-		}
-		peer, inProject := project.byEID[p.RemoteVpc]
-		s, hasStored := stored[p.RemoteVpc]
-
-		peeringType := PeeringTypeExternal
-		if hasStored && s.Type != "" {
-			peeringType = s.Type
-		} else if inProject {
-			peeringType = PeeringTypeInternal
-		}
-
-		v := view.VPCPeering{Type: string(peeringType), VPC: p.RemoteVpc}
-		if inProject {
-			v.LocalID = peer.Labels[spxId.SpxLabelResourceLocalID]
-		}
-
-		link, ok := declaredLink(p, s)
-		if !ok {
-			v.Link.LocalIPv4 = p.LocalConnectIP
-			v.Status = PeeringStatusUnknown
-			views = append(views, v)
-			continue
-		}
-
-		// Overrides, as declared or deduced from the link
-		if hasStored {
-			v.Range, v.LocalConnectIP, v.RemoteConnectIP = s.Range, s.LocalConnectIP, s.RemoteConnectIP
-		}
-
-		// Status, internal peerings only
-		var theirs *peeringLink
-		switch {
-		case peeringType == PeeringTypeExternal:
-			v.Status = PeeringStatusUnknown
-		case !inProject:
-			v.Status = PeeringStatusPeerNotFound
-		default:
-			declared := findPeering(peer, self.Name)
-			if declared == nil {
-				v.Status = PeeringStatusPending
-				break
-			}
-			if l, ok := declaredLink(declared, storedPeerings(peer)[self.Name]); ok && consistentLinks(link, l) {
-				v.Status = PeeringStatusEstablished
-				theirs = &l
-			} else {
-				v.Status = PeeringStatusMismatch
-			}
-		}
-		if link.remote < 0 && theirs != nil {
-			link.remote = theirs.local
-		}
-
-		if !hasStored {
-			def := defaultLink(self.Name, p.RemoteVpc)
-			ranked := rankedLink(link.start, link.prefix, isFirst(self.Name, p.RemoteVpc))
-			switch {
-			case link.sameNetwork(def) && link.local == def.local:
-			case link.prefix == defaultLinkPrefix && link.local == ranked.local:
-				v.Range = link.network()
-			default:
-				v.LocalConnectIP = link.localIPv4()
-				if link.remote >= 0 {
-					v.RemoteConnectIP = linkIPv4(link.remote)
-				}
-			}
-		}
-
-		// The next hops need the family on both sides, when the declaration of the peer is known
-		if !link.noIPv4 {
-			v.Link.LocalIPv4 = link.localIPv4()
-			if link.remote >= 0 && (theirs == nil || !theirs.noIPv4) {
-				v.Link.NextHopIPv4 = linkIPv4(link.remote)
-			}
-		}
-		if !link.noIPv6 {
-			v.Link.LocalIPv6 = link.localIPv6()
-			if link.remote >= 0 && (theirs == nil || !theirs.noIPv6) {
-				v.Link.NextHopIPv6 = linkIPv6(link.remote)
-			}
-		}
-		views = append(views, v)
-	}
-	return views
-}
-
-// peeringCandidates lists the VPCs of the project in the AZ that self can peer internally with
-func peeringCandidates(self *v1.Vpc, project peerIndex) []view.PeeringCandidate {
-	candidates := make([]view.PeeringCandidate, 0)
-	for eid, vpc := range project.byEID {
-		if eid == self.Name {
-			continue
-		}
-		declares := findPeering(vpc, self.Name) != nil
-		candidates = append(candidates, view.PeeringCandidate{
-			EId:               eid,
-			ID:                vpc.Labels[spxId.SpxLabelResourceLocalID],
-			ProductName:       vpc.Labels[spxId.SpxLabelResourceName],
-			Gitops:            vpc.Labels[spxId.SpxLabelGitops],
-			Peered:            findPeering(self, eid) != nil,
-			DeclaresPeering:   declares,
-			ReciprocalAllowed: !declares && utils.IsEditAllowed(vpc.Labels) == nil && len(vpc.Spec.VpcPeerings) < MaxPeerings,
-		})
-	}
-	slices.SortFunc(candidates, func(a, b view.PeeringCandidate) int {
-		return strings.Compare(a.EId, b.EId)
-	})
-	return candidates
 }

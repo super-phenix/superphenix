@@ -152,7 +152,7 @@ func TestPlanPeerings(t *testing.T) {
 			wantErr: "not found in this project"},
 		{name: "external is not looked up", inputs: []PeeringInput{{Type: PeeringTypeExternal, VPC: external}}},
 		{name: "external by local ID", inputs: []PeeringInput{{Type: PeeringTypeExternal, VPC: "beta"}},
-			wantErr: "must be the effective ID"},
+			wantErr: "must be the ID of a VPC"},
 		{name: "external of the project", peers: []*v1.Vpc{testVPC(betaEID, "beta")},
 			inputs: []PeeringInput{{Type: PeeringTypeExternal, VPC: betaEID}}, wantErr: "use an internal peering"},
 		{name: "external reciprocal", inputs: []PeeringInput{{Type: PeeringTypeExternal, VPC: external, Reciprocal: true}},
@@ -190,7 +190,7 @@ func TestPlanPeerings(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			self := testVPC(alphaEID, "alpha")
-			_, err := planPeerings(self, tt.inputs, newPeerIndex(append(tt.peers, self)))
+			_, err := planPeerings(self, tt.inputs, newPeerIndex(append(tt.peers, self)), nil)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("planPeerings() error = %v", err)
@@ -210,7 +210,7 @@ func TestPlanPeeringsSkipsUnchangedInternal(t *testing.T) {
 	link := defaultLink(alphaEID, betaEID)
 	self := testVPC(alphaEID, "alpha", peering(betaEID, link.connectIP()))
 	peer := testVPC(betaEID, "beta", peering(alphaEID, "169.254.50.1/30"))
-	if _, err := planPeerings(self, []PeeringInput{{Type: PeeringTypeInternal, VPC: "beta"}}, newPeerIndex([]*v1.Vpc{self, peer})); err != nil {
+	if _, err := planPeerings(self, []PeeringInput{{Type: PeeringTypeInternal, VPC: "beta"}}, newPeerIndex([]*v1.Vpc{self, peer}), nil); err != nil {
 		t.Fatalf("planPeerings() error = %v", err)
 	}
 }
@@ -310,6 +310,52 @@ func TestPeeringViews(t *testing.T) {
 	}
 }
 
+// TestPeeringViewsIgnoreStaleOverrides checks that the spec prevails when it does not match the annotation anymore,
+// as after a change made without the API nor the chart
+func TestPeeringViewsIgnoreStaleOverrides(t *testing.T) {
+	def := defaultLink(alphaEID, betaEID)
+	tests := []struct {
+		name      string
+		connectIP string
+		stored    storedPeering
+		want      view.VPCPeering
+	}{
+		{"back to the default link", def.connectIP(), storedPeering{Range: "169.254.10.0/30"}, view.VPCPeering{}},
+		{"other range", "169.254.30.2/30", storedPeering{Range: "169.254.10.0/30"}, view.VPCPeering{Range: "169.254.30.0/30"}},
+		{"other address", "169.254.20.4/29", storedPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"},
+			view.VPCPeering{LocalConnectIP: "169.254.20.4/29"}},
+		{"unchanged", "169.254.20.1/29", storedPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"},
+			view.VPCPeering{LocalConnectIP: "169.254.20.1/29", RemoteConnectIP: "169.254.20.2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			self := testVPC(alphaEID, "alpha", peering(betaEID, tt.connectIP))
+			// The type may be empty, when the annotation comes from GitOps
+			tt.stored.RemoteVpc = betaEID
+			if err := setStoredPeerings(self, []storedPeering{tt.stored}); err != nil {
+				t.Fatal(err)
+			}
+			got := peeringViews(self, newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")}))[0]
+			if got.Range != tt.want.Range || got.LocalConnectIP != tt.want.LocalConnectIP || got.RemoteConnectIP != tt.want.RemoteConnectIP {
+				t.Errorf("overrides = %+v, want %+v", got, tt.want)
+			}
+			if got.Type != string(PeeringTypeInternal) {
+				t.Errorf("type = %s, want internal", got.Type)
+			}
+		})
+	}
+}
+
+func TestPlanPeeringsRefusesTheIDOfASubnet(t *testing.T) {
+	const subnetID = "spx-0000002a-0000-4000-8000-000000000000"
+	self := testVPC(alphaEID, "alpha")
+	_, err := planPeerings(self, []PeeringInput{{Type: PeeringTypeExternal, VPC: subnetID}}, newPeerIndex([]*v1.Vpc{self}), []string{subnetID})
+	var validationErr ValidationError
+	if !errors.As(err, &validationErr) || !strings.Contains(err.Error(), "is the ID of a subnet") {
+		t.Errorf("planPeerings() error = %v, want a validation error", err)
+	}
+}
+
 func TestPeeringViewsSingleFamily(t *testing.T) {
 	tests := []struct {
 		connectIP string
@@ -353,7 +399,7 @@ func TestWideLinkChecksBothSides(t *testing.T) {
 			self := declare(testVPC(alphaEID, "alpha"), betaEID, "169.254.20.10/24", "169.254.20.20")
 			peer := declare(testVPC(betaEID, "beta"), alphaEID, "169.254.20.20/24", "169.254.20.10")
 			input := PeeringInput{Type: PeeringTypeInternal, VPC: "beta", LocalConnectIP: tt.local, RemoteConnectIP: tt.remote}
-			_, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, peer}))
+			_, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, peer}), nil)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("planPeerings() error = %v, want error %v", err, tt.wantErr)
 			}
@@ -398,7 +444,7 @@ func TestPeeringViewsPeerFamily(t *testing.T) {
 func TestOverridesAreTrimmed(t *testing.T) {
 	self := testVPC(alphaEID, "alpha")
 	input := PeeringInput{Type: PeeringTypeInternal, VPC: " beta ", LocalConnectIP: " 169.254.20.10/24 ", RemoteConnectIP: " 169.254.20.20 "}
-	planned, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")}))
+	planned, err := planPeerings(self, []PeeringInput{input}, newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

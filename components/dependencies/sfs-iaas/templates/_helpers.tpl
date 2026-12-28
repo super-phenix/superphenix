@@ -47,6 +47,19 @@ Returns the SPX effective ID of a resource
 
 
 {{/*
+Returns "true" or "false".
+
+The values come from the users and must never be written as they are in a manifest: a line break would let
+them add any resource, such as a VPC of another project. Strings go through quote, numbers through int and
+booleans through this helper. TestValuesCannotInjectManifests checks every value.
+
+Usage: include "sfs-iaas.bool" .enabled
+*/}}
+{{- define "sfs-iaas.bool" -}}
+{{- eq (toString . | lower) "true" }}
+{{- end }}
+
+{{/*
 Returns the replication strategy for a project
 */}}
 {{- define "sfs-iaas.replicationStrategy" -}}
@@ -74,15 +87,19 @@ replication.superphenix.net/classSelector: {{ $class | quote }}
 {{- end }}
 
 {{/*
-Returns the peerings of a VPC as YAML: {"peerings": [{"remoteVpc", "localConnectIP"}]}
+Returns the peerings of a VPC as YAML:
+  spec: [{remoteVpc, localConnectIP}], the peerings for Kube-OVN
+  declared: [{remoteVpc, type, range, localConnectIP, remoteConnectIP}], the peerings as set in the values. They
+    are stored in an annotation read by superphenix-controller (storedPeering), like the ones set through the API
 
 A peer is referenced by its localID when it belongs to the project, or by its effectiveID otherwise.
 Kube-OVN connects the two VPC routers with a pair of router ports that must sit in the same
 network: both VPCs must declare the peering (it is up to the users, it is not checked), and each
-side must find the same range without knowing the other's values. The range is a /30 of 169.254.0.0/16 derived from a hash of the two
-effectiveIDs (sorted, so both sides compute the same one); the VPC with the lowest effectiveID
-takes the first address, the other the second. 169.254.0.0/24 and 169.254.255.0/24 (reserved by
-RFC 3927) and 169.254.169.0/24 (metadata services) are never used.
+side must find the same range without knowing the other's values. The range is a /30 of
+169.254.0.0/16 derived from a hash of the two effectiveIDs (sorted, so both sides compute the same
+one); the VPC with the lowest effectiveID takes the first address, the other the second.
+169.254.0.0/24 and 169.254.255.0/24 (reserved by RFC 3927) and 169.254.169.0/24 (metadata services)
+are never used.
 
 The link is always dual-stack, whatever the protocol of the subnets of the VPC: an unused address
 is harmless, and the link does not change when subnets are added. The IPv6 link uses the ULA
@@ -96,6 +113,9 @@ assigned by effectiveID order), or both addresses with .localConnectIP (169.254.
 The networks of the peerings of a VPC cannot overlap, the rendering fails otherwise. Two peers may
 hash to the same range: the ranges are computed independently on each side, so a collision cannot
 be solved automatically, one of the peerings must override its range.
+
+A peer cannot have the ID of a subnet of the VPC, i.e. the same localID: Kube-OVN names the router
+ports <vpc>-<peer> and <vpc>-<subnet>, the peering would replace the gateway of the subnet.
 
 Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $vpc)
 */}}
@@ -115,19 +135,30 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{- $digits := "0123456789abcdef" }}
 {{- $peers := dict }}
 {{- $ranges := list }}
+{{- $subnets := dict }}
+{{- if $peerings }}
+{{-   range $subnetLocalID, $subnet := $root.Values.subnets }}
+{{-     if eq (toString $subnet.vpc) $localID }}
+{{-       $_ := set $subnets (include "sfs-iaas.spxEID" (dict "projectID" $root.Values.projectID "localID" $subnetLocalID)) $subnetLocalID }}
+{{-     end }}
+{{-   end }}
+{{- end }}
 
-{{- $result := list }}
+{{- $spec := list }}
+{{- $declared := list }}
 {{- range $index, $peering := $peerings }}
 {{-   $ref := required (printf "vpcs.%s.peerings[%d].vpc is required" $localID $index) $peering.vpc | toString }}
 
 {{- /* Resolve the peer: a VPC of the project or an effectiveID */}}
 {{-   $peerID := "" }}
+{{-   $declaration := dict }}
 {{-   if hasKey ($root.Values.vpcs | default dict) $ref }}
 {{-     $peer := get $root.Values.vpcs $ref }}
 {{-     if ne (toString $peer.location) (toString $vpc.location) }}
 {{-       fail (printf "vpcs.%s.peerings[%d]: VPC %s is in %q, peered VPCs must be in the same location (%q)" $localID $index $ref (toString $peer.location) (toString $vpc.location)) }}
 {{-     end }}
 {{-     $peerID = include "sfs-iaas.spxEID" (dict "projectID" $root.Values.projectID "localID" $ref) }}
+{{-     $_ := set $declaration "type" "internal" }}
 {{-   else if regexMatch "^spx-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $ref }}
 {{-     $peerID = $ref }}
 {{-   else }}
@@ -140,6 +171,16 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-     fail (printf "vpcs.%s.peerings[%d]: VPC %s is already peered" $localID $index $ref) }}
 {{-   end }}
 {{-   $_ := set $peers $peerID $ref }}
+{{-   if hasKey $subnets $peerID }}
+{{-     fail (printf "vpcs.%s.peerings[%d]: %s is also the ID of subnet %s of the VPC, rename one of them" $localID $index $ref (get $subnets $peerID)) }}
+{{-   end }}
+{{-   $_ := set $declaration "remoteVpc" $peerID }}
+{{-   range $field := list "range" "localConnectIP" "remoteConnectIP" }}
+{{-     with get $peering $field }}
+{{-       $_ := set $declaration $field (toString .) }}
+{{-     end }}
+{{-   end }}
+{{-   $declared = append $declared $declaration }}
 
 {{- /* Pick the addresses: explicit IPs, an explicit /30, or a /30 derived from a hash */}}
 {{-   $pair := list $selfID $peerID | sortAlpha }}
@@ -218,8 +259,8 @@ Usage: include "sfs-iaas.vpcPeerings" (dict "root" $ "localID" $localID "vpc" $v
 {{-   $ranges = append $ranges (dict "start" $start "size" $size "ref" $ref) }}
 {{- /* The IPv6 link is the image of the IPv4 one in fd00:169:254::/112: 169.254.X.Y/P is fd00:169:254::XXYY/(96+P) */}}
 {{-   $localConnectIP := printf "169.254.%d.%d/%d,fd00:169:254::%x/%d" (div $localValue 256) (mod $localValue 256) $prefix $localValue (add 96 $prefix) }}
-{{-   $result = append $result (dict "remoteVpc" $peerID "localConnectIP" $localConnectIP) }}
+{{-   $spec = append $spec (dict "remoteVpc" $peerID "localConnectIP" $localConnectIP) }}
 {{- end }}
-{{- toYaml (dict "peerings" $result) }}
+{{- toYaml (dict "spec" $spec "declared" $declared) }}
 {{- end }}
 
