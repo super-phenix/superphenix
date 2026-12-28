@@ -2312,7 +2312,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 "0.11.0": {
                   "kubeVersions": [
                     {
-                      "version": "v1.37.2"
+                      "version": "v1.37.4"
                     },
                     {
                       "version": "v1.36.3"
@@ -5678,7 +5678,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               "0.11.0": {
                 "kubeVersions": [
                   {
-                    "version": "v1.37.2"
+                    "version": "v1.37.4"
                   },
                   {
                     "version": "v1.36.3"
@@ -5810,7 +5810,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
   "0.11.0": {
     "kubeVersions": [
       {
-        "version": "v1.37.2"
+        "version": "v1.37.4"
       },
       {
         "version": "v1.36.3"

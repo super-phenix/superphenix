@@ -2135,7 +2135,7 @@ apps:
                     chart: "sfs-kaas"
                     targetRevision: "0.11.0"
                   kubeVersions:
-                    - version: "v1.37.2"
+                    - version: "v1.37.4"
                     - version: "v1.36.3"
                     - version: "v1.35.5"
                 "0.10.0":
@@ -2150,12 +2150,11 @@ apps:
                   repo:
                     repoURL: "ghcr.io/super-phenix/charts"
                     chart: "sfs-kaas"
-                    targetRevision: "0.6.3"
+                    targetRevision: "0.0.0"
                   kubeVersions:
+                    - version: "v1.37.4"
                     - version: "v1.36.3"
                     - version: "v1.35.5"
-              # sfs-kaas >= 0.7.0: `<az code>: {internal, external}`.
-              # sfs-kaas < 0.7.0: `<region>: <domain>`.
               azDomains:
                 local:
                   internal: '{{ (index $.Values.apps "superphenix-console").values.domain }}'
