@@ -105,8 +105,8 @@ type AppSpecFullResponse struct {
 
 type DBaaSFullResponse struct {
 	ProductResponse `json:",inline"`
-	Cluster         interface{}          `json:"cluster"`
-	Endpoints       interface{}          `json:"endpoints"`
+	Cluster         any                  `json:"cluster"`
+	Endpoints       any                  `json:"endpoints"`
 	ExternalAccess  *DBaaSExternalAccess `json:"externalAccess,omitempty"`
 }
 

@@ -86,12 +86,12 @@ func CreateArgoApp(
 	}
 
 	var helmParams strings.Builder
-	helmParams.WriteString(fmt.Sprintf("--set location=%s  --set organizationID=%s  --set projectID=%s", az.Code, metadata.OrgId, metadata.ProjectId))
+	_, _ = fmt.Fprintf(&helmParams, "--set location=%s  --set organizationID=%s  --set projectID=%s", az.Code, metadata.OrgId, metadata.ProjectId)
 	for _, class := range dbaasConfig.StorageClasses {
-		helmParams.WriteString(fmt.Sprintf("  --set storageClassMapping.%s=%s", class.Shortname, class.Fullname))
+		_, _ = fmt.Fprintf(&helmParams, "  --set storageClassMapping.%s=%s", class.Shortname, class.Fullname)
 	}
 	if dbaasConfig.ExternalSubnet != "" {
-		helmParams.WriteString(fmt.Sprintf("  --set externalSubnet=%s", dbaasConfig.ExternalSubnet))
+		_, _ = fmt.Fprintf(&helmParams, "  --set externalSubnet=%s", dbaasConfig.ExternalSubnet)
 	}
 
 	return newAppInfo(AppName(metadata.GetResourceEffectiveID()), az, metadata, chart, helmParams.String(), values), nil
