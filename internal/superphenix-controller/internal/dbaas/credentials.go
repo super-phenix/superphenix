@@ -19,7 +19,7 @@ type Credentials struct {
 }
 
 // GetCredentials reads the application user Secret CloudNative-PG creates for the Cluster.
-// The Secret carries no SPX labels, so ownership is checked on the Cluster first.
+// Ownership is checked on the Cluster first.
 // Its host field is the in-cluster service, the endpoints are the load balancer addresses instead.
 func GetCredentials(ctx context.Context, namespace, effectiveId string) (Credentials, error) {
 	log := logger.GetLogger(ctx)
