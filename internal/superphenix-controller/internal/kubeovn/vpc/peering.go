@@ -55,10 +55,12 @@ type plannedPeering struct {
 	input  PeeringInput
 	peerID string
 	link   peeringLink
+	// connectIP is the localConnectIP to write, as it was when the peering is unchanged
+	connectIP string
 }
 
 func (p plannedPeering) kubeOvn() *v1.VpcPeering {
-	return &v1.VpcPeering{RemoteVpc: p.peerID, LocalConnectIP: p.link.connectIP()}
+	return &v1.VpcPeering{RemoteVpc: p.peerID, LocalConnectIP: p.connectIP}
 }
 
 // reciprocal returns the peering to declare on the peer, as seen from the peer
@@ -159,6 +161,20 @@ func consistentLinks(ours, theirs peeringLink) bool {
 		(theirs.remote < 0 || theirs.remote == ours.local)
 }
 
+// planLink returns the link of a requested peering, with its localConnectIP. A peering sent back as it is shown in the
+// view of self is kept as it is: its link may not be one that the API can set (larger than a /30, single family).
+func planLink(self *v1.Vpc, peerID string, in PeeringInput, project peerIndex) (peeringLink, string, error) {
+	if existing := findPeering(self, peerID); existing != nil && !in.Reciprocal {
+		shown := peeringView(self.Name, existing, project)
+		unchanged := in.Range == shown.Range && in.LocalConnectIP == shown.LocalConnectIP && in.RemoteConnectIP == shown.RemoteConnectIP
+		if link, ok := parseConnectIP(existing.LocalConnectIP); ok && unchanged {
+			return link, existing.LocalConnectIP, nil
+		}
+	}
+	link, err := computeLink(self.Name, peerID, in)
+	return link, link.connectIP(), err
+}
+
 // planPeerings validates the peerings requested for self against the VPCs of the project.
 //
 // Checks shared with GitOps: count, self-peering, duplicates, IDs of the subnets of the VPC, format of the
@@ -214,7 +230,7 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnet
 		}
 		seen[peerID] = true
 
-		link, err := computeLink(self.Name, peerID, in)
+		link, connectIP, err := planLink(self, peerID, in, project)
 		if err != nil {
 			return nil, validationErrorf("peerings[%d]: %v", i, err)
 		}
@@ -224,7 +240,7 @@ func planPeerings(self *v1.Vpc, inputs []PeeringInput, project peerIndex, subnet
 					other.input.VPC, other.link.network(), in.VPC, link.network())
 			}
 		}
-		planned = append(planned, plannedPeering{input: in, peerID: peerID, link: link})
+		planned = append(planned, plannedPeering{input: in, peerID: peerID, link: link, connectIP: connectIP})
 	}
 
 	// Check the internal peerings that change against their peer, unchanged ones are left alone so that a

@@ -217,6 +217,71 @@ func TestPlanPeeringsSkipsUnchangedInternal(t *testing.T) {
 	}
 }
 
+// TestPlanPeeringsKeepsUnchangedLinks sends back a peering as it is shown, with a new one
+func TestPlanPeeringsKeepsUnchangedLinks(t *testing.T) {
+	const external = "spx-0b9d5a8e-1c2d-4e3f-8a9b-abcdefabcdef"
+	added := PeeringInput{Type: PeeringTypeInternal, VPC: "gamma"}
+	tests := []struct {
+		name, remote, connectIP, theirs string
+	}{
+		{"default", betaEID, defaultLink(alphaEID, betaEID).connectIP(), ""},
+		{"internal larger than a /30", betaEID, "169.254.20.10/24,fd00:169:254::140a/120", "169.254.20.20/24,fd00:169:254::1414/120"},
+		{"internal larger than a /30, not declared by the peer", betaEID, "169.254.20.10/24,fd00:169:254::140a/120", ""},
+		{"external larger than a /30", external, "169.254.20.10/24,fd00:169:254::140a/120", ""},
+		{"IPv4 only", betaEID, "169.254.20.9/30", "169.254.20.10/30"},
+		{"IPv6 only", betaEID, "fd00:169:254::1409/126", ""},
+		{"unrelated IPv6", external, "169.254.20.9/30,fd00:169:254::b01/126", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			self, beta := testVPC(alphaEID, "alpha", peering(tt.remote, tt.connectIP)), testVPC(betaEID, "beta")
+			if tt.theirs != "" {
+				beta.Spec.VpcPeerings = append(beta.Spec.VpcPeerings, peering(alphaEID, tt.theirs))
+			}
+			project := newPeerIndex([]*v1.Vpc{self, beta, testVPC(gammaEID, "gamma")})
+			shown := peeringViews(self, project)[0]
+			input := PeeringInput{Type: PeeringType(shown.Type), VPC: shown.VPC,
+				Range: shown.Range, LocalConnectIP: shown.LocalConnectIP, RemoteConnectIP: shown.RemoteConnectIP}
+
+			planned, err := planPeerings(self, []PeeringInput{input, added}, project, nil)
+			if err != nil {
+				t.Fatalf("planPeerings() error = %v", err)
+			}
+			setPeerings(self, planned)
+			if got := self.Spec.VpcPeerings; len(got) != 2 || got[0].LocalConnectIP != tt.connectIP {
+				t.Errorf("peerings = %+v, want the first one unchanged (%s)", got, tt.connectIP)
+			}
+		})
+	}
+}
+
+// TestPlanPeeringsRecomputesChangedLinks checks that a link that the API cannot set is only kept while unchanged
+func TestPlanPeeringsRecomputesChangedLinks(t *testing.T) {
+	self := testVPC(alphaEID, "alpha", peering(betaEID, "169.254.20.10/24"))
+	project := newPeerIndex([]*v1.Vpc{self, testVPC(betaEID, "beta")})
+	plan := func(in PeeringInput) (string, error) {
+		in.Type, in.VPC = PeeringTypeInternal, "beta"
+		planned, err := planPeerings(self, []PeeringInput{in}, project, nil)
+		if err != nil {
+			return "", err
+		}
+		return planned[0].kubeOvn().LocalConnectIP, nil
+	}
+
+	if got, err := plan(PeeringInput{}); err != nil || got != defaultLink(alphaEID, betaEID).connectIP() {
+		t.Errorf("back to the default link = %s, %v", got, err)
+	}
+	for _, in := range []PeeringInput{
+		{LocalConnectIP: "169.254.20.11/24"},
+		{LocalConnectIP: "169.254.20.11/24", RemoteConnectIP: "169.254.20.20"},
+		{LocalConnectIP: "169.254.20.10/24", Reciprocal: true},
+	} {
+		if got, err := plan(in); err == nil {
+			t.Errorf("planPeerings(%+v) = %s, want an error", in, got)
+		}
+	}
+}
+
 func TestReciprocal(t *testing.T) {
 	tests := []struct {
 		name  string
