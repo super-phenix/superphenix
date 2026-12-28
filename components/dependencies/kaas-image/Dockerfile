@@ -83,6 +83,9 @@ RUN qemu-img resize image.qcow2 5G \
  && guestfish --remote sh 'printf "%s\n" net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1 net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1 net.ipv6.conf.all.disable_ipv6=0 net.ipv4.tcp_congestion_control=bbr vm.overcommit_memory=1 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288 | tee > /etc/sysctl.d/kubernetes.conf' \
  && guestfish --remote sh 'printf "%s\n" overlay br_netfilter | tee /etc/modules-load.d/kubernetes.conf' \
  && guestfish --remote sh "systemctl enable fstrim.timer" \
+ # Disable SSH
+ && guestfish --remote sh "systemctl disable ssh.socket ssh.service" \
+ && guestfish --remote sh "systemctl mask ssh.socket ssh.service" \
 # Umount all and exit
  && guestfish --remote umount-all \
  && guestfish --remote exit
