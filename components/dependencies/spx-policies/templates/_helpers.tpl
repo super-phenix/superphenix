@@ -163,6 +163,8 @@ Regex for label values and other fields
 "^vmsnapshot-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}-volume-spx-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
 {{- else if eq . "etcddisk" -}}
 "^data(-etcd)?-spx-(([a-z0-9-]*-datastore[0-9][0-9]-([a-z0-9]{5}|[0-9]))|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}-[a-z0-9]{5})$"
+{{- else if eq . "dbaasdisk" -}}
+"^spx-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}-[0-9]+$"
 {{- else if eq . "nabokMigration" -}}
 "^migration-[a-zA-Z0-9/-]{0,53}$"
 
@@ -210,6 +212,19 @@ Do not match Subnets with a "generated" label
   expression: |
     object.kind != "Subnet" ||
     has(object.metadata.labels) &&
+    !({{ $generatedLabel }} in object.metadata.labels)
+{{- end }}
+
+{{/*
+Do not match DNAT rules with a "generated" label
+*/}}
+{{- define "policies.mcNotGeneratedDnat" -}}
+{{- $generatedLabel := include "policies.generatedLabel" . -}}
+# Do not match DNAT rules with a "generated" label
+- name: matchNotGeneratedDnat
+  expression: |
+    object.kind != "IptablesDnatRule" ||
+    !has(object.metadata.labels) ||
     !({{ $generatedLabel }} in object.metadata.labels)
 {{- end }}
 
@@ -351,6 +366,9 @@ matchConditions:
   {{- end }}
   {{- if has "notGeneratedSubnet" $mc -}}
   {{- include "policies.mcNotGeneratedSubnet" . | nindent 2 -}}
+  {{- end }}
+  {{- if has "notGeneratedDnat" $mc -}}
+  {{- include "policies.mcNotGeneratedDnat" . | nindent 2 -}}
   {{- end }}
   {{- if has "notSourcedVolSnap" $mc -}}
   {{- include "policies.mcNotSourcedVolSnap" . | nindent 2 -}}

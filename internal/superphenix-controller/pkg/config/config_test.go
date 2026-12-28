@@ -222,7 +222,7 @@ func TestSubnetCidrsLoad(t *testing.T) {
 		"224.0.0.0/4", "240.0.0.0/4", "fc00::/7", "64:ff9b:1::/48",
 	}
 
-	defaultReserved := []string{"198.18.0.0/16", "fd00:169:254::/48"}
+	defaultReserved := []string{"198.18.0.0/16", "fd00:169:254::/48", "fd00:100::/96", "fc00:100::/96"}
 
 	tests := []struct {
 		name         string

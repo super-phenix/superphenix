@@ -350,6 +350,13 @@ func TestValidateCIDR(t *testing.T) {
 		{"inside a reserved range", "fd00:169:254:1::/64", "overlaps reserved CIDR fd00:169:254::/48"},
 		{"equal to a reserved range", "fd00:169:254::/48", "overlaps reserved CIDR fd00:169:254::/48"},
 		{"containing a reserved range", "fd00::/16", "overlaps reserved CIDR fd00:169:254::/48"},
+		{"allowed IPv6 next to the system-services range", "fc00:101::/64", ""},
+		{"equal to the pod range", "fd00:100::/96", "overlaps reserved CIDR fd00:100::/96"},
+		{"inside the pod range", "fd00:100::1:0/112", "overlaps reserved CIDR fd00:100::/96"},
+		{"containing the pod range", "fd00:100::/64", "overlaps reserved CIDR fd00:100::/96"},
+		{"equal to the system-services range", "fc00:100::/96", "overlaps reserved CIDR fc00:100::/96"},
+		{"inside the system-services range", "fc00:100::1:0/112", "overlaps reserved CIDR fc00:100::/96"},
+		{"containing the system-services range", "fc00:100::/64", "overlaps reserved CIDR fc00:100::/96"},
 	}
 
 	for _, tt := range tests {

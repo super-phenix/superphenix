@@ -1,0 +1,92 @@
+{{- range $name, $val := .Values.policies }}
+{{- if eq $name "system-network" }}
+
+---
+# ---------------------------------------------------------------------------
+# Check that pods on the system network have the labels the system-network
+# ClusterNetworkPolicy and the security group policies rely on
+# ---------------------------------------------------------------------------
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vap-{{ $name }}
+  labels:
+    {{- include "policies.labels" $ | nindent 4 }}
+spec:
+  variables:
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: systemSubnet
+      expression: r"system-services"
+    - name: systemNetworkKey
+      expression: r"superphenix.net/systemNetwork"
+    - name: ignoreNetpolKey
+      expression: r"superphenix.net/ignoreNetworkPolicies"
+    # Main interface on the system network, through the subnet or its NAD
+    - name: systemMain
+      expression: |
+        (
+          "ovn.kubernetes.io/logical_switch" in variables.annotations &&
+          variables.annotations["ovn.kubernetes.io/logical_switch"] == variables.systemSubnet
+        ) ||
+        (
+          "v1.multus-cni.io/default-network" in variables.annotations &&
+          variables.annotations["v1.multus-cni.io/default-network"].contains(variables.systemSubnet)
+        )
+    # Secondary interface on the system network
+    - name: systemAttached
+      expression: |
+        "k8s.v1.cni.cncf.io/networks" in variables.annotations &&
+        variables.annotations["k8s.v1.cni.cncf.io/networks"].contains(variables.systemSubnet)
+  failurePolicy: Fail
+  {{- include "policies.matchConditions" $val | nindent 2 }}
+  matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector: {}
+    objectSelector: {}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+        scope: '*'
+  validations:
+    # Backends are excluded from security groups, their chart's policies decide who reaches them
+    - expression: |
+        !variables.systemMain ||
+        (
+          variables.systemNetworkKey in variables.labels &&
+          variables.labels[variables.systemNetworkKey] == "backend" &&
+          variables.ignoreNetpolKey in variables.labels &&
+          variables.labels[variables.ignoreNetpolKey] == "true"
+        )
+      messageExpression: |
+        "##### " + object.kind + " with its main interface on \"" + variables.systemSubnet +
+        "\" must have the labels \"" + variables.systemNetworkKey + ": backend\" and \"" +
+        variables.ignoreNetpolKey + ": true\". #####"
+      message: "##### System network backend is missing its labels #####"
+    # Pods also on a customer subnet are subjects of the system-network ClusterNetworkPolicy
+    - expression: |
+        variables.systemMain || !variables.systemAttached ||
+        (
+          variables.systemNetworkKey in variables.labels &&
+          variables.labels[variables.systemNetworkKey] == "dualHomed"
+        )
+      messageExpression: |
+        "##### " + object.kind + " attached to \"" + variables.systemSubnet +
+        "\" must have the label \"" + variables.systemNetworkKey + ": dualHomed\". #####"
+      message: "##### Pod attached to the system network is missing the \"systemNetwork\" label #####"
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: vap-{{ $name }}-binding
+spec:
+  policyName: vap-{{ $name }}
+  validationActions: {{ $val.validationActions }}
+  {{- include "policies.debug" $val | indent 2 }}
+{{- end }}
+{{- end }}

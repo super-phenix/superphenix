@@ -243,6 +243,8 @@ productsConfig:
     reservedCidrs:
       - 198.18.0.0/16
       - fd00:169:254::/48
+      - fd00:100::/96
+      - fc00:100::/96
 disableEditionForResourcesByLabels:
   - key: "app.kubernetes.io/name"
     value: "sfs-kaas"

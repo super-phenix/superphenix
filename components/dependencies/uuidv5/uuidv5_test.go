@@ -22,7 +22,7 @@ import (
 // plugin since they check that the charts compute the IDs it computed.
 const chartsDir = ".."
 
-var uuidv5Charts = []string{"sfs-gitops", "sfs-kaas", "sfs-baas", "sfs-iaas"}
+var uuidv5Charts = []string{"sfs-gitops", "sfs-kaas", "sfs-baas", "sfs-iaas", "sfs-dbaas-postgresql"}
 
 const uuidv5HelperFile = "templates/_uuidv5.tpl"
 
@@ -116,12 +116,12 @@ func TestUUIDv5HelperRejectsInvalidNamespaces(t *testing.T) {
 	}
 }
 
-// TestChartsRenderTheSameIDsAsThePlugin renders each chart with testdata/<chart>.yaml twice:
+// TestChartsRenderTheSameIDsAsThePlugin renders each chart that used the plugin with testdata/<chart>.yaml twice:
 // with the Helm helper, and with the former placeholder helper followed by the plugin's
 // substitution. Both renders must be identical.
 func TestChartsRenderTheSameIDsAsThePlugin(t *testing.T) {
 	minObjects := map[string]int{"sfs-gitops": 3, "sfs-kaas": 30, "sfs-baas": 2, "sfs-iaas": 20}
-	for _, chartName := range uuidv5Charts {
+	for chartName, minimum := range minObjects {
 		t.Run(chartName, func(t *testing.T) {
 			values, err := chartutil.ReadValuesFile(filepath.Join("testdata", chartName+".yaml"))
 			if err != nil {
@@ -145,8 +145,8 @@ func TestChartsRenderTheSameIDsAsThePlugin(t *testing.T) {
 				}
 				objects += strings.Count("\n"+manifest, "\nkind:")
 			}
-			if objects < minObjects[chartName] {
-				t.Errorf("the fixture rendered %d objects, want at least %d: it no longer exercises the chart", objects, minObjects[chartName])
+			if objects < minimum {
+				t.Errorf("the fixture rendered %d objects, want at least %d: it no longer exercises the chart", objects, minimum)
 			}
 		})
 	}
