@@ -465,7 +465,7 @@ func (h *Service) UpdateDBaaS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// We only apply the spec part
-	if err := h.argo.UpdateApp(r.Context(), newBody.General.AppName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec); err != nil {
+	if err := h.argo.UpdateApp(r.Context(), newBody.General.AppName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec, app.Source); err != nil {
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceUpdateFailureCode, consts.SpxResourceUpdateFailure)
 		return
 	}
@@ -587,6 +587,7 @@ type dbaasApp struct {
 	Subnet argodbaas.Subnet
 	Gitops string
 	Chart  config.RepoArgoAppConfig
+	Source *view.ApplicationSource
 }
 
 // fetchDBaaSApp reads the Application of a database. found is false when it does not exist.
@@ -613,6 +614,7 @@ func (h *Service) fetchDBaaSApp(ctx context.Context, projectId, resourceEId stri
 		app.Gitops = "false"
 	}
 	app.Chart = argodbaas.ChartFromApp(appView)
+	app.Source = appView.Spec.Source
 
 	return app, true, nil
 }

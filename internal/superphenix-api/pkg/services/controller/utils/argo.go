@@ -24,6 +24,8 @@ func HandleArgoError(w http.ResponseWriter, r *http.Request, err error, failureC
 		httpError.Http(w, r, http.StatusNotFound).Msg(consts.SpxResourceNotFound)
 	case k8serrors.IsAlreadyExists(err):
 		httpError.Http(w, r, http.StatusConflict).Msg(failureMessage)
+	case errors.Is(err, argo.ErrAppChanged):
+		httpError.Http(w, r, http.StatusConflict).Msg(argo.ErrAppChanged.Error())
 	case errors.Is(err, argo.ErrGitopsManaged):
 		httpError.Http(w, r, failureCode).Str("reason", argo.ErrGitopsManaged.Error()).Msg(failureMessage)
 	default:

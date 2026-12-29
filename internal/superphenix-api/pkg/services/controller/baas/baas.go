@@ -258,7 +258,7 @@ func (h *Service) GetForUpdateBaaS(w http.ResponseWriter, r *http.Request) {
 	resourceEId := chi.URLParam(r, "effectiveId")
 	dbProduct, dbErr := product.FindByEId(resourceEId)
 
-	spec, isGitops, appFound, err := h.fetchBaaSApp(r.Context(), projectDb.ID.String(), resourceEId)
+	app, appFound, err := h.fetchBaaSApp(r.Context(), projectDb.ID.String(), resourceEId)
 	if err != nil {
 		log.Err(err).Msg("Failed to fetch app")
 		httpError.Http(w, r, consts.SpxProxyToAZFailureCode).Str("eid", resourceEId).Msg(consts.SpxProxyToAZFailure)
@@ -279,9 +279,9 @@ func (h *Service) GetForUpdateBaaS(w http.ResponseWriter, r *http.Request) {
 			ProductName:   dbProduct.ProductName,
 			CodeAZ:        azDb.Code,
 			ProductTypeId: dbProduct.ProductTypeId,
-			Gitops:        isGitops,
+			Gitops:        app.Gitops,
 		},
-		Spec: spec,
+		Spec: app.Spec,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -309,6 +309,7 @@ func (h *Service) GetForUpdateBaaS(w http.ResponseWriter, r *http.Request) {
 //	@Success		200
 //	@Failure		400
 //	@Failure		404
+//	@Failure		409
 //	@Failure		500
 //	@Router			/{orgaId}/api/spx-ctrl/{az}/{projectId}/baas/{effectiveId} [post]
 //	@Security		Bearer[OrganizationRead, ProjectBaaSWrite]
@@ -341,7 +342,7 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	spec, _, appFound, err := h.fetchBaaSApp(r.Context(), projectDb.ID.String(), productEid)
+	app, appFound, err := h.fetchBaaSApp(r.Context(), projectDb.ID.String(), productEid)
 	if err != nil {
 		log.Err(err).Msg("Failed to fetch app")
 		httpError.Http(w, r, consts.SpxProxyToAZFailureCode).Str("eid", productEid).Msg(consts.SpxProxyToAZFailure)
@@ -354,7 +355,7 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newBody, err := argobaas.CreateArgoApp(r.Context(), baasDb.ID.String(), azDb, body.Spec, m, &spec)
+	newBody, err := argobaas.CreateArgoApp(r.Context(), baasDb.ID.String(), azDb, body.Spec, m, &app.Spec)
 	if err != nil {
 		log.Err(err).Msg("Failed to create argo app")
 		httpError.Http(w, r, http.StatusBadRequest).Msg(http.StatusText(http.StatusBadRequest))
@@ -363,7 +364,7 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 
 	// We only apply the spec part
 	appName := fmt.Sprintf("%s-%s", argobaas.AppPrefix, baasDb.EffectiveID)
-	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec); err != nil {
+	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec, app.Source); err != nil {
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceUpdateFailureCode, consts.SpxResourceUpdateFailure)
 		return
 	}
@@ -441,38 +442,41 @@ func (h *Service) DeleteBaaS(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// fetchBaaSApp fetch the application status and spec from argo controller
-//
-// Returns:
-//   - spec: The specification of the BaaS application.
-//   - isGitops: A string ("true" or "false") indicating if the application is managed via GitOps.
-//   - found: A boolean indicating if the application was found in the Argo controller.
-//   - err: An error object if the request failed.
-func (h *Service) fetchBaaSApp(ctx context.Context, projectId, resourceEId string) (spec argobaas.BaaSSpec, isGitops string, found bool, err error) {
+// baasApp holds what the Argo Application of a backup describes.
+// Gitops is "true" or "false".
+type baasApp struct {
+	Spec   argobaas.BaaSSpec
+	Gitops string
+	Source *view.ApplicationSource
+}
+
+// fetchBaaSApp reads the Application of a backup. found is false when it does not exist.
+func (h *Service) fetchBaaSApp(ctx context.Context, projectId, resourceEId string) (app baasApp, found bool, err error) {
 	log := logger.GetLogger(ctx)
 
 	appName := fmt.Sprintf("%s-%s", argobaas.AppPrefix, resourceEId)
 	appView, err := h.argo.GetApp(ctx, appName, h.argo.Namespace(projectId))
 	if k8serrors.IsNotFound(err) {
-		return argobaas.BaaSSpec{}, "", false, nil
+		return baasApp{}, false, nil
 	}
 	if err != nil {
 		log.Error().Err(err).Str("effectiveId", resourceEId).Msg("Failed to get argo app")
-		return argobaas.BaaSSpec{}, "false", false, fmt.Errorf("failed to get argo app")
+		return baasApp{}, false, fmt.Errorf("failed to get argo app")
 	}
 
-	spec, err = argobaas.ConvertAppToUpdateBaaSSpec(appView)
+	app.Spec, err = argobaas.ConvertAppToUpdateBaaSSpec(appView)
 	if err != nil {
-		log.Error().Str("effectiveId", resourceEId).Msg("Failed to read app spec")
-		return argobaas.BaaSSpec{}, "", true, err
+		log.Error().Err(err).Str("effectiveId", resourceEId).Msg("Failed to read app spec")
+		return baasApp{}, true, err
 	}
 
-	isGitops = view.AppToResource(appView).Gitops
-	if isGitops == "" {
-		isGitops = "false"
+	app.Gitops = view.AppToResource(appView).Gitops
+	if app.Gitops == "" {
+		app.Gitops = "false"
 	}
+	app.Source = appView.Spec.Source
 
-	return spec, isGitops, true, nil
+	return app, true, nil
 }
 
 func canCreateAllBaas(ctx context.Context, orgId, projectId string, az config.AZConfig) (bool, error) {

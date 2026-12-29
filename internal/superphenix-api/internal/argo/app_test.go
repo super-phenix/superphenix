@@ -2,6 +2,8 @@ package argo_test
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo"
@@ -10,8 +12,11 @@ import (
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -146,7 +151,7 @@ func TestUpdateAppGitopsGuard(t *testing.T) {
 
 			err := c.UpdateApp(context.Background(), "app-1", namespace, argo.UpdateAppInfo{
 				Source: argo.AppSource{RepoURL: "https://example.test"},
-			})
+			}, nil)
 			if err != tt.wantErr {
 				t.Fatalf("UpdateApp() error = %v, want %v", err, tt.wantErr)
 			}
@@ -160,6 +165,98 @@ func TestUpdateAppGitopsGuard(t *testing.T) {
 			}
 			if got.Spec.Source.RepoURL != "https://example.test" {
 				t.Errorf("RepoURL = %q, want %q", got.Spec.Source.RepoURL, "https://example.test")
+			}
+		})
+	}
+}
+
+// TestUpdateAppBase checks that an update computed from an outdated source is
+// refused, and that a conflicting write is returned to the caller.
+func TestUpdateAppBase(t *testing.T) {
+	t.Parallel()
+
+	helm := func(values string) argo.AppSource {
+		return argo.AppSource{RepoURL: "https://example.test", Helm: v1alpha1.ApplicationSourceHelm{Values: values}}
+	}
+	plugin := func(values string) argo.AppSource {
+		return argo.AppSource{RepoURL: "https://example.test", Plugin: v1alpha1.ApplicationSourcePlugin{
+			Name: "uuidv5",
+			Env:  v1alpha1.Env{{Name: "HELM_VALUES", Value: values}},
+		}}
+	}
+
+	isAppChanged := func(err error) bool { return errors.Is(err, argo.ErrAppChanged) }
+
+	tests := []struct {
+		name   string
+		source func(values string) argo.AppSource
+		// changed is written after the read, before the update.
+		changed string
+		// conflict makes the update fail with a conflict.
+		conflict   bool
+		wantErr    func(error) bool
+		wantValues string
+	}{
+		{name: "same source", source: helm, wantValues: "size: 40"},
+		{name: "source changed", source: helm, changed: "size: 30", wantErr: isAppChanged, wantValues: "size: 30"},
+		{name: "same plugin source", source: plugin, wantValues: "size: 40"},
+		{name: "plugin source changed", source: plugin, changed: "size: 30", wantErr: isAppChanged, wantValues: "size: 30"},
+		{name: "conflicting write", source: helm, conflict: true, wantErr: k8serrors.IsConflict, wantValues: "size: 20"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			namespace := spxId.ToSPXID(testProjectId)
+			gvr := v1alpha1.SchemeGroupVersion.WithResource("applications")
+			app := func(values string) *v1alpha1.Application {
+				s := tt.source(values)
+				source := &v1alpha1.ApplicationSource{RepoURL: s.RepoURL}
+				if s.Plugin.Name != "" {
+					source.Plugin = &s.Plugin
+				} else {
+					source.Helm = &s.Helm
+				}
+				return &v1alpha1.Application{
+					ObjectMeta: metav1.ObjectMeta{Name: "app-1", Namespace: namespace},
+					Spec:       v1alpha1.ApplicationSpec{Source: source},
+				}
+			}
+
+			fake := testhelper.NewFakeClientset(app("size: 20"))
+			if tt.conflict {
+				fake.PrependReactor("update", "applications", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, k8serrors.NewConflict(gvr.GroupResource(), "app-1", nil)
+				})
+			}
+			c := argo.NewClient(fake.ArgoprojV1alpha1(), k8sfake.NewClientset(), argo.Options{})
+
+			read, err := c.GetApp(ctx, "app-1", namespace)
+			if err != nil {
+				t.Fatalf("GetApp() error = %v", err)
+			}
+			if tt.changed != "" {
+				if err := fake.Tracker().Update(gvr, app(tt.changed), namespace); err != nil {
+					t.Fatalf("failed to change the application: %v", err)
+				}
+			}
+
+			err = c.UpdateApp(ctx, "app-1", namespace, argo.UpdateAppInfo{Source: tt.source("size: 40")}, read.Spec.Source)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("UpdateApp() error = %v", err)
+			}
+			if tt.wantErr != nil && !tt.wantErr(err) {
+				t.Fatalf("UpdateApp() error = %v, want another error", err)
+			}
+
+			got, err := c.Apps().Applications(namespace).Get(ctx, "app-1", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("failed to read back application: %v", err)
+			}
+			if want := app(tt.wantValues).Spec.Source; !reflect.DeepEqual(got.Spec.Source, want) {
+				t.Errorf("Source = %+v, want %+v", got.Spec.Source, want)
 			}
 		})
 	}
