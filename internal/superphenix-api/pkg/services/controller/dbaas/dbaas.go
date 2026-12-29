@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo/view"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/az"
@@ -31,6 +32,9 @@ import (
 	"github.com/google/uuid"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 )
+
+// removeAppTimeout bounds the cleanup of a failed creation, which outlives the request.
+const removeAppTimeout = 10 * time.Second
 
 // ListDBaaS
 //
@@ -349,7 +353,9 @@ func (h *Service) CreateDBaaS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.argo.CreateApp(r.Context(), newBody); err != nil {
-		ctrlutils.CleanDb(r.Context(), dbaasDb.ID)
+		if h.removeApp(r.Context(), projectDb.ID.String(), dbaasDb.EffectiveID) {
+			ctrlutils.CleanDb(r.Context(), dbaasDb.ID)
+		}
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceCreationFailureCode, consts.SpxResourceCreationFailure)
 		return
 	}
@@ -609,6 +615,21 @@ func (h *Service) fetchDBaaSApp(ctx context.Context, projectId, resourceEId stri
 	app.Chart = argodbaas.ChartFromApp(appView)
 
 	return app, true, nil
+}
+
+// removeApp deletes the Application of a database whose creation failed: a create that timed out may have stored it.
+// It returns false when the Application may still exist, the DB row then has to stay for the database to be deleted.
+func (h *Service) removeApp(ctx context.Context, projectId, effectiveId string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeAppTimeout)
+	defer cancel()
+
+	err := h.argo.DeleteApp(ctx, argodbaas.AppName(effectiveId), h.argo.Namespace(projectId))
+	if err != nil && !k8serrors.IsNotFound(err) {
+		log := logger.GetLogger(ctx)
+		log.Err(err).Str("effectiveId", effectiveId).Msg("Failed to remove the app of a failed creation, keeping the product")
+		return false
+	}
+	return true
 }
 
 // getDBaaSConfig fetches the AZ specific configuration.

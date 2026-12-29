@@ -3,18 +3,27 @@ package dbaas
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo"
+	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/argo/testhelper"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/internal/azversion"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/config"
 	"github.com/super-phenix/superphenix/internal/superphenix-api/pkg/db/model"
+	argoApp "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/argo-app"
 	argodbaas "github.com/super-phenix/superphenix/internal/superphenix-api/pkg/services/controller/argo-app/dbaas"
 	httpError "github.com/super-phenix/superphenix/pkg/utils/error"
 
+	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/google/uuid"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestCombineListResult(t *testing.T) {
@@ -79,6 +88,68 @@ func TestCombineListResult(t *testing.T) {
 				if (got[i].Cluster != nil) != tt.wantState[i] {
 					t.Errorf("entry %d cluster = %v, want present %v", i, got[i].Cluster, tt.wantState[i])
 				}
+			}
+		})
+	}
+}
+
+// ctxClient refuses a DeleteApp the API server would not run, the fake clientset ignores the context.
+type ctxClient struct {
+	argoApp.Client
+}
+
+func (c ctxClient) DeleteApp(ctx context.Context, name, namespace string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("no deadline")
+	}
+	return c.Client.DeleteApp(ctx, name, namespace)
+}
+
+func TestRemoveApp(t *testing.T) {
+	const projectId, effectiveId = "8c7d6e5f-4a3b-2c1d-9e8f-7a6b5c4d3e2f", "spx-db"
+
+	tests := []struct {
+		name      string
+		stored    bool
+		deleteErr error
+		want      bool
+		wantApp   bool
+	}{
+		{name: "app never stored", want: true},
+		{name: "app stored despite the error", stored: true, want: true},
+		{name: "delete fails", stored: true, deleteErr: errors.New("unavailable"), want: false, wantApp: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := testhelper.NewFakeClientset()
+			if tt.deleteErr != nil {
+				fake.PrependReactor("delete", "applications", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, tt.deleteErr
+				})
+			}
+			h := &Service{argo: ctxClient{argo.NewClient(fake.ArgoprojV1alpha1(), k8sfake.NewClientset(), argo.Options{})}}
+			namespace := h.argo.Namespace(projectId)
+			if tt.stored {
+				app := &v1alpha1.Application{ObjectMeta: metav1.ObjectMeta{Name: argodbaas.AppName(effectiveId), Namespace: namespace}}
+				if err := fake.Tracker().Add(app); err != nil {
+					t.Fatalf("failed to store the app: %v", err)
+				}
+			}
+
+			// The request is already cancelled when the client disconnected during the creation.
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			if got := h.removeApp(ctx, projectId, effectiveId); got != tt.want {
+				t.Errorf("removeApp() = %v, want %v", got, tt.want)
+			}
+			_, err := fake.ArgoprojV1alpha1().Applications(namespace).Get(context.Background(), argodbaas.AppName(effectiveId), metav1.GetOptions{})
+			if (err == nil) != tt.wantApp {
+				t.Errorf("app present = %v, want %v", err == nil, tt.wantApp)
 			}
 		})
 	}
