@@ -3233,7 +3233,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
   "namespace": "csi-addons-system",
   "path": ".",
   "repoURL": "oci://ghcr.io/super-phenix/charts/csi-addons",
-  "targetRevision": "0.1.0",
+  "targetRevision": "0.14.0",
   "wave": "0"
 }
 </pre>
@@ -3265,7 +3265,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
   "namespace": "csi-snapshotter-system",
   "path": ".",
   "repoURL": "oci://ghcr.io/super-phenix/charts/external-snapshotter",
-  "targetRevision": "0.1.0",
+  "targetRevision": "8.7.0",
   "wave": "0"
 }
 </pre>

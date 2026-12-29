@@ -1,6 +1,6 @@
 #!/bin/bash
 
-export RELEASE="v0.13.0"
+export RELEASE="v0.14.0"
 
 cd templates
 
