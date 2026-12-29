@@ -328,9 +328,9 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	productEid := chi.URLParam(r, "effectiveId")
-	baasDb, err := controller.UpdateIntoDb(r.Context(), productEid, body.General.ProductName, model.ProductTypeBaaS.Name, azDb.Code, projectDb.ID)
+	baasDb, err := controller.FindForUpdate(r.Context(), productEid, model.ProductTypeBaaS.Name, azDb.Code, projectDb.ID)
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to save product in database")
+		log.Error().Err(err).Msg("Failed to find product for update")
 		httpError.Http(w, r, consts.SpxResourceUpdateFailureCode).Msg(consts.SpxResourceUpdateFailure)
 		return
 	}
@@ -367,6 +367,14 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec, app.Source); err != nil {
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceUpdateFailureCode, consts.SpxResourceUpdateFailure)
 		return
+	}
+
+	// The rename is saved once the spec is accepted.
+	if baasDb.ID != uuid.Nil {
+		if _, err := controller.RenameProduct(r.Context(), baasDb, body.General.ProductName); err != nil {
+			httpError.Http(w, r, consts.SpxResourceUpdateFailureCode).Msg(consts.SpxResourceUpdateFailure)
+			return
+		}
 	}
 
 	w.WriteHeader(http.StatusOK)
