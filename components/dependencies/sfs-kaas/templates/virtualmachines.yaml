@@ -93,16 +93,19 @@ spec:
               hard-stop-after 1s
               log stderr format raw local0 debug
             resolvers default
-              nameserver cloudflare 1.1.1.1:53
-              nameserver cloudflare2 1.0.0.1:53
+              parse-resolv-conf
               accepted_payload_size 8192
+              hold timeout 12h
+              hold refused 12h
+              hold nx 12h
+              hold other 12h
             defaults
               mode tcp
               timeout client 60m
               timeout server 60m
               timeout connect 5s
-              # IPLB Client timeout 180s - Enable TCP_KEEPALIVE
-              # To keep 6000sec of inactivity idle+cnt*intvl
+              # Enable TCP_KEEPALIVE
+              # To keep 3600sec of inactivity idle+cnt*intvl
               option srvtcpka
               srvtcpka-idle 150
               srvtcpka-cnt 23
