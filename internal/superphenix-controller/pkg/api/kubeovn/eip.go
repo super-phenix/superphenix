@@ -224,11 +224,12 @@ func createEIP(w http.ResponseWriter, r *http.Request) {
 //	@Produce		plain
 //	@Param			orgId		path	string				true	"Organization ID"
 //	@Param			projectId	path	string				true	"Project ID"
+//	@Param			effectiveId	path	string				true	"Effective ID"
 //	@Param			Body		body	eip.UpdateEIPInfo	true	"EIP info"
 //	@Success		200
 //	@Failure		400
 //	@Failure		500
-//	@Router			/{orgId}/{projectId}/eip [post]
+//	@Router			/{orgId}/{projectId}/eip/{effectiveId} [post]
 func updateEIP(w http.ResponseWriter, r *http.Request) {
 	log := logger.GetLogger(r.Context())
 	effectiveId := chi.URLParam(r, "effectiveId")
