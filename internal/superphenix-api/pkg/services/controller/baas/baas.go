@@ -3,6 +3,7 @@ package baas
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -327,8 +329,16 @@ func (h *Service) UpdateBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code, model.ProductTypeBaaS.Name) {
+		return
+	}
+
 	productEid := chi.URLParam(r, "effectiveId")
 	baasDb, err := controller.FindForUpdate(r.Context(), productEid, model.ProductTypeBaaS.Name, azDb.Code, projectDb.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		httpError.Http(w, r, http.StatusNotFound).Str("eid", productEid).Msg(consts.SpxResourceNotFound)
+		return
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to find product for update")
 		httpError.Http(w, r, consts.SpxResourceUpdateFailureCode).Msg(consts.SpxResourceUpdateFailure)

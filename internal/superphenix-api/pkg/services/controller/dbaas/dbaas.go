@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -397,8 +398,16 @@ func (h *Service) UpdateDBaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code, model.ProductTypeDBaaS.Name) {
+		return
+	}
+
 	productEid := chi.URLParam(r, "effectiveId")
 	dbaasDb, err := controller.FindForUpdate(r.Context(), productEid, model.ProductTypeDBaaS.Name, azDb.Code, projectDb.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		httpError.Http(w, r, http.StatusNotFound).Str("eid", productEid).Msg(consts.SpxResourceNotFound)
+		return
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to find product in database")
 		httpError.Http(w, r, consts.SpxResourceUpdateFailureCode).Msg(consts.SpxResourceUpdateFailure)
