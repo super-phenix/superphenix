@@ -52,6 +52,7 @@ type UpdateDefaultSchemaResponse struct {
 //	@Failure		500		{string}	string						"Error"
 //
 //	@Router			/admin/permission/update-schema [post]
+//	@Security		AdminSecret
 func (h *Service) UpdateDefaultSchema(w http.ResponseWriter, r *http.Request) {
 	var organizations []model.Organization
 	var orgaSucessfulIds []uuid.UUID

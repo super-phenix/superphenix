@@ -21,6 +21,11 @@ const docTemplate = `{
     "paths": {
         "/admin/permission/update-schema": {
             "post": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Update permission schema in database and Permify",
                 "consumes": [
                     "application/json"
@@ -223,6 +228,11 @@ const docTemplate = `{
         },
         "/billing/organization/{orgaId}": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Organization Name by SPX Organization ID",
                 "produces": [
                     "text/plain"
@@ -266,6 +276,11 @@ const docTemplate = `{
         },
         "/billing/organization/{orgaId}/info": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Organization owner and contacts information",
                 "produces": [
                     "application/json"
@@ -309,6 +324,11 @@ const docTemplate = `{
         },
         "/billing/project/{projectId}": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Project Name by SPX Project ID",
                 "produces": [
                     "text/plain"
@@ -352,6 +372,11 @@ const docTemplate = `{
         },
         "/billing/resource/{resourceId}": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Resource Name by Resource ID",
                 "produces": [
                     "text/plain"

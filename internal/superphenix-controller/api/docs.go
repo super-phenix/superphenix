@@ -5449,6 +5449,13 @@ const docTemplate = `{
                         "required": true
                     },
                     {
+                        "type": "string",
+                        "description": "VPC Effective ID",
+                        "name": "effectiveId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
                         "description": "VPC info",
                         "name": "Body",
                         "in": "body",
