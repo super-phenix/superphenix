@@ -88,6 +88,117 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 			<td>object</td>
 			<td><pre lang="json">
 {
+  "alloy": {
+    "automation": {
+      "cleanupOnDeletion": false,
+      "enabled": true,
+      "prune": true,
+      "selfHeal": true,
+      "syncOptions": {}
+    },
+    "enabled": false,
+    "helm": {
+      "chart": "alloy",
+      "releaseName": "alloy"
+    },
+    "modes": [
+      "Hyperconverged",
+      "DecoupledStorage",
+      "DecoupledWorkload"
+    ],
+    "namespace": "alloy-system",
+    "nsLabels": {
+      "pod-security.kubernetes.io/enforce": "privileged"
+    },
+    "repoURL": "https://grafana.github.io/helm-charts",
+    "targetRevision": "1.17.0",
+    "values": {
+      "alloy": {
+        "clustering": {
+          "enabled": true
+        },
+        "configMap": {
+          "content": "loki.write \"default\" {\n  endpoint {\n    url       = \"http://loki.loki-system:3100/loki/api/v1/push\"\n    tenant_id = \"1\"\n    // Never drop logs while Loki is down (default is 10 retries), and retry often enough\n    // to flush the queue within the 15s Alloy has to drain it when it stops.\n    max_backoff_retries = 0\n    max_backoff_period  = \"10s\"\n  }\n}\n\n// Kernel logs, formatted by Talos as \"\u003cfacility\u003e: \u003clevel\u003e: [\u003ctimestamp\u003e]: \u003cmessage\u003e\"\nlocal.file_match \"kernel\" {\n  path_targets = [{\n    __path__  = \"/var/log/kernel.log\",\n    job       = \"kernel\",\n    node_name = sys.env(\"HOSTNAME\"),\n  }]\n}\n\nloki.source.file \"kernel\" {\n  targets    = local.file_match.kernel.targets\n  forward_to = [loki.process.kernel.receiver]\n}\n\nloki.process \"kernel\" {\n  stage.regex {\n    expression = `^(?P\u003cfacility\u003e\\S+):\\s+(?P\u003clevel\u003e\\S+): \\[(?P\u003cts\u003e[^\\]]+)\\]: (?P\u003cmsg\u003e.*)$`\n  }\n  stage.labels {\n    values = { facility = \"\", level = \"\" }\n  }\n  stage.timestamp {\n    source = \"ts\"\n    format = \"RFC3339Nano\"\n  }\n  stage.output {\n    source = \"msg\"\n  }\n  forward_to = [loki.write.default.receiver]\n}\n\n// Container logs, with the same labels as the ones set by Promtail\ndiscovery.kubernetes \"pods\" {\n  role = \"pod\"\n  selectors {\n    role  = \"pod\"\n    field = \"spec.nodeName=\" + sys.env(\"HOSTNAME\")\n  }\n}\n\ndiscovery.relabel \"pods\" {\n  targets = discovery.kubernetes.pods.targets\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_controller_name\"]\n    regex         = `([0-9a-z-.]+?)(-[0-9a-f]{8,10})?`\n    target_label  = \"__tmp_controller_name\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_name\",\n      \"__meta_kubernetes_pod_label_app\",\n      \"__tmp_controller_name\",\n      \"__meta_kubernetes_pod_name\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"app\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_instance\",\n      \"__meta_kubernetes_pod_label_instance\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"instance\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_component\",\n      \"__meta_kubernetes_pod_label_component\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"component\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_node_name\"]\n    target_label  = \"node_name\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_namespace\"]\n    target_label  = \"namespace\"\n  }\n  rule {\n    source_labels = [\"namespace\", \"app\"]\n    separator     = \"/\"\n    target_label  = \"job\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_name\"]\n    target_label  = \"pod\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_container_name\"]\n    target_label  = \"container\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_uid\", \"__meta_kubernetes_pod_container_name\"]\n    separator     = \"/\"\n    replacement   = \"/var/log/pods/*$1/*.log\"\n    target_label  = \"__path__\"\n  }\n  // The log directory of static pods is named after their config hash\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_annotationpresent_kubernetes_io_config_hash\",\n      \"__meta_kubernetes_pod_annotation_kubernetes_io_config_hash\",\n      \"__meta_kubernetes_pod_container_name\",\n    ]\n    separator    = \"/\"\n    regex        = \"true/(.*)\"\n    replacement  = \"/var/log/pods/*$1/*.log\"\n    target_label = \"__path__\"\n  }\n}\n\nlocal.file_match \"pods\" {\n  path_targets = discovery.relabel.pods.output\n}\n\nloki.source.file \"pods\" {\n  targets    = local.file_match.pods.targets\n  forward_to = [loki.process.pods.receiver]\n}\n\nloki.process \"pods\" {\n  stage.cri {}\n  forward_to = [loki.write.default.receiver]\n}\n\n// Kubernetes events, so they outlive the 1h retention of the API server.\n// Without clustering, every node would send its own copy.\nloki.source.kubernetes_events \"cluster\" {\n  job_name   = \"kubernetes-events\"\n  log_format = \"json\"\n  clustering {\n    enabled = true\n  }\n  forward_to = [loki.process.events.receiver]\n}\n\nloki.process \"events\" {\n  stage.json {\n    expressions = { type = \"\" }\n  }\n  stage.labels {\n    values = { type = \"\" }\n  }\n  forward_to = [loki.write.default.receiver]\n}\n"
+        },
+        "enableReporting": false,
+        "mounts": {
+          "extra": [
+            {
+              "mountPath": "/var/lib/alloy",
+              "name": "storage"
+            }
+          ],
+          "varlog": true
+        },
+        "securityContext": {
+          "allowPrivilegeEscalation": false,
+          "capabilities": {
+            "drop": [
+              "ALL"
+            ]
+          },
+          "readOnlyRootFilesystem": true,
+          "runAsGroup": 0,
+          "runAsUser": 0
+        },
+        "storagePath": "/var/lib/alloy"
+      },
+      "controller": {
+        "tolerations": [
+          {
+            "operator": "Exists"
+          }
+        ],
+        "type": "daemonset",
+        "volumes": {
+          "extra": [
+            {
+              "hostPath": {
+                "path": "/var/lib/alloy",
+                "type": "DirectoryOrCreate"
+              },
+              "name": "storage"
+            }
+          ]
+        }
+      },
+      "crds": {
+        "create": false
+      },
+      "rbac": {
+        "clusterRules": [
+          {
+            "nonResourceURLs": [
+              "/metrics"
+            ],
+            "verbs": [
+              "get"
+            ]
+          }
+        ],
+        "rules": [
+          {
+            "apiGroups": [
+              ""
+            ],
+            "resources": [
+              "pods",
+              "events"
+            ],
+            "verbs": [
+              "get",
+              "list",
+              "watch"
+            ]
+          }
+        ]
+      },
+      "serviceMonitor": {
+        "enabled": true
+      }
+    },
+    "wave": "100"
+  },
   "cdi": {
     "automation": {
       "cleanupOnDeletion": false,
@@ -410,7 +521,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
     "namespace": "csi-addons-system",
     "path": ".",
     "repoURL": "oci://ghcr.io/super-phenix/charts/csi-addons",
-    "targetRevision": "0.1.0",
+    "targetRevision": "0.14.0",
     "wave": "0"
   },
   "csi-snapshotter": {
@@ -434,7 +545,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
     "namespace": "csi-snapshotter-system",
     "path": ".",
     "repoURL": "oci://ghcr.io/super-phenix/charts/external-snapshotter",
-    "targetRevision": "0.1.0",
+    "targetRevision": "8.7.0",
     "wave": "0"
   },
   "etcd-operator": {
@@ -1816,6 +1927,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               ],
               "url": "https://raw.githubusercontent.com/cilium/cilium/v1.20.4/install/kubernetes/cilium/files/cilium-operator/dashboards/cilium-operator-dashboard.json"
             },
+            "kernel-events": {
+              "json": "{\n  \"title\": \"Kernel logs and Kubernetes events\",\n  \"uid\": \"spx-kernel-events\",\n  \"schemaVersion\": 39,\n  \"editable\": true,\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n  \"refresh\": \"1m\",\n  \"templating\": {\"list\": [\n    {\"name\": \"datasource\", \"type\": \"datasource\", \"query\": \"loki\", \"label\": \"Datasource\"},\n    {\"name\": \"node\", \"type\": \"query\", \"label\": \"Node\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"refresh\": 2, \"includeAll\": true, \"allValue\": \".+\", \"multi\": true, \"current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"query\": {\"refId\": \"node\", \"type\": 1, \"label\": \"node_name\", \"stream\": \"{job=\\\"kernel\\\"}\"}},\n    {\"name\": \"level\", \"type\": \"custom\", \"label\": \"Kernel level\", \"query\": \"emerg,alert,crit,err,warning,notice,info,debug\", \"multi\": true, \"includeAll\": true, \"current\": {\"text\": [\"emerg\", \"alert\", \"crit\", \"err\", \"warning\"], \"value\": [\"emerg\", \"alert\", \"crit\", \"err\", \"warning\"]}},\n    {\"name\": \"type\", \"type\": \"custom\", \"label\": \"Event type\", \"query\": \"Warning,Normal\", \"multi\": true, \"includeAll\": true, \"current\": {\"text\": [\"Warning\"], \"value\": [\"Warning\"]}}\n  ]},\n  \"panels\": [\n    {\"id\": 1, \"type\": \"timeseries\", \"title\": \"Kernel errors by node\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 0}, \"fieldConfig\": {\"defaults\": {\"custom\": {\"drawStyle\": \"bars\", \"fillOpacity\": 80, \"stacking\": {\"mode\": \"normal\"}}, \"decimals\": 0, \"min\": 0}, \"overrides\": []}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"sum by (node_name) (count_over_time({job=\\\"kernel\\\", node_name=~\\\"$node\\\", level=~\\\"emerg|alert|crit|err\\\"}[$__auto]))\"}]},\n    {\"id\": 2, \"type\": \"timeseries\", \"title\": \"Warning events by namespace\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 0}, \"fieldConfig\": {\"defaults\": {\"custom\": {\"drawStyle\": \"bars\", \"fillOpacity\": 80, \"stacking\": {\"mode\": \"normal\"}}, \"decimals\": 0, \"min\": 0}, \"overrides\": []}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"sum by (namespace) (count_over_time({job=\\\"kubernetes-events\\\", type=\\\"Warning\\\"}[$__auto]))\"}]},\n    {\"id\": 3, \"type\": \"logs\", \"title\": \"Kernel logs\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 12, \"w\": 24, \"x\": 0, \"y\": 8}, \"options\": {\"showTime\": true, \"showLabels\": false, \"wrapLogMessage\": true, \"sortOrder\": \"Descending\", \"enableLogDetails\": true}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"{job=\\\"kernel\\\", node_name=~\\\"$node\\\", level=~\\\"$level\\\"}\"}]},\n    {\"id\": 4, \"type\": \"logs\", \"title\": \"Kubernetes events\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 12, \"w\": 24, \"x\": 0, \"y\": 20}, \"options\": {\"showTime\": true, \"showLabels\": false, \"wrapLogMessage\": true, \"sortOrder\": \"Descending\", \"enableLogDetails\": true}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"{job=\\\"kubernetes-events\\\", type=~\\\"$type\\\"} | json | line_format `{{ \"{{.namespace}} {{.kind}}/{{.name}} {{.reason}}: {{.msg}}\" }}`\"}]}\n  ]\n}\n"
+            },
             "kubevirt-control-plane": {
               "url": "https://raw.githubusercontent.com/kubevirt/monitoring/8e5747515aa4584e6cb7a83701798a55b7db2e1c/dashboards/grafana/kubevirt-control-plane.json"
             },
@@ -1929,7 +2043,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
   },
   "promtail": {
     "automation": {
-      "cleanupOnDeletion": false,
+      "cleanupOnDeletion": true,
       "enabled": true,
       "prune": true,
       "selfHeal": true,
@@ -2282,6 +2396,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 "0.0.0": {
                   "kubeVersions": [
                     {
+                      "version": "v1.37.4"
+                    },
+                    {
                       "version": "v1.36.3"
                     },
                     {
@@ -2291,7 +2408,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                   "repo": {
                     "chart": "sfs-kaas",
                     "repoURL": "ghcr.io/super-phenix/charts",
-                    "targetRevision": "0.6.3"
+                    "targetRevision": "0.0.0"
                   }
                 },
                 "0.10.0": {
@@ -2850,6 +2967,125 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 </pre>
 </td>
 			<td>Per-application settings. Each key defines an Argo CD Application that is generated conditionally based on `enabled` and `modes` (see the README).</td>
+		</tr>
+		<tr>
+			<td>apps.alloy</td>
+			<td>object</td>
+			<td><pre lang="json">
+{
+  "automation": {
+    "cleanupOnDeletion": false,
+    "enabled": true,
+    "prune": true,
+    "selfHeal": true,
+    "syncOptions": {}
+  },
+  "enabled": false,
+  "helm": {
+    "chart": "alloy",
+    "releaseName": "alloy"
+  },
+  "modes": [
+    "Hyperconverged",
+    "DecoupledStorage",
+    "DecoupledWorkload"
+  ],
+  "namespace": "alloy-system",
+  "nsLabels": {
+    "pod-security.kubernetes.io/enforce": "privileged"
+  },
+  "repoURL": "https://grafana.github.io/helm-charts",
+  "targetRevision": "1.17.0",
+  "values": {
+    "alloy": {
+      "clustering": {
+        "enabled": true
+      },
+      "configMap": {
+        "content": "loki.write \"default\" {\n  endpoint {\n    url       = \"http://loki.loki-system:3100/loki/api/v1/push\"\n    tenant_id = \"1\"\n    // Never drop logs while Loki is down (default is 10 retries), and retry often enough\n    // to flush the queue within the 15s Alloy has to drain it when it stops.\n    max_backoff_retries = 0\n    max_backoff_period  = \"10s\"\n  }\n}\n\n// Kernel logs, formatted by Talos as \"\u003cfacility\u003e: \u003clevel\u003e: [\u003ctimestamp\u003e]: \u003cmessage\u003e\"\nlocal.file_match \"kernel\" {\n  path_targets = [{\n    __path__  = \"/var/log/kernel.log\",\n    job       = \"kernel\",\n    node_name = sys.env(\"HOSTNAME\"),\n  }]\n}\n\nloki.source.file \"kernel\" {\n  targets    = local.file_match.kernel.targets\n  forward_to = [loki.process.kernel.receiver]\n}\n\nloki.process \"kernel\" {\n  stage.regex {\n    expression = `^(?P\u003cfacility\u003e\\S+):\\s+(?P\u003clevel\u003e\\S+): \\[(?P\u003cts\u003e[^\\]]+)\\]: (?P\u003cmsg\u003e.*)$`\n  }\n  stage.labels {\n    values = { facility = \"\", level = \"\" }\n  }\n  stage.timestamp {\n    source = \"ts\"\n    format = \"RFC3339Nano\"\n  }\n  stage.output {\n    source = \"msg\"\n  }\n  forward_to = [loki.write.default.receiver]\n}\n\n// Container logs, with the same labels as the ones set by Promtail\ndiscovery.kubernetes \"pods\" {\n  role = \"pod\"\n  selectors {\n    role  = \"pod\"\n    field = \"spec.nodeName=\" + sys.env(\"HOSTNAME\")\n  }\n}\n\ndiscovery.relabel \"pods\" {\n  targets = discovery.kubernetes.pods.targets\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_controller_name\"]\n    regex         = `([0-9a-z-.]+?)(-[0-9a-f]{8,10})?`\n    target_label  = \"__tmp_controller_name\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_name\",\n      \"__meta_kubernetes_pod_label_app\",\n      \"__tmp_controller_name\",\n      \"__meta_kubernetes_pod_name\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"app\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_instance\",\n      \"__meta_kubernetes_pod_label_instance\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"instance\"\n  }\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_label_app_kubernetes_io_component\",\n      \"__meta_kubernetes_pod_label_component\",\n    ]\n    regex        = `^;*([^;]+)(;.*)?$`\n    target_label = \"component\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_node_name\"]\n    target_label  = \"node_name\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_namespace\"]\n    target_label  = \"namespace\"\n  }\n  rule {\n    source_labels = [\"namespace\", \"app\"]\n    separator     = \"/\"\n    target_label  = \"job\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_name\"]\n    target_label  = \"pod\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_container_name\"]\n    target_label  = \"container\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_uid\", \"__meta_kubernetes_pod_container_name\"]\n    separator     = \"/\"\n    replacement   = \"/var/log/pods/*$1/*.log\"\n    target_label  = \"__path__\"\n  }\n  // The log directory of static pods is named after their config hash\n  rule {\n    source_labels = [\n      \"__meta_kubernetes_pod_annotationpresent_kubernetes_io_config_hash\",\n      \"__meta_kubernetes_pod_annotation_kubernetes_io_config_hash\",\n      \"__meta_kubernetes_pod_container_name\",\n    ]\n    separator    = \"/\"\n    regex        = \"true/(.*)\"\n    replacement  = \"/var/log/pods/*$1/*.log\"\n    target_label = \"__path__\"\n  }\n}\n\nlocal.file_match \"pods\" {\n  path_targets = discovery.relabel.pods.output\n}\n\nloki.source.file \"pods\" {\n  targets    = local.file_match.pods.targets\n  forward_to = [loki.process.pods.receiver]\n}\n\nloki.process \"pods\" {\n  stage.cri {}\n  forward_to = [loki.write.default.receiver]\n}\n\n// Kubernetes events, so they outlive the 1h retention of the API server.\n// Without clustering, every node would send its own copy.\nloki.source.kubernetes_events \"cluster\" {\n  job_name   = \"kubernetes-events\"\n  log_format = \"json\"\n  clustering {\n    enabled = true\n  }\n  forward_to = [loki.process.events.receiver]\n}\n\nloki.process \"events\" {\n  stage.json {\n    expressions = { type = \"\" }\n  }\n  stage.labels {\n    values = { type = \"\" }\n  }\n  forward_to = [loki.write.default.receiver]\n}\n"
+      },
+      "enableReporting": false,
+      "mounts": {
+        "extra": [
+          {
+            "mountPath": "/var/lib/alloy",
+            "name": "storage"
+          }
+        ],
+        "varlog": true
+      },
+      "securityContext": {
+        "allowPrivilegeEscalation": false,
+        "capabilities": {
+          "drop": [
+            "ALL"
+          ]
+        },
+        "readOnlyRootFilesystem": true,
+        "runAsGroup": 0,
+        "runAsUser": 0
+      },
+      "storagePath": "/var/lib/alloy"
+    },
+    "controller": {
+      "tolerations": [
+        {
+          "operator": "Exists"
+        }
+      ],
+      "type": "daemonset",
+      "volumes": {
+        "extra": [
+          {
+            "hostPath": {
+              "path": "/var/lib/alloy",
+              "type": "DirectoryOrCreate"
+            },
+            "name": "storage"
+          }
+        ]
+      }
+    },
+    "crds": {
+      "create": false
+    },
+    "rbac": {
+      "clusterRules": [
+        {
+          "nonResourceURLs": [
+            "/metrics"
+          ],
+          "verbs": [
+            "get"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods",
+            "events"
+          ],
+          "verbs": [
+            "get",
+            "list",
+            "watch"
+          ]
+        }
+      ]
+    },
+    "serviceMonitor": {
+      "enabled": true
+    }
+  },
+  "wave": "100"
+}
+</pre>
+</td>
+			<td>Alloy: node-local agent that ships container logs, kernel logs and Kubernetes events to Loki. Kernel logs are read from /var/log/kernel.log, which Talos writes since v1.12.</td>
 		</tr>
 		<tr>
 			<td>apps.cdi</td>
@@ -5103,6 +5339,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
             ],
             "url": "https://raw.githubusercontent.com/cilium/cilium/v1.20.4/install/kubernetes/cilium/files/cilium-operator/dashboards/cilium-operator-dashboard.json"
           },
+          "kernel-events": {
+            "json": "{\n  \"title\": \"Kernel logs and Kubernetes events\",\n  \"uid\": \"spx-kernel-events\",\n  \"schemaVersion\": 39,\n  \"editable\": true,\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n  \"refresh\": \"1m\",\n  \"templating\": {\"list\": [\n    {\"name\": \"datasource\", \"type\": \"datasource\", \"query\": \"loki\", \"label\": \"Datasource\"},\n    {\"name\": \"node\", \"type\": \"query\", \"label\": \"Node\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"refresh\": 2, \"includeAll\": true, \"allValue\": \".+\", \"multi\": true, \"current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"query\": {\"refId\": \"node\", \"type\": 1, \"label\": \"node_name\", \"stream\": \"{job=\\\"kernel\\\"}\"}},\n    {\"name\": \"level\", \"type\": \"custom\", \"label\": \"Kernel level\", \"query\": \"emerg,alert,crit,err,warning,notice,info,debug\", \"multi\": true, \"includeAll\": true, \"current\": {\"text\": [\"emerg\", \"alert\", \"crit\", \"err\", \"warning\"], \"value\": [\"emerg\", \"alert\", \"crit\", \"err\", \"warning\"]}},\n    {\"name\": \"type\", \"type\": \"custom\", \"label\": \"Event type\", \"query\": \"Warning,Normal\", \"multi\": true, \"includeAll\": true, \"current\": {\"text\": [\"Warning\"], \"value\": [\"Warning\"]}}\n  ]},\n  \"panels\": [\n    {\"id\": 1, \"type\": \"timeseries\", \"title\": \"Kernel errors by node\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 0}, \"fieldConfig\": {\"defaults\": {\"custom\": {\"drawStyle\": \"bars\", \"fillOpacity\": 80, \"stacking\": {\"mode\": \"normal\"}}, \"decimals\": 0, \"min\": 0}, \"overrides\": []}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"sum by (node_name) (count_over_time({job=\\\"kernel\\\", node_name=~\\\"$node\\\", level=~\\\"emerg|alert|crit|err\\\"}[$__auto]))\"}]},\n    {\"id\": 2, \"type\": \"timeseries\", \"title\": \"Warning events by namespace\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 0}, \"fieldConfig\": {\"defaults\": {\"custom\": {\"drawStyle\": \"bars\", \"fillOpacity\": 80, \"stacking\": {\"mode\": \"normal\"}}, \"decimals\": 0, \"min\": 0}, \"overrides\": []}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"sum by (namespace) (count_over_time({job=\\\"kubernetes-events\\\", type=\\\"Warning\\\"}[$__auto]))\"}]},\n    {\"id\": 3, \"type\": \"logs\", \"title\": \"Kernel logs\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 12, \"w\": 24, \"x\": 0, \"y\": 8}, \"options\": {\"showTime\": true, \"showLabels\": false, \"wrapLogMessage\": true, \"sortOrder\": \"Descending\", \"enableLogDetails\": true}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"{job=\\\"kernel\\\", node_name=~\\\"$node\\\", level=~\\\"$level\\\"}\"}]},\n    {\"id\": 4, \"type\": \"logs\", \"title\": \"Kubernetes events\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"gridPos\": {\"h\": 12, \"w\": 24, \"x\": 0, \"y\": 20}, \"options\": {\"showTime\": true, \"showLabels\": false, \"wrapLogMessage\": true, \"sortOrder\": \"Descending\", \"enableLogDetails\": true}, \"targets\": [{\"refId\": \"A\", \"datasource\": {\"type\": \"loki\", \"uid\": \"${datasource}\"}, \"queryType\": \"range\", \"expr\": \"{job=\\\"kubernetes-events\\\", type=~\\\"$type\\\"} | json | line_format `{{ \"{{.namespace}} {{.kind}}/{{.name}} {{.reason}}: {{.msg}}\" }}`\"}]}\n  ]\n}\n"
+          },
           "kubevirt-control-plane": {
             "url": "https://raw.githubusercontent.com/kubevirt/monitoring/8e5747515aa4584e6cb7a83701798a55b7db2e1c/dashboards/grafana/kubevirt-control-plane.json"
           },
@@ -5224,7 +5463,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 			<td><pre lang="json">
 {
   "automation": {
-    "cleanupOnDeletion": false,
+    "cleanupOnDeletion": true,
     "enabled": true,
     "prune": true,
     "selfHeal": true,
@@ -5263,7 +5502,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 }
 </pre>
 </td>
-			<td>Promtail: node-local agent that ships container logs to Loki. TODO: This chart is deprecated. This component is non-critical, but we should phase it out. It went EOL on Grafana's side and should be replaced by Alloy.</td>
+			<td>Promtail: node-local agent that ships container logs to Loki. Deprecated: it is EOL on Grafana's side and replaced by `alloy`. Do not run both, or container logs are collected twice. The deletion finalizer is set so that disabling this app also removes its resources. It must be synced on the live Application before the app is disabled.</td>
 		</tr>
 		<tr>
 			<td>apps.rook-connection</td>
@@ -5648,6 +5887,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
               "0.0.0": {
                 "kubeVersions": [
                   {
+                    "version": "v1.37.4"
+                  },
+                  {
                     "version": "v1.36.3"
                   },
                   {
@@ -5657,7 +5899,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
                 "repo": {
                   "chart": "sfs-kaas",
                   "repoURL": "ghcr.io/super-phenix/charts",
-                  "targetRevision": "0.6.3"
+                  "targetRevision": "0.0.0"
                 }
               },
               "0.10.0": {
@@ -5780,6 +6022,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
   "0.0.0": {
     "kubeVersions": [
       {
+        "version": "v1.37.4"
+      },
+      {
         "version": "v1.36.3"
       },
       {
@@ -5789,7 +6034,7 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
     "repo": {
       "chart": "sfs-kaas",
       "repoURL": "ghcr.io/super-phenix/charts",
-      "targetRevision": "0.6.3"
+      "targetRevision": "0.0.0"
     }
   },
   "0.10.0": {
@@ -6545,3 +6790,5 @@ false
 	</tbody>
 </table>
 
+----------------------------------------------
+Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)

@@ -798,6 +798,29 @@ apps:
               datasource:
                 - name: DS_PROMETHEUS
                   value: prometheus
+            # Requires `loki` and `alloy` to be enabled.
+            kernel-events:
+              json: |
+                {
+                  "title": "Kernel logs and Kubernetes events",
+                  "uid": "spx-kernel-events",
+                  "schemaVersion": 39,
+                  "editable": true,
+                  "time": {"from": "now-6h", "to": "now"},
+                  "refresh": "1m",
+                  "templating": {"list": [
+                    {"name": "datasource", "type": "datasource", "query": "loki", "label": "Datasource"},
+                    {"name": "node", "type": "query", "label": "Node", "datasource": {"type": "loki", "uid": "${datasource}"}, "refresh": 2, "includeAll": true, "allValue": ".+", "multi": true, "current": {"text": "All", "value": "$__all"}, "query": {"refId": "node", "type": 1, "label": "node_name", "stream": "{job=\"kernel\"}"}},
+                    {"name": "level", "type": "custom", "label": "Kernel level", "query": "emerg,alert,crit,err,warning,notice,info,debug", "multi": true, "includeAll": true, "current": {"text": ["emerg", "alert", "crit", "err", "warning"], "value": ["emerg", "alert", "crit", "err", "warning"]}},
+                    {"name": "type", "type": "custom", "label": "Event type", "query": "Warning,Normal", "multi": true, "includeAll": true, "current": {"text": ["Warning"], "value": ["Warning"]}}
+                  ]},
+                  "panels": [
+                    {"id": 1, "type": "timeseries", "title": "Kernel errors by node", "datasource": {"type": "loki", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 80, "stacking": {"mode": "normal"}}, "decimals": 0, "min": 0}, "overrides": []}, "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "${datasource}"}, "queryType": "range", "expr": "sum by (node_name) (count_over_time({job=\"kernel\", node_name=~\"$node\", level=~\"emerg|alert|crit|err\"}[$__auto]))"}]},
+                    {"id": 2, "type": "timeseries", "title": "Warning events by namespace", "datasource": {"type": "loki", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 80, "stacking": {"mode": "normal"}}, "decimals": 0, "min": 0}, "overrides": []}, "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "${datasource}"}, "queryType": "range", "expr": "sum by (namespace) (count_over_time({job=\"kubernetes-events\", type=\"Warning\"}[$__auto]))"}]},
+                    {"id": 3, "type": "logs", "title": "Kernel logs", "datasource": {"type": "loki", "uid": "${datasource}"}, "gridPos": {"h": 12, "w": 24, "x": 0, "y": 8}, "options": {"showTime": true, "showLabels": false, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true}, "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "${datasource}"}, "queryType": "range", "expr": "{job=\"kernel\", node_name=~\"$node\", level=~\"$level\"}"}]},
+                    {"id": 4, "type": "logs", "title": "Kubernetes events", "datasource": {"type": "loki", "uid": "${datasource}"}, "gridPos": {"h": 12, "w": 24, "x": 0, "y": 20}, "options": {"showTime": true, "showLabels": false, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true}, "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "${datasource}"}, "queryType": "range", "expr": "{job=\"kubernetes-events\", type=~\"$type\"} | json | line_format `{{ "{{.namespace}} {{.kind}}/{{.name}} {{.reason}}: {{.msg}}" }}`"}]}
+                  ]
+                }
 
       prometheus:
         prometheusSpec:
@@ -812,9 +835,10 @@ apps:
                   requests:
                     storage: 50Gi
 
-  # -- Promtail: node-local agent that ships container logs to Loki.
-  # TODO: This chart is deprecated. This component is non-critical, but we should phase it out.
-  # It went EOL on Grafana's side and should be replaced by Alloy.
+  # -- Promtail: node-local agent that ships container logs to Loki. Deprecated: it is EOL on Grafana's
+  # side and replaced by `alloy`. Do not run both, or container logs are collected twice.
+  # The deletion finalizer is set so that disabling this app also removes its resources. It must be
+  # synced on the live Application before the app is disabled.
   promtail:
     enabled: false
     wave: "100"
@@ -823,7 +847,7 @@ apps:
       enabled: true
       selfHeal: true
       prune: true
-      cleanupOnDeletion: false
+      cleanupOnDeletion: true
       syncOptions: {}
     namespace: "promtail-system"
     nsLabels:
@@ -840,6 +864,236 @@ apps:
         clients:
           - url: http://loki.loki-system:3100/loki/api/v1/push
             tenant_id: 1
+
+  # -- Alloy: node-local agent that ships container logs, kernel logs and Kubernetes events to Loki.
+  # Kernel logs are read from /var/log/kernel.log, which Talos writes since v1.12.
+  alloy:
+    enabled: false
+    wave: "100"
+    modes: [Hyperconverged, DecoupledStorage, DecoupledWorkload]
+    automation:
+      enabled: true
+      selfHeal: true
+      prune: true
+      cleanupOnDeletion: false
+      syncOptions: {}
+    namespace: "alloy-system"
+    nsLabels:
+      pod-security.kubernetes.io/enforce: privileged
+    repoURL: "https://grafana.github.io/helm-charts"
+    targetRevision: "1.17.0"
+    helm:
+      chart: "alloy"
+      releaseName: "alloy"
+    values:
+      # Only used by the PodLogs resources, which we do not use
+      crds:
+        create: false
+      serviceMonitor:
+        enabled: true
+      # The chart grants access to every Secret by default, we only need pods and events
+      rbac:
+        rules:
+          - apiGroups: [""]
+            resources: ["pods", "events"]
+            verbs: ["get", "list", "watch"]
+        # Overrides broader defaults. The chart renders invalid YAML if this list is empty.
+        clusterRules:
+          - nonResourceURLs: ["/metrics"]
+            verbs: ["get"]
+      controller:
+        type: daemonset
+        # Collect the logs of every node, whatever its taints
+        tolerations:
+          - operator: Exists
+        volumes:
+          extra:
+            - name: storage
+              hostPath:
+                path: /var/lib/alloy
+                type: DirectoryOrCreate
+      alloy:
+        enableReporting: false
+        # Lets the agents elect the only one that collects the Kubernetes events
+        clustering:
+          enabled: true
+        # Persisted on the node to keep the read positions across restarts
+        storagePath: /var/lib/alloy
+        mounts:
+          varlog: true
+          extra:
+            - name: storage
+              mountPath: /var/lib/alloy
+        # Log files are only readable by root
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        # This goes through `tpl` twice (here and in the Alloy chart): do not use double curly braces.
+        configMap:
+          content: |
+            loki.write "default" {
+              endpoint {
+                url       = "http://loki.loki-system:3100/loki/api/v1/push"
+                tenant_id = "1"
+                // Never drop logs while Loki is down (default is 10 retries), and retry often enough
+                // to flush the queue within the 15s Alloy has to drain it when it stops.
+                max_backoff_retries = 0
+                max_backoff_period  = "10s"
+              }
+            }
+
+            // Kernel logs, formatted by Talos as "<facility>: <level>: [<timestamp>]: <message>"
+            local.file_match "kernel" {
+              path_targets = [{
+                __path__  = "/var/log/kernel.log",
+                job       = "kernel",
+                node_name = sys.env("HOSTNAME"),
+              }]
+            }
+
+            loki.source.file "kernel" {
+              targets    = local.file_match.kernel.targets
+              forward_to = [loki.process.kernel.receiver]
+            }
+
+            loki.process "kernel" {
+              stage.regex {
+                expression = `^(?P<facility>\S+):\s+(?P<level>\S+): \[(?P<ts>[^\]]+)\]: (?P<msg>.*)$`
+              }
+              stage.labels {
+                values = { facility = "", level = "" }
+              }
+              stage.timestamp {
+                source = "ts"
+                format = "RFC3339Nano"
+              }
+              stage.output {
+                source = "msg"
+              }
+              forward_to = [loki.write.default.receiver]
+            }
+
+            // Container logs, with the same labels as the ones set by Promtail
+            discovery.kubernetes "pods" {
+              role = "pod"
+              selectors {
+                role  = "pod"
+                field = "spec.nodeName=" + sys.env("HOSTNAME")
+              }
+            }
+
+            discovery.relabel "pods" {
+              targets = discovery.kubernetes.pods.targets
+              rule {
+                source_labels = ["__meta_kubernetes_pod_controller_name"]
+                regex         = `([0-9a-z-.]+?)(-[0-9a-f]{8,10})?`
+                target_label  = "__tmp_controller_name"
+              }
+              rule {
+                source_labels = [
+                  "__meta_kubernetes_pod_label_app_kubernetes_io_name",
+                  "__meta_kubernetes_pod_label_app",
+                  "__tmp_controller_name",
+                  "__meta_kubernetes_pod_name",
+                ]
+                regex        = `^;*([^;]+)(;.*)?$`
+                target_label = "app"
+              }
+              rule {
+                source_labels = [
+                  "__meta_kubernetes_pod_label_app_kubernetes_io_instance",
+                  "__meta_kubernetes_pod_label_instance",
+                ]
+                regex        = `^;*([^;]+)(;.*)?$`
+                target_label = "instance"
+              }
+              rule {
+                source_labels = [
+                  "__meta_kubernetes_pod_label_app_kubernetes_io_component",
+                  "__meta_kubernetes_pod_label_component",
+                ]
+                regex        = `^;*([^;]+)(;.*)?$`
+                target_label = "component"
+              }
+              rule {
+                source_labels = ["__meta_kubernetes_pod_node_name"]
+                target_label  = "node_name"
+              }
+              rule {
+                source_labels = ["__meta_kubernetes_namespace"]
+                target_label  = "namespace"
+              }
+              rule {
+                source_labels = ["namespace", "app"]
+                separator     = "/"
+                target_label  = "job"
+              }
+              rule {
+                source_labels = ["__meta_kubernetes_pod_name"]
+                target_label  = "pod"
+              }
+              rule {
+                source_labels = ["__meta_kubernetes_pod_container_name"]
+                target_label  = "container"
+              }
+              rule {
+                source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                separator     = "/"
+                replacement   = "/var/log/pods/*$1/*.log"
+                target_label  = "__path__"
+              }
+              // The log directory of static pods is named after their config hash
+              rule {
+                source_labels = [
+                  "__meta_kubernetes_pod_annotationpresent_kubernetes_io_config_hash",
+                  "__meta_kubernetes_pod_annotation_kubernetes_io_config_hash",
+                  "__meta_kubernetes_pod_container_name",
+                ]
+                separator    = "/"
+                regex        = "true/(.*)"
+                replacement  = "/var/log/pods/*$1/*.log"
+                target_label = "__path__"
+              }
+            }
+
+            local.file_match "pods" {
+              path_targets = discovery.relabel.pods.output
+            }
+
+            loki.source.file "pods" {
+              targets    = local.file_match.pods.targets
+              forward_to = [loki.process.pods.receiver]
+            }
+
+            loki.process "pods" {
+              stage.cri {}
+              forward_to = [loki.write.default.receiver]
+            }
+
+            // Kubernetes events, so they outlive the 1h retention of the API server.
+            // Without clustering, every node would send its own copy.
+            loki.source.kubernetes_events "cluster" {
+              job_name   = "kubernetes-events"
+              log_format = "json"
+              clustering {
+                enabled = true
+              }
+              forward_to = [loki.process.events.receiver]
+            }
+
+            loki.process "events" {
+              stage.json {
+                expressions = { type = "" }
+              }
+              stage.labels {
+                values = { type = "" }
+              }
+              forward_to = [loki.write.default.receiver]
+            }
 
   # -- Loki: log aggregation backend with a Prometheus-like query language (LogQL).
   loki:

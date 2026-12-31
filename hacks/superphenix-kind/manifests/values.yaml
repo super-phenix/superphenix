@@ -151,6 +151,8 @@ clusters:
           enabled: false
         promtail:
           enabled: false
+        alloy:
+          enabled: false
         # Kept for its CRDs; no S3 in the lab.
         velero:
           values:
