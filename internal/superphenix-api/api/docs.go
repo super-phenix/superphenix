@@ -1445,6 +1445,9 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.APIGroup"
                         }
                     },
+                    "404": {
+                        "description": "Not Found"
+                    },
                     "500": {
                         "description": "Internal Server Error"
                     }

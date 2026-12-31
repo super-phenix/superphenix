@@ -15,6 +15,7 @@ import (
 	v1 "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func Save(group model.Group) (model.Group, error) {
@@ -94,8 +95,13 @@ func FindById(groupId string) (model.Group, error) {
 	})
 }
 
+// FindByIdAndOrgaId returns the group only when it belongs to the given organization. GORM drops
+// zero values from the condition, so an invalid id would match any group of the organization.
 func FindByIdAndOrgaId(groupId, orgaId string) (httpModel.APIGroup, error) {
-	groupUuid, _ := uuid.Parse(groupId)
+	groupUuid, err := uuid.Parse(groupId)
+	if err != nil || groupUuid == uuid.Nil {
+		return httpModel.APIGroup{}, gorm.ErrRecordNotFound
+	}
 	orgaUuid, _ := uuid.Parse(orgaId)
 	return crud.Find[model.Group, httpModel.APIGroup](model.Group{
 		Model: model.Model{
