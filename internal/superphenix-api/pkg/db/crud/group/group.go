@@ -96,13 +96,16 @@ func FindById(groupId string) (model.Group, error) {
 }
 
 // FindByIdAndOrgaId returns the group only when it belongs to the given organization. GORM drops
-// zero values from the condition, so an invalid id would match any group of the organization.
+// zero values from the condition, so an invalid id would widen the lookup.
 func FindByIdAndOrgaId(groupId, orgaId string) (httpModel.APIGroup, error) {
 	groupUuid, err := uuid.Parse(groupId)
 	if err != nil || groupUuid == uuid.Nil {
 		return httpModel.APIGroup{}, gorm.ErrRecordNotFound
 	}
-	orgaUuid, _ := uuid.Parse(orgaId)
+	orgaUuid, err := uuid.Parse(orgaId)
+	if err != nil || orgaUuid == uuid.Nil {
+		return httpModel.APIGroup{}, gorm.ErrRecordNotFound
+	}
 	return crud.Find[model.Group, httpModel.APIGroup](model.Group{
 		Model: model.Model{
 			ID: groupUuid,

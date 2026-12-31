@@ -22,17 +22,20 @@ func TestGetOrganizationGroup(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		orgaId   string
 		groupId  string
 		found    bool
 		queryErr error
 		wantCode int
 	}{
-		{name: "group of the organization", groupId: groupId.String(), found: true, wantCode: http.StatusOK},
-		{name: "group not found in the organization", groupId: groupId.String(), wantCode: http.StatusNotFound},
-		{name: "lookup error", groupId: groupId.String(), queryErr: errors.New("connection lost"),
+		{name: "group of the organization", orgaId: orgaId.String(), groupId: groupId.String(), found: true, wantCode: http.StatusOK},
+		{name: "group not found in the organization", orgaId: orgaId.String(), groupId: groupId.String(), wantCode: http.StatusNotFound},
+		{name: "lookup error", orgaId: orgaId.String(), groupId: groupId.String(), queryErr: errors.New("connection lost"),
 			wantCode: http.StatusInternalServerError},
-		{name: "malformed group id", groupId: "not-a-uuid", wantCode: http.StatusNotFound},
-		{name: "nil group id", groupId: uuid.Nil.String(), wantCode: http.StatusNotFound},
+		{name: "malformed group id", orgaId: orgaId.String(), groupId: "not-a-uuid", wantCode: http.StatusNotFound},
+		{name: "nil group id", orgaId: orgaId.String(), groupId: uuid.Nil.String(), wantCode: http.StatusNotFound},
+		{name: "malformed organization id", orgaId: "not-a-uuid", groupId: groupId.String(), wantCode: http.StatusNotFound},
+		{name: "nil organization id", orgaId: uuid.Nil.String(), groupId: groupId.String(), wantCode: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {
@@ -41,7 +44,7 @@ func TestGetOrganizationGroup(t *testing.T) {
 			defer cleanup()
 
 			// An invalid id never reaches the database.
-			if tt.groupId == groupId.String() {
+			if tt.orgaId == orgaId.String() && tt.groupId == groupId.String() {
 				rows := sqlmock.NewRows([]string{"id", "name", "orga_id", "project_ids", "permission_sets"})
 				if tt.found {
 					rows.AddRow(groupId, "custom", orgaId, `[]`, `[]`)
@@ -56,7 +59,7 @@ func TestGetOrganizationGroup(t *testing.T) {
 			}
 
 			rctx := chi.NewRouteContext()
-			rctx.URLParams.Add("orgaId", orgaId.String())
+			rctx.URLParams.Add("orgaId", tt.orgaId)
 			rctx.URLParams.Add("groupId", tt.groupId)
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
