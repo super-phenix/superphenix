@@ -126,7 +126,7 @@ func (h *Service) GetKaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !ctrlutils.CheckProductBelongsToProject(w, r, projectEntity.ID, azDb.Code) {
+	if !ctrlutils.CheckProductBelongsToProject(w, r, projectEntity.ID, azDb.Code, model.ProductTypeKaaS.Name) {
 		return
 	}
 
@@ -271,7 +271,7 @@ func (h *Service) GetForUpdateKaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code) {
+	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code, model.ProductTypeKaaS.Name) {
 		return
 	}
 
@@ -418,7 +418,7 @@ func (h *Service) UpdateKaaS(w http.ResponseWriter, r *http.Request) {
 
 	// We only apply the spec part
 	appName := fmt.Sprintf("%s-%s", argokaas.KaasPrefix, kaasDb.EffectiveID)
-	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec); err != nil {
+	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(projectDb.ID.String()), newBody.Spec, app.Source); err != nil {
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceUpdateFailureCode, consts.SpxResourceUpdateFailure)
 		return
 	}
@@ -468,6 +468,7 @@ func (h *Service) UpdateKaaS(w http.ResponseWriter, r *http.Request) {
 //	@Success		200
 //	@Failure		400
 //	@Failure		404
+//	@Failure		409
 //	@Failure		500
 //	@Router			/{orgaId}/api/spx-ctrl/{az}/{projectId}/kaas/{effectiveId}/reinstall-essentials [get]
 //	@Security		Bearer[OrganizationRead, ProjectKaaSWrite]
@@ -615,7 +616,7 @@ func (h *Service) applyKaaS(w http.ResponseWriter, r *http.Request, k loadedKaaS
 	}
 
 	appName := fmt.Sprintf("%s-%s", argokaas.KaasPrefix, k.product.EffectiveID)
-	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(k.projectId), newBody.Spec); err != nil {
+	if err := h.argo.UpdateApp(r.Context(), appName, h.argo.Namespace(k.projectId), newBody.Spec, k.app.Source); err != nil {
 		ctrlutils.HandleArgoError(w, r, err, consts.SpxResourceUpdateFailureCode, consts.SpxResourceUpdateFailure)
 		return false
 	}
@@ -665,7 +666,7 @@ func (h *Service) DeleteKaaS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code) {
+	if !ctrlutils.CheckProductBelongsToProject(w, r, projectDb.ID, azDb.Code, model.ProductTypeKaaS.Name) {
 		return
 	}
 
@@ -853,6 +854,7 @@ type kaasApp struct {
 	Spec   argokaas.KaaSSpec
 	Gitops string
 	Chart  config.RepoArgoAppConfig
+	Source *view.ApplicationSource
 }
 
 // fetchKaaSApp reads the cluster's Argo Application. found is false when it
@@ -881,6 +883,7 @@ func (h *Service) fetchKaaSApp(ctx context.Context, projectId, resourceEId strin
 		app.Gitops = "false"
 	}
 	app.Chart = argokaas.ChartFromApp(appView)
+	app.Source = appView.Spec.Source
 
 	return app, true, nil
 }

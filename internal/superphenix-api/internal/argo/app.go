@@ -9,6 +9,7 @@ import (
 	spxId "github.com/super-phenix/superphenix/pkg/superphenix-id"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8smetav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -111,7 +112,9 @@ func (c *Client) CreateApp(ctx context.Context, info CreateAppInfo) error {
 
 // UpdateApp rewrites an Application's source, ignore-differences and sync policy.
 // Gitops-managed applications are owned by their repository and are refused.
-func (c *Client) UpdateApp(ctx context.Context, name, namespace string, info UpdateAppInfo) error {
+// base is the source info was computed from: ErrAppChanged is returned when the
+// Application holds another one.
+func (c *Client) UpdateApp(ctx context.Context, name, namespace string, info UpdateAppInfo, base *view.ApplicationSource) error {
 	log := logger.GetLogger(ctx)
 
 	appToUpdate, err := c.apps.Applications(namespace).Get(ctx, name, k8smetav1.GetOptions{})
@@ -123,6 +126,11 @@ func (c *Client) UpdateApp(ctx context.Context, name, namespace string, info Upd
 	if appToUpdate.GetLabels()[spxId.SpxLabelGitops] == "true" {
 		log.Error().Str("name", name).Msg("Cannot update gitops resources")
 		return ErrGitopsManaged
+	}
+
+	if !equality.Semantic.DeepEqual(view.AppToView(*appToUpdate).Spec.Source, base) {
+		log.Error().Str("name", name).Msg("Cannot update from an outdated source")
+		return ErrAppChanged
 	}
 
 	appToUpdate.Spec.Source = applicationSource(info.Source)

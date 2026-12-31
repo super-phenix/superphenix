@@ -2385,6 +2385,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
         },
         "productsConfig": {
           "argoApp": {
+            "dbaas": {
+              "versions": {}
+            },
             "kubernetes": {
               "azDomains": {
                 "local": {
@@ -5876,6 +5879,9 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
       },
       "productsConfig": {
         "argoApp": {
+          "dbaas": {
+            "versions": {}
+          },
           "kubernetes": {
             "azDomains": {
               "local": {
@@ -6013,6 +6019,15 @@ Backends must have the `superphenix.net/systemNetwork: backend` and `superphenix
 </pre>
 </td>
 			<td>Permify endpoint used for authorization checks.</td>
+		</tr>
+		<tr>
+			<td>apps.superphenix-api.values.config.productsConfig.argoApp.dbaas.versions</td>
+			<td>object</td>
+			<td><pre lang="json">
+{}
+</pre>
+</td>
+			<td>DBaaS profiles keyed by the minimum SPX version of the AZ they apply to, like the KaaS ones. AZs older than every profile don't offer databases. Empty by default: set it with `apps.cnpg.enabled`.</td>
 		</tr>
 		<tr>
 			<td>apps.superphenix-api.values.config.productsConfig.argoApp.kubernetes.versions</td>

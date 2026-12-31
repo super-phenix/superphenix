@@ -13,7 +13,7 @@ import (
 // when one cannot be established, so handlers never see a nil client.
 type Client interface {
 	CreateApp(ctx context.Context, info argo.CreateAppInfo) error
-	UpdateApp(ctx context.Context, name, namespace string, info argo.UpdateAppInfo) error
+	UpdateApp(ctx context.Context, name, namespace string, info argo.UpdateAppInfo, base *view.ApplicationSource) error
 	GetApp(ctx context.Context, name, namespace string) (view.AppView, error)
 	DeleteApp(ctx context.Context, name, namespace string) error
 	Namespace(projectId string) string

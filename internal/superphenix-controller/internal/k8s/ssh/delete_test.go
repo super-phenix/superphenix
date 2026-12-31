@@ -164,11 +164,14 @@ func TestDeleteSSHKey(t *testing.T) {
 
 			orig := config.K8sClient
 			t.Cleanup(func() { config.K8sClient = orig })
-			config.K8sClient = fake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-				Name:      key,
-				Namespace: testNamespace,
-				Labels:    map[string]string{spxId.SpxLabelProjectID: testNamespace},
-			}})
+			config.K8sClient = fake.NewSimpleClientset(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      key,
+					Namespace: testNamespace,
+					Labels:    map[string]string{spxId.SpxLabelProjectID: testNamespace},
+				},
+				Data: map[string][]byte{sshDataKey: []byte("value")},
+			})
 
 			err := DeleteSSHKey(context.Background(), testNamespace, key)
 			if tt.wantErr == nil && err != nil {

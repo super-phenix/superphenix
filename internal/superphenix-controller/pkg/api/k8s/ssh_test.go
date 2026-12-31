@@ -32,6 +32,8 @@ var errAPIServer = errors.New("api server unavailable")
 const (
 	testProjectId = "project"
 	testKey       = "key-1"
+	// testOtherSecret is a Secret of the project which is not an SSH key
+	testOtherSecret = "spx-db-app"
 )
 
 func sshRequest(method string, params map[string]string) *http.Request {
@@ -66,11 +68,17 @@ func setSecret(t *testing.T, namespace string) {
 	t.Helper()
 	orig := config.K8sClient
 	t.Cleanup(func() { config.K8sClient = orig })
-	config.K8sClient = fake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Name:      testKey,
-		Namespace: namespace,
-		Labels:    map[string]string{spxId.SpxLabelProjectID: namespace},
-	}})
+	secret := func(name, dataKey string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: namespace,
+				Labels:    map[string]string{spxId.SpxLabelProjectID: namespace},
+			},
+			Data: map[string][]byte{dataKey: []byte("value")},
+		}
+	}
+	config.K8sClient = fake.NewSimpleClientset(secret(testKey, "spxSshKey"), secret(testOtherSecret, "password"))
 }
 
 func vmUsingKey() v1.VirtualMachine {
@@ -119,6 +127,7 @@ func TestDeleteSSH(t *testing.T) {
 		{name: "key in use", key: testKey, vms: []v1.VirtualMachine{vmUsingKey()}, wantCode: http.StatusConflict, wantBody: "SSH key is in use and cannot be deleted", absentBody: "vm-1"},
 		{name: "usage unknown keeps the key", key: testKey, listErr: errAPIServer, wantCode: http.StatusInternalServerError},
 		{name: "unknown key", key: "unknown", wantCode: http.StatusNotFound},
+		{name: "not an SSH key", key: testOtherSecret, wantCode: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {
@@ -194,6 +203,33 @@ func TestSSHIsUsed(t *testing.T) {
 	}
 }
 
+func TestGetSSH(t *testing.T) {
+	namespace := utils.GetNamespace(testProjectId)
+
+	tests := []struct {
+		name     string
+		key      string
+		wantCode int
+	}{
+		{name: "SSH key", key: testKey, wantCode: http.StatusOK},
+		{name: "not an SSH key", key: testOtherSecret, wantCode: http.StatusNotFound},
+		{name: "unknown key", key: "unknown", wantCode: http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockVMs(t, namespace, nil, nil)
+			setSecret(t, namespace)
+
+			w := httptest.NewRecorder()
+			getSSHByEffectiveId(w, sshRequest(http.MethodGet, map[string]string{"projectId": testProjectId, "effectiveId": tt.key}))
+			if w.Code != tt.wantCode {
+				t.Errorf("code = %d, want %d (%s)", w.Code, tt.wantCode, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestGetSSHUsage(t *testing.T) {
 	namespace := utils.GetNamespace(testProjectId)
 
@@ -215,6 +251,7 @@ func TestGetSSHUsage(t *testing.T) {
 		},
 		{name: "usage unknown", key: testKey, listErr: errAPIServer, wantCode: http.StatusInternalServerError},
 		{name: "unknown key", key: "unknown", wantCode: http.StatusNotFound},
+		{name: "not an SSH key", key: testOtherSecret, wantCode: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {

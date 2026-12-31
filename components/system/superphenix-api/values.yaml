@@ -115,6 +115,14 @@ serviceMonitor:
 #                 - version: v1.34.8
 #                   fqdn: false              # optional, default true
 #                   repo: {...}              # optional per kube version chart
+#         dbaas:
+#           versions:                        # keyed like kubernetes.versions, AZs without a profile don't offer databases
+#             "0.11.0":
+#               repo: {repoURL: ghcr.io/super-phenix/charts, chart: sfs-dbaas-postgresql, targetRevision: "0.11.0"}
+#               postgresVersions:
+#                 - version: "18.4"
+#                 - version: "17.11"
+#                   repo: {...}              # optional per PostgreSQL version chart
 #
 # The BaaS repo and schedules live under `config.productsConfig.argoApp.backup`.
 config: {}

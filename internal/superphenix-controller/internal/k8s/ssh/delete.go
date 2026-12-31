@@ -58,14 +58,8 @@ func Usage(ctx context.Context, namespace string) (map[string][]view.SSHUser, er
 func DeleteSSHKey(ctx context.Context, namespace, name string) error {
 	log := logger.GetLogger(ctx)
 
-	sshKey, err := k8s.K8sClient.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+	sshKey, err := getSecret(ctx, namespace, name)
 	if err != nil {
-		log.Err(err).Str("method", "DeleteSSHKey").Str("namespace", namespace).Str("name", name).Msg("Error getting ssh key")
-		return err
-	}
-
-	if err := utils.CheckProjectLabel(sshKey, namespace); err != nil {
-		log.Warn().Str("namespace", namespace).Str("name", name).Msg("SSH key access denied")
 		return err
 	}
 
