@@ -26,6 +26,7 @@ import (
 	v1PSet "github.com/super-phenix/superphenix/pkg/permify-wrapper/pkg/base/v1/permissionSet"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type UpdateOrganizationGroupBody struct {
@@ -95,6 +96,7 @@ func (h *Service) GetAllOrganizationGroups(w http.ResponseWriter, r *http.Reques
 //	@Param			orgaId	path		string			true	"Organization ID"
 //	@Param			groupId	path		string			true	"Group ID"
 //	@Success		200		{object}	model.APIGroup	"Group"
+//	@Failure		404
 //	@Failure		500
 //	@Router			/v1/organization/{orgaId}/iam/group/{groupId} [get]
 //	@Security		Bearer[OrganizationRead, OrganizationIAMRead]
@@ -103,7 +105,12 @@ func (h *Service) GetOrganizationGroup(w http.ResponseWriter, r *http.Request) {
 	orgaId := chi.URLParam(r, "orgaId")
 	groupId := chi.URLParam(r, "groupId")
 
-	group, err := groupDb.FindByIdAndOrgaId(orgaId, groupId)
+	group, err := groupDb.FindByIdAndOrgaId(groupId, orgaId)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Warn().Str("orgaId", orgaId).Str("groupId", groupId).Msg("Group not found")
+		http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+		return
+	}
 	if err != nil {
 		log.Error().Err(err).Str("orgaId", orgaId).Str("groupId", groupId).Msg("Failed to find group")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
