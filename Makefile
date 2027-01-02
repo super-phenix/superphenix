@@ -202,6 +202,7 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
+SWAG ?= $(LOCALBIN)/swag
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -218,6 +219,7 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.16.0
+SWAG_VERSION ?= $(call gomodver,github.com/swaggo/swag)
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -251,14 +253,18 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 		mv -f $(LOCALBIN)/golangci-lint-custom $(GOLANGCI_LINT); \
 	} || true
 
+.PHONY: swag
+swag: $(SWAG) ## Download swag locally if necessary.
+$(SWAG): $(LOCALBIN)
+	$(call go-install-tool,$(SWAG),github.com/swaggo/swag/cmd/swag,$(SWAG_VERSION))
+
 INTERNAL_PROJECTS := internal/superphenix-api internal/superphenix-controller
-# You need swag installed: go install github.com/swaggo/swag/cmd/swag
 # To generate swagger json/yaml files locally (ignored by git), add --outputTypes go,json,yaml to the swag init command
 .PHONY: swagger
-swagger:
+swagger: swag ## Regenerate the OpenAPI docs of the api and the controller.
 	@for dir in $(INTERNAL_PROJECTS); do \
 		echo "Updating swagger for $$dir..."; \
-		cd $(CURDIR)/$$dir && swag fmt -d . && swag init --pd --pdl 3 --parseInternal -d ./pkg/api -g ./api.go -o api --outputTypes go; \
+		cd $(CURDIR)/$$dir && "$(SWAG)" fmt -d . && "$(SWAG)" init --pd --pdl 3 --parseInternal -d ./pkg/api -g ./api.go -o api --outputTypes go || exit 1; \
 	done
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist

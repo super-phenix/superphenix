@@ -189,6 +189,7 @@ func createVPC(w http.ResponseWriter, r *http.Request) {
 //	@Produce		plain
 //	@Param			orgId		path	string				true	"Organization ID"
 //	@Param			projectId	path	string				true	"Project ID"
+//	@Param			effectiveId	path	string				true	"VPC Effective ID"
 //	@Param			Body		body	vpc.UpdateVPCInfo	true	"VPC info"
 //	@Success		200
 //	@Failure		400

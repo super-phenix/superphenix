@@ -66,7 +66,7 @@ func ReverseProxy(rawUrl, pattern string, authSecret string) (httputil.ReversePr
 		}}, nil
 }
 
-// stripPattern removes pattern from the escaped path and sets Path and RawPath from the result,                                                                                                                                                                                                                          
+// stripPattern removes pattern from the escaped path and sets Path and RawPath from the result,
 // so an encoded "%2F" in a parameter stays encoded.
 func stripPattern(u *url.URL, pattern string) {
 	u.RawPath = strings.Replace(u.EscapedPath(), pattern, "", 1)

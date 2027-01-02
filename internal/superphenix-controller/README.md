@@ -27,18 +27,10 @@ Or directly using the Makefile at root project.
 
 ### Swagger
 
-To install `swag` :
+To update the Swagger docs, run from the root of the repository:
 ```bash
-go install github.com/swaggo/swag/cmd/swag
+make swagger
 ```
 
-To update swagger information (Go only):
-```bash
-swag fmt -d ./internal/api && swag init --pd --pdl 1 --parseInternal -d ./internal/api -g ./api.go -o api --outputTypes go
-```
-
-To generate Swagger JSON/YAML for local development (to look at the routes):
-```bash
-swag fmt -d ./internal/api && swag init --pd --pdl 1 --parseInternal -d ./internal/api -g ./api.go -o api --outputTypes go,json,yaml
-```
+To also generate Swagger JSON/YAML for local development (to look at the routes), add `json,yaml` to `--outputTypes` in the root `Makefile`.
 

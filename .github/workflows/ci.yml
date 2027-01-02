@@ -47,6 +47,40 @@ jobs:
           GOTOOLCHAIN: auto
         run: make lint
 
+  swagger:
+    name: Swagger docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            go.work.sum
+            **/go.sum
+
+      - name: Check that the Swagger docs are up to date
+        shell: bash
+        run: |
+          set -euo pipefail
+          make swagger
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git status --short
+            git diff
+            echo "::error::Swagger docs are outdated: run 'make swagger' and commit the result"
+            exit 1
+          fi
+
   tests:
     name: Go tests
     runs-on: ubuntu-latest

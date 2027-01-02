@@ -1328,7 +1328,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Update an EIP",
+                "description": "Create an EIP",
                 "consumes": [
                     "application/json"
                 ],
@@ -1339,7 +1339,7 @@ const docTemplate = `{
                     "v1",
                     "EIP"
                 ],
-                "summary": "Update an EIP",
+                "summary": "Create an EIP",
                 "parameters": [
                     {
                         "type": "string",
@@ -1361,7 +1361,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/eip.UpdateEIPInfo"
+                            "$ref": "#/definitions/eip.CreateEIPInfo"
                         }
                     }
                 ],
@@ -1525,6 +1525,63 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            },
+            "post": {
+                "description": "Update an EIP",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "v1",
+                    "EIP"
+                ],
+                "summary": "Update an EIP",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Effective ID",
+                        "name": "effectiveId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "EIP info",
+                        "name": "Body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/eip.UpdateEIPInfo"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request"
                     },
                     "500": {
                         "description": "Internal Server Error"
@@ -5163,7 +5220,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Update a VPC",
+                "description": "Create a VPC",
                 "consumes": [
                     "application/json"
                 ],
@@ -5174,7 +5231,7 @@ const docTemplate = `{
                     "v1",
                     "VPC"
                 ],
-                "summary": "Update a VPC",
+                "summary": "Create a VPC",
                 "parameters": [
                     {
                         "type": "string",
@@ -5196,7 +5253,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/vpc.UpdateVPCInfo"
+                            "$ref": "#/definitions/vpc.CreateVPCInfo"
                         }
                     }
                 ],
@@ -5354,6 +5411,116 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            },
+            "post": {
+                "description": "Update a VPC",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "v1",
+                    "VPC"
+                ],
+                "summary": "Update a VPC",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "VPC Effective ID",
+                        "name": "effectiveId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "VPC info",
+                        "name": "Body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/vpc.UpdateVPCInfo"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
+        "/{orgId}/{projectId}/vpc/{effectiveId}/peering/candidates": {
+            "get": {
+                "description": "List the VPCs of the same project in this AZ, other than the VPC itself",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "v1",
+                    "VPC"
+                ],
+                "summary": "List the VPCs a VPC can peer internally with",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "VPC Effective ID",
+                        "name": "effectiveId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Candidates",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/view.PeeringCandidate"
+                            }
+                        }
                     },
                     "404": {
                         "description": "Not Found"
@@ -5742,11 +5909,7 @@ const docTemplate = `{
                 },
                 "restoreSize": {
                     "description": "restoreSize represents the minimum size of volume required to create a volume\nfrom this snapshot.\nIn dynamic snapshot creation case, this field will be filled in by the\nsnapshot controller with the \"size_bytes\" value returned from CSI\n\"CreateSnapshot\" gRPC call.\nFor a pre-existing snapshot, this field will be filled with the \"size_bytes\"\nvalue returned from the CSI \"ListSnapshots\" gRPC call if the driver supports it.\nWhen restoring a volume from this snapshot, the size of the volume MUST NOT\nbe smaller than the restoreSize if it is specified, otherwise the restoration will fail.\nIf not specified, it indicates that the size is unknown.\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 }
             }
         },
@@ -6971,34 +7134,6 @@ const docTemplate = `{
                 }
             }
         },
-        "resource.Quantity": {
-            "type": "object",
-            "properties": {
-                "Format": {
-                    "type": "string",
-                    "enum": [
-                        "DecimalExponent",
-                        "BinarySI",
-                        "DecimalSI"
-                    ],
-                    "x-enum-comments": {
-                        "BinarySI": "e.g., 12Mi (12 * 2^20)",
-                        "DecimalExponent": "e.g., 12e6",
-                        "DecimalSI": "e.g., 12M  (12 * 10^6)"
-                    },
-                    "x-enum-descriptions": [
-                        "e.g., 12e6",
-                        "e.g., 12Mi (12 * 2^20)",
-                        "e.g., 12M  (12 * 10^6)"
-                    ],
-                    "x-enum-varnames": [
-                        "DecimalExponent",
-                        "BinarySI",
-                        "DecimalSI"
-                    ]
-                }
-            }
-        },
         "ssh.CreateSSHInfo": {
             "type": "object",
             "properties": {
@@ -8080,11 +8215,7 @@ const docTemplate = `{
             "properties": {
                 "capacity": {
                     "description": "Capacity of the sparse disk.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 }
             }
         },
@@ -8551,11 +8682,7 @@ const docTemplate = `{
             "properties": {
                 "capacity": {
                     "description": "Capacity of the sparse disk\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "path": {
                     "description": "The path to HostDisk image located on the cluster",
@@ -9173,11 +9300,7 @@ const docTemplate = `{
             "properties": {
                 "guest": {
                     "description": "Guest allows to specifying the amount of memory which is visible inside the Guest OS.\nThe Guest must lie between Requests and Limits from the resources section.\nDefaults to the requested memory in the resources section if not specified.\n+ optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "hugepages": {
                     "description": "Hugepages allow to use hugepages for the VirtualMachineInstance instead of regular memory.\n+optional",
@@ -9189,11 +9312,7 @@ const docTemplate = `{
                 },
                 "maxGuest": {
                     "description": "MaxGuest allows to specify the maximum amount of memory which is visible inside the Guest OS.\nThe delta between MaxGuest and Guest is the amount of memory that can be hot(un)plugged.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 }
             }
         },
@@ -9219,27 +9338,15 @@ const docTemplate = `{
             "properties": {
                 "guestAtBoot": {
                     "description": "GuestAtBoot specifies with how much memory the VirtualMachine intiallly booted with.\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "guestCurrent": {
                     "description": "GuestCurrent specifies how much memory is currently available for the VirtualMachine.\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "guestRequested": {
                     "description": "GuestRequested specifies how much memory was requested (hotplug) for the VirtualMachine.\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 }
             }
         },
@@ -10102,11 +10209,7 @@ const docTemplate = `{
                 },
                 "divisor": {
                     "description": "Specifies the output format of the exposed resources, defaults to \"1\"\n+optional",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/resource.Quantity"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "resource": {
                     "description": "Required: resource to select",
@@ -10117,7 +10220,7 @@ const docTemplate = `{
         "v1.ResourceList": {
             "type": "object",
             "additionalProperties": {
-                "$ref": "#/definitions/resource.Quantity"
+                "type": "string"
             }
         },
         "v1.Rng": {
@@ -14787,6 +14890,56 @@ const docTemplate = `{
                 }
             }
         },
+        "view.PeeringCandidate": {
+            "type": "object",
+            "properties": {
+                "declaresPeering": {
+                    "description": "DeclaresPeering reports whether the candidate already declares a peering to the VPC",
+                    "type": "boolean"
+                },
+                "eid": {
+                    "type": "string"
+                },
+                "gitops": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "peered": {
+                    "description": "Peered reports whether the VPC already declares a peering to the candidate",
+                    "type": "boolean"
+                },
+                "productName": {
+                    "type": "string"
+                },
+                "reciprocalAllowed": {
+                    "description": "ReciprocalAllowed reports whether the peering can also be declared on the candidate (reciprocal)",
+                    "type": "boolean"
+                }
+            }
+        },
+        "view.PeeringLink": {
+            "type": "object",
+            "properties": {
+                "localIPv4": {
+                    "description": "LocalIPv4 is the IPv4 address of this VPC, with its prefix, empty when the link has no IPv4",
+                    "type": "string"
+                },
+                "localIPv6": {
+                    "description": "LocalIPv6 is the IPv6 address of this VPC, with its prefix, empty when the link has no IPv6",
+                    "type": "string"
+                },
+                "nextHopIPv4": {
+                    "description": "NextHopIPv4 is the IPv4 address of the peer, empty when it cannot be known or has none",
+                    "type": "string"
+                },
+                "nextHopIPv6": {
+                    "description": "NextHopIPv6 is the IPv6 address of the peer, empty when it cannot be known or has none",
+                    "type": "string"
+                }
+            }
+        },
         "view.PostgresClusterSpec": {
             "type": "object",
             "properties": {
@@ -15590,9 +15743,66 @@ const docTemplate = `{
                 }
             }
         },
+        "view.VPCPeering": {
+            "type": "object",
+            "properties": {
+                "link": {
+                    "description": "Link is the link actually configured, use its next hops in the static routes of the VPC",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/view.PeeringLink"
+                        }
+                    ]
+                },
+                "localConnectIP": {
+                    "description": "LocalConnectIP is the address (with prefix) overriding the address of this VPC, if any",
+                    "type": "string"
+                },
+                "localId": {
+                    "description": "LocalID is the local ID of the peer, internal peerings only",
+                    "type": "string"
+                },
+                "range": {
+                    "description": "Range is the /30 overriding the default link, if any",
+                    "type": "string"
+                },
+                "remoteConnectIP": {
+                    "description": "RemoteConnectIP is the address overriding the address of the peer, if any",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is Established, Pending or Mismatch for internal peerings, Unknown for external ones",
+                    "type": "string",
+                    "enum": [
+                        "Established",
+                        "Pending",
+                        "Mismatch",
+                        "Unknown"
+                    ]
+                },
+                "type": {
+                    "description": "Type is internal (VPC of the same project in the same AZ) or external (any other VPC, or a deleted one)",
+                    "type": "string",
+                    "enum": [
+                        "internal",
+                        "external"
+                    ]
+                },
+                "vpc": {
+                    "description": "VPC is the effective ID of the peer",
+                    "type": "string"
+                }
+            }
+        },
         "view.VPCSpec": {
             "type": "object",
             "properties": {
+                "peerings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/view.VPCPeering"
+                    }
+                },
                 "staticRoutes": {
                     "type": "array",
                     "items": {
@@ -16582,10 +16792,66 @@ const docTemplate = `{
                 }
             }
         },
+        "vpc.PeeringInput": {
+            "type": "object",
+            "properties": {
+                "localConnectIP": {
+                    "description": "LocalConnectIP overrides the address of this VPC (169.254.x.y/30), requires RemoteConnectIP. The peer must\nset the mirrored addresses",
+                    "type": "string"
+                },
+                "range": {
+                    "description": "Range overrides the /30 of the link (169.254.x.y/30), picked from a hash of the two VPCs by default.\nThe peer must set the same range. Mutually exclusive with LocalConnectIP/RemoteConnectIP",
+                    "type": "string"
+                },
+                "reciprocal": {
+                    "description": "Reciprocal also declares the peering on the peer VPC, internal peerings only",
+                    "type": "boolean"
+                },
+                "remoteConnectIP": {
+                    "description": "RemoteConnectIP overrides the address of the peer (169.254.x.y), the other one of the /30 of LocalConnectIP",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is internal (a VPC of the same project in the same AZ) or external (any VPC, by its effective ID)",
+                    "enum": [
+                        "internal",
+                        "external"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/vpc.PeeringType"
+                        }
+                    ]
+                },
+                "vpc": {
+                    "description": "VPC is the peer: its local or effective ID when internal, its effective ID (spx-\u003cuuid\u003e) when external",
+                    "type": "string"
+                }
+            }
+        },
+        "vpc.PeeringType": {
+            "type": "string",
+            "enum": [
+                "internal",
+                "external"
+            ],
+            "x-enum-varnames": [
+                "PeeringTypeInternal",
+                "PeeringTypeExternal"
+            ]
+        },
         "vpc.UpdateVPCInfo": {
             "type": "object",
             "properties": {
+                "peerings": {
+                    "description": "Peerings replaces the peerings of the VPC, they are kept when absent and all removed when empty.\nNo static route is added: route the traffic towards the next hop of the links with StaticRoutes",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vpc.PeeringInput"
+                    }
+                },
                 "staticRoutes": {
+                    "description": "StaticRoutes replaces the static routes of the VPC, they are kept when absent",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/view.StaticRoute"

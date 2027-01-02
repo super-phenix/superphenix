@@ -42,6 +42,7 @@ type OrganizationInfo struct {
 //	@Failure		404		{string}	string	"Error"
 //
 //	@Router			/billing/project/{projectId} [get]
+//	@Security		AdminSecret
 func (h *Service) GetProjectName(w http.ResponseWriter, r *http.Request) {
 	spxProjectId := chi.URLParam(r, "projectId")
 	projectId, _ := strings.CutPrefix(spxProjectId, fmt.Sprintf("%s-", spxId.FrameworkPrefix()))
@@ -77,6 +78,7 @@ func (h *Service) GetProjectName(w http.ResponseWriter, r *http.Request) {
 //	@Failure		500		{string}	string	"Error"
 //
 //	@Router			/billing/organization/{orgaId} [get]
+//	@Security		AdminSecret
 func (h *Service) GetOrgaName(w http.ResponseWriter, r *http.Request) {
 	spxOrgaId := chi.URLParam(r, "orgaId")
 	orgaId, _ := strings.CutPrefix(spxOrgaId, fmt.Sprintf("%s-", spxId.FrameworkPrefix()))
@@ -118,6 +120,7 @@ func (h *Service) GetOrgaName(w http.ResponseWriter, r *http.Request) {
 //	@Failure		404			{string}	string	"Error"
 //
 //	@Router			/billing/resource/{resourceId} [get]
+//	@Security		AdminSecret
 func (h *Service) GetResourceName(w http.ResponseWriter, r *http.Request) {
 	resourceId := chi.URLParam(r, "resourceId")
 
@@ -146,12 +149,13 @@ func (h *Service) GetResourceName(w http.ResponseWriter, r *http.Request) {
 //	@Description	Get Organization owner and contacts information
 //	@Tags			Admin endpoint, Billing, v1
 //	@Produce		json
-//	@Param			orgaId	path		string	true	"Organization ID"
-//	@Success		200		{object} OrganizationInfo		"Organization Info"
-//	@Failure		400		{string}	string	"Error"
-//	@Failure		500		{string}	string	"Error"
+//	@Param			orgaId	path		string				true	"Organization ID"
+//	@Success		200		{object}	OrganizationInfo	"Organization Info"
+//	@Failure		400		{string}	string				"Error"
+//	@Failure		500		{string}	string				"Error"
 //
 //	@Router			/billing/organization/{orgaId}/info [get]
+//	@Security		AdminSecret
 func (h *Service) GetOrgaInfo(w http.ResponseWriter, r *http.Request) {
 	spxOrgaId := chi.URLParam(r, "orgaId")
 	orgaId, _ := strings.CutPrefix(spxOrgaId, fmt.Sprintf("%s-", spxId.FrameworkPrefix()))

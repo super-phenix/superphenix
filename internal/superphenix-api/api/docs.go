@@ -21,6 +21,11 @@ const docTemplate = `{
     "paths": {
         "/admin/permission/update-schema": {
             "post": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Update permission schema in database and Permify",
                 "consumes": [
                     "application/json"
@@ -223,9 +228,14 @@ const docTemplate = `{
         },
         "/billing/organization/{orgaId}": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Organization Name by SPX Organization ID",
                 "produces": [
-                    "application/json"
+                    "text/plain"
                 ],
                 "tags": [
                     "Admin endpoint",
@@ -264,11 +274,64 @@ const docTemplate = `{
                 }
             }
         },
-        "/billing/project/{projectId}": {
+        "/billing/organization/{orgaId}/info": {
             "get": {
-                "description": "Get Project Name by SPX Project ID",
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "description": "Get Organization owner and contacts information",
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Admin endpoint",
+                    "Billing",
+                    "v1"
+                ],
+                "summary": "Get Organization Information",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgaId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Organization Info",
+                        "schema": {
+                            "$ref": "#/definitions/billing.OrganizationInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "Error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "Error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/billing/project/{projectId}": {
+            "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
+                "description": "Get Project Name by SPX Project ID",
+                "produces": [
+                    "text/plain"
                 ],
                 "tags": [
                     "Admin endpoint",
@@ -309,9 +372,14 @@ const docTemplate = `{
         },
         "/billing/resource/{resourceId}": {
             "get": {
+                "security": [
+                    {
+                        "AdminSecret": []
+                    }
+                ],
                 "description": "Get Resource Name by Resource ID",
                 "produces": [
-                    "application/json"
+                    "text/plain"
                 ],
                 "tags": [
                     "Admin endpoint",
@@ -9021,6 +9089,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/{orgaId}/api/spx-ctrl/{az}/{projectId}/vpc/{effectiveId}/peering/candidates": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": [
+                            "OrganizationRead",
+                            "ProjectVPCRead"
+                        ]
+                    }
+                ],
+                "description": "List the VPCs of the same project in the same AZ as the VPC, which can be used in internal peerings",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "v1",
+                    "Superphenix Controller"
+                ],
+                "summary": "List the VPCs a VPC can peer internally with",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "orgaId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "AZ Code",
+                        "name": "az",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "projectId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "VPC EID",
+                        "name": "effectiveId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Candidates",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/vpc.PeeringCandidate"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Internal Server Error"
+                    }
+                }
+            }
+        },
         "/{orgaId}/api/spx-ctrl/{projectId}/baas": {
             "get": {
                 "security": [
@@ -10079,6 +10218,26 @@ const docTemplate = `{
                 },
                 "spec": {
                     "$ref": "#/definitions/baas.BaaSSpec"
+                }
+            }
+        },
+        "billing.OrganizationInfo": {
+            "type": "object",
+            "properties": {
+                "administrativeContact": {
+                    "type": "string"
+                },
+                "billingContact": {
+                    "type": "string"
+                },
+                "ownerEmail": {
+                    "type": "string"
+                },
+                "ownerName": {
+                    "type": "string"
+                },
+                "technicalContact": {
+                    "type": "string"
                 }
             }
         },
@@ -13071,6 +13230,68 @@ const docTemplate = `{
                 }
             }
         },
+        "vpc.PeeringCandidate": {
+            "type": "object",
+            "properties": {
+                "declaresPeering": {
+                    "description": "DeclaresPeering reports whether the candidate already declares a peering to the VPC",
+                    "type": "boolean"
+                },
+                "eid": {
+                    "type": "string"
+                },
+                "gitops": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "peered": {
+                    "description": "Peered reports whether the VPC already declares a peering to the candidate",
+                    "type": "boolean"
+                },
+                "productName": {
+                    "type": "string"
+                },
+                "reciprocalAllowed": {
+                    "description": "ReciprocalAllowed reports whether the peering can also be declared on the candidate (reciprocal)",
+                    "type": "boolean"
+                }
+            }
+        },
+        "vpc.PeeringInput": {
+            "type": "object",
+            "properties": {
+                "localConnectIP": {
+                    "description": "LocalConnectIP overrides the address of this VPC (169.254.x.y/30), requires RemoteConnectIP. The peer must\nset the mirrored addresses",
+                    "type": "string"
+                },
+                "range": {
+                    "description": "Range overrides the /30 of the link (169.254.x.y/30), picked from a hash of the two VPCs by default.\nThe peer must set the same range. Mutually exclusive with LocalConnectIP/RemoteConnectIP",
+                    "type": "string"
+                },
+                "reciprocal": {
+                    "description": "Reciprocal also declares the peering on the peer VPC, internal peerings only",
+                    "type": "boolean"
+                },
+                "remoteConnectIP": {
+                    "description": "RemoteConnectIP overrides the address of the peer (169.254.x.y), the other one of the /30 and the next hop",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is internal (a VPC of the same project in the same AZ, see the peering candidates) or external\n(any VPC, given by its effective ID, which is never looked up)",
+                    "type": "string",
+                    "enum": [
+                        "internal",
+                        "external"
+                    ]
+                },
+                "vpc": {
+                    "description": "VPC is the peer: its local or effective ID when internal, its effective ID (spx-\u003cuuid\u003e) when external",
+                    "type": "string"
+                }
+            }
+        },
         "vpc.StaticRoute": {
             "type": "object",
             "properties": {
@@ -13098,6 +13319,13 @@ const docTemplate = `{
                             "type": "string",
                             "maxLength": 63
                         }
+                    }
+                },
+                "peerings": {
+                    "description": "Peerings replaces the peerings of the VPC: kept when absent, all removed when empty.\nRequires the permission to read the VPCs of the project. No static route is added: route the traffic\ntowards the next hops of the links (vpc.spec.peerings[].link) with StaticRoutes",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vpc.PeeringInput"
                     }
                 },
                 "staticRoutes": {
